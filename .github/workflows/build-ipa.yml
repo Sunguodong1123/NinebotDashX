@@ -16,7 +16,7 @@ jobs:
         run: |
           mkdir Payload
           cp -R "$RUNNER_TEMP/dash/Build/Products/Release-iphoneos/NinebotDashX.app" Payload/
-          /usr/bin/zip -qr NinebotDashX-2.6.12-build31-unsigned.ipa Payload/
+          /usr/bin/zip -qr NinebotDashX-2.6.12-build32-unsigned.ipa Payload/
       - uses: actions/upload-artifact@v4
         with:
           name: NinebotDashX-iOS

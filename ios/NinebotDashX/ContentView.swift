@@ -9,14 +9,20 @@ struct ContentView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16) {
-                    previewCard
+                LazyVStack(spacing: 16) {
+                    DashboardPreviewCard(preview: controller.preview)
+                        .onAppear { controller.previewOnScreen = true; controller.renderPreviewNow() }
+                        .onDisappear { controller.previewOnScreen = false }
                     streamControlCard
                     vehicleCard
                     themeCard
-                    batteryCard
+                    StockReadout(state: controller.stockUI) { batteryCard(stock: $0) }
                 }
                 .padding()
+            }
+            .onChange(of: showSettings || showPairing || showBMS) { covered in
+                controller.previewCovered = covered
+                if !covered { controller.renderPreviewNow() }
             }
             .navigationTitle("NinebotDashX")
             .toolbar {
@@ -35,23 +41,6 @@ struct ContentView: View {
                 }
             }
             .sheet(isPresented: $showBMS) { BMSSettingsView().environmentObject(controller) }
-        }
-    }
-
-    private var previewCard: some View {
-        VStack(spacing: 8) {
-            if let image = controller.previewImage {
-                Image(uiImage: image)
-                    .resizable()
-                    .aspectRatio(848.0 / 480.0, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-            } else {
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(Color.black)
-                    .aspectRatio(848.0 / 480.0, contentMode: .fit)
-                    .overlay(Text("正在渲染仪表画面…").foregroundStyle(.white).font(.footnote))
-            }
-
         }
     }
 
@@ -90,7 +79,7 @@ struct ContentView: View {
             VStack(spacing: 10) {
                 HStack {
                     Circle()
-                        .fill(controller.streaming ? (controller.snapshot.dashboardConnected && !controller.waitingForPower ? Color.green : Color.orange) : Color.gray)
+                        .fill(controller.streaming ? (controller.uiConnected && !controller.waitingForPower ? Color.green : Color.orange) : Color.gray)
                         .frame(width: 10, height: 10)
                     Text(controller.streamStatus).font(.subheadline)
                     Spacer()
@@ -163,8 +152,7 @@ struct ContentView: View {
         }
     }
 
-    private var batteryCard: some View {
-        let stock = controller.snapshot.stockVehicle
+    private func batteryCard(stock: StockVehicleReadings) -> some View {
         return GroupBox {
             VStack(spacing: 8) {
                 HStack {
@@ -309,4 +297,31 @@ private struct VehicleRangePicker: View {
             .pickerStyle(.segmented)
         }
     }
+}
+
+private struct DashboardPreviewCard: View {
+    @ObservedObject var preview: DashboardPreviewState
+    var body: some View {
+        VStack(spacing: 8) {
+            if let image = preview.image {
+                Image(uiImage: image)
+                    .resizable()
+                    .aspectRatio(848.0 / 480.0, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+            } else {
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(Color.black)
+                    .aspectRatio(848.0 / 480.0, contentMode: .fit)
+                    .overlay(Text("正在渲染仪表画面…").foregroundStyle(.white).font(.footnote))
+            }
+
+        }
+    }
+
+}
+
+private struct StockReadout<Content: View>: View {
+    @ObservedObject var state: DashboardStockState
+    let content: (StockVehicleReadings) -> Content
+    var body: some View { content(state.reading) }
 }

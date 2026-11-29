@@ -4,14 +4,13 @@ import UIKit
 
 /// Renders 848x480 dashboard frames into CVPixelBuffers for the H.264 encoder,
 /// and exposes the latest rendered UIImage for the in-app preview.
-final class DashboardRenderer {
+// Render targets and contexts belong to each call. The shared Core Video pool is thread-safe.
+final class DashboardRenderer: @unchecked Sendable {
     static let width = 848
     static let height = 480
 
-    private var pixelBufferPool: CVPixelBufferPool?
-    private(set) var lastImage: UIImage?
-    private let lock = NSLock()
-    private var colorSpace = CGColorSpaceCreateDeviceRGB()
+    private let pixelBufferPool: CVPixelBufferPool?
+    private let colorSpace = CGColorSpaceCreateDeviceRGB()
 
     init() {
         let attrs: [String: Any] = [
@@ -34,7 +33,7 @@ final class DashboardRenderer {
 
     /// Draw one frame; returns the same pixel buffer it drew into.
     @discardableResult
-    func render(snapshot: TelemetrySnapshot, theme: DashboardTheme, into pixelBuffer: CVPixelBuffer, wallpaper: UIImage? = nil) -> Bool {
+    func render(snapshot: TelemetrySnapshot, theme: DashboardTheme, into pixelBuffer: CVPixelBuffer, wallpaper: UIImage? = nil, style: ThemeStyle = ThemeStyle()) -> Bool {
         guard CVPixelBufferLockBaseAddress(pixelBuffer, []) == kCVReturnSuccess else { return false }
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
         guard let base = CVPixelBufferGetBaseAddress(pixelBuffer) else { return false }
@@ -50,22 +49,37 @@ final class DashboardRenderer {
         UIGraphicsPushContext(ctx)
         defer { UIGraphicsPopContext() }
         let canvas = DashCanvas(ctx: ctx, size: CGSize(width: Self.width, height: Self.height), wallpaper: wallpaper)
+        canvas.themeStyle = style
         theme.draw(on: canvas, snapshot: snapshot)
         return true
     }
 
+    /// The encoder can recycle its buffer as soon as encoding completes. Give the
+    /// phone preview its own immutable bytes without running the theme draw twice.
+    func previewFrame(from buffer: CVPixelBuffer) -> UIImage? {
+        guard CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        let row = CVPixelBufferGetBytesPerRow(buffer), h = CVPixelBufferGetHeight(buffer)
+        guard let base = CVPixelBufferGetBaseAddress(buffer),
+              let provider = CGDataProvider(data: Data(bytes: base, count: row * h) as CFData),
+              let image = CGImage(width: CVPixelBufferGetWidth(buffer), height: h, bitsPerComponent: 8,
+                bitsPerPixel: 32, bytesPerRow: row, space: colorSpace,
+                bitmapInfo: [.byteOrder32Little, CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue)],
+                provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
+        return UIImage(cgImage: image)
+    }
+
     /// Preview image for the phone UI (rendered independently at lower cadence).
-    func renderPreviewImage(snapshot: TelemetrySnapshot, theme: DashboardTheme, wallpaper: UIImage? = nil) -> UIImage? {
-        lock.lock(); defer { lock.unlock() }
+    func renderPreviewImage(snapshot: TelemetrySnapshot, theme: DashboardTheme, wallpaper: UIImage? = nil, style: ThemeStyle = ThemeStyle()) -> UIImage? {
         let size = CGSize(width: Self.width, height: Self.height)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
         let image = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
             let canvas = DashCanvas(ctx: ctx.cgContext, size: size, wallpaper: wallpaper)
+            canvas.themeStyle = style
             theme.draw(on: canvas, snapshot: snapshot)
         }
-        lastImage = image
         return image
     }
 }

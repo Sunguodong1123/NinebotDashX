@@ -31,14 +31,5 @@ struct ReleaseUpdates: Decodable {
         return order == .orderedDescending || (order == .orderedSame && iosBuild > build)
     }
 
-    var package: URL {
-        Self.repository.appendingPathComponent("releases/download/\(tag)/NinebotDashX-\(iosVersion)-build\(iosBuild)-unsigned.ipa")
-    }
-    static func sideStore(_ action: String, url: URL) -> URL {
-        var parts = URLComponents()
-        parts.scheme = "sidestore"
-        parts.host = action
-        parts.queryItems = [URLQueryItem(name: "url", value: url.absoluteString)]
-        return parts.url!
-    }
+    var releasePage: URL { Self.repository.appendingPathComponent("releases/tag/" + tag) }
 }

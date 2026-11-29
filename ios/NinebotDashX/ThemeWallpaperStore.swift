@@ -154,3 +154,30 @@ final class ThemeWallpaperStore {
         if activeTheme == theme { player = nil; activeTheme = nil }
     }
 }
+
+/// Only the visible resource wallpaper owns a decoder. Personal wallpaper takes priority.
+final class DownloadedWallpaper {
+    private var url: URL?
+    private var player: MotionWallpaperPlayer?
+    static func verify(_ data: Data) throws {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetType(source) as String? == UTType.gif.identifier,
+              (2...120).contains(CGImageSourceGetCount(source)),
+              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = info[kCGImagePropertyPixelWidth] as? Int, let h = info[kCGImagePropertyPixelHeight] as? Int,
+              (1...1600).contains(w), (1...1200).contains(h),
+              w * h * CGImageSourceGetCount(source) <= 48_000_000 else { throw WallpaperError.unreadable }
+        _ = try WallpaperRaster.frame(source, index: 0)
+    }
+    func frame(_ next: URL?, at uptime: TimeInterval) -> UIImage? {
+        if next != url {
+            url = next
+            player = nil
+            if let next, let source = CGImageSourceCreateWithURL(next as CFURL, nil),
+               let poster = try? WallpaperRaster.frame(source, index: 0) {
+                player = MotionWallpaperPlayer(url: next, poster: poster, started: uptime)
+            }
+        }
+        return player?.image(at: uptime)
+    }
+}

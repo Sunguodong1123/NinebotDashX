@@ -1,4 +1,4 @@
-# NinebotDashX Android 0.1.1
+# NinebotDashX Android 0.1.2
 
 用于九号五寸仪表的安卓测试版，最低 Android 8.0。发布的 APK 使用开发测试签名。手机预览可离线运行。MMAX2 110P 上的首次 P 键配对、原厂遥测、锁屏出画以及断电恢复仍待安卓手机与实车联测。
 

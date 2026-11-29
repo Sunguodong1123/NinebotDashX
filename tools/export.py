@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory() as temporary:
     theme=theme.replace(marker, 'type("{power}",x,y,width,height,color,align);return\n        '+marker)
     (tmp/'DashboardThemes.swift').write_text(theme)
     sdk = subprocess.check_output(['xcrun','--sdk','macosx','--show-sdk-path'],text=True).strip()
-    libs='DashCanvas DashboardRenderer TelemetryModels StockVehicleTelemetry VehicleBLEFrame Localization VehicleNavigationPolicy'.split()
+    libs='DashCanvas DashboardRenderer TelemetryModels StockVehicleTelemetry VehicleBLEFrame Localization VehicleNavigationPolicy ThemeResources'.split()
     subprocess.run(['xcrun','swiftc','-suppress-warnings','-O','-target', platform.machine()+'-apple-ios17.0-macabi','-sdk',sdk,'-F',sdk+'/System/iOSSupport/System/Library/Frameworks','-I',sdk+'/System/iOSSupport/usr/include','-L',sdk+'/System/iOSSupport/usr/lib','-module-cache-path',str(tmp/'cache'),*(str(src/(l+'.swift')) for l in libs),str(tmp/'DashboardThemes.swift'),str(root/'tools/main.swift'),'-o',str(exe)],check=True)
     subprocess.run([str(exe),str(tmp)],check=True)
     prefix=subprocess.check_output(['brew','--prefix','libpng'],text=True).strip()

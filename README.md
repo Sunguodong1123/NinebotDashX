@@ -1,8 +1,8 @@
 # NinebotDashX
 
-把骑行仪表投到九号电动自行车的五寸车机。手机端可以先用模拟骑行预览主题。iOS 版为 **2.6.12（构建 31）**，安卓测试版为 **0.1.1**。
+把骑行仪表投到九号电动自行车的五寸车机。手机端可以先用模拟骑行预览主题。iOS 版为 **2.6.12（构建 32）**，安卓测试版为 **0.1.2**。
 
-[下载未签名 IPA](https://github.com/huajiaoshu520/NinebotDashX/releases/download/v2.6.12-build31/NinebotDashX-2.6.12-build31-unsigned.ipa) · [下载 Android APK](https://github.com/huajiaoshu520/NinebotDashX/releases/download/v2.6.12-build31/NinebotDashX-android-0.1.1.apk) · [全部版本](https://github.com/huajiaoshu520/NinebotDashX/releases)
+[下载未签名 IPA](https://github.com/huajiaoshu520/NinebotDashX/releases/download/v2.6.12-build32/NinebotDashX-2.6.12-build32-unsigned.ipa) · [下载 Android APK](https://github.com/huajiaoshu520/NinebotDashX/releases/download/v2.6.12-build32/NinebotDashX-android-0.1.2.apk) · [全部版本](https://github.com/huajiaoshu520/NinebotDashX/releases)
 
 ## iOS
 
@@ -20,9 +20,11 @@
 
 iOS 在「设置 → 测速」切换，安卓在首页「测速模式」切换。默认「蓝牙＋GPS」在已认证的 V2 投屏会话中读取仪表车速（0x26，0.1 km/h）。低速优先蓝牙，GPS 在 24～25 km/h 之间时逐渐增加权重，连续有效定位达到 25 km/h 后使用 GPS。GPS 低于 23 km/h 持续 2 秒后回到蓝牙。静止时抑制 0～1 km/h 的抖动。无有效蓝牙车速时使用可用的 GPS，具体车辆支持情况见「当前来源」。「仅 GPS」跳过蓝牙车速轮询，电量、续航和功率继续读取。
 
-「检查更新」从同一个 GitHub 正式发布获取双端版本，手动检查时需要互联网。安卓下载 APK 后由系统安装。iOS 可以通过 SideStore 签名安装新版，也可以复制订阅地址。相同营销版本的构建升级可直接使用应用内的「用 SideStore 安装新版」。
+「检查更新」分别检查应用版本与表盘资源。检测到新版 App 时显示该版本的 GitHub 发布页。仅表盘资源有变化时直接应用到手机预览和车机投屏，离线沿用上次成功更新的资源。设置入口在 iOS 的「设置 → 应用更新」和安卓首页。
 
-[SideStore 订阅地址](https://github.com/huajiaoshu520/NinebotDashX/releases/latest/download/NinebotDashX-source.json)
+表盘资源以 [theme-resources/v1/index.json](theme-resources/v1/index.json) 为准。发布资源时在 main 增加 revision，schema 保持 1。themes 下的键是九款内置主题的 ID，所有覆盖值均可省略。slots 按 848×480 画布上的原文字框起点定位，取最接近的整数。例如 `"slots":{"51,147":{"dx":2,"dy":0,"color":"FFFFFF"}}` 可移动超跑座舱的辅助表读数。相同机制适用于刻度文字。超跑座舱还支持 0～24 的 needleGlow（安卓在原有图层上叠加辉光）。
+
+每款主题可指定 wallpaperGIF，值为文件内容的 SHA-256 小写十六进制摘要。将动画保存为同目录的 `<摘要>.gif`（最大 4 MiB、1600×1200、120 帧、共 4800 万像素）。更新只下载尚未缓存的图片，全部验证后才激活新版本。用户选择的壁纸优先。首次资源版本沿用九款主题原貌。要撤回资源改动，将之前的配置用更高 revision 发布。
 
 发布者将 IPA、同一签名密钥签出的 APK 和更新源一起附到最新正式 Release。源文件由实际安装包生成：
 

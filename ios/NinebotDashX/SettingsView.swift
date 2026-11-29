@@ -43,7 +43,7 @@ struct SettingsView: View {
                         Text("仅 GPS").tag(false)
                         Text("蓝牙＋GPS").tag(true)
                     }.pickerStyle(.segmented)
-                    LabeledContent("当前来源", value: controller.demoMode ? "模拟骑行" : controller.snapshot.speedSource.rawValue)
+                    LabeledContent("当前来源", value: controller.demoMode ? "模拟骑行" : controller.uiSpeedSource.rawValue)
                 }
 
                 AppUpdateSection()
@@ -54,13 +54,7 @@ struct SettingsView: View {
                 }
 
                 Section("诊断日志") {
-                    ScrollView {
-                        Text(controller.logStore.lines.joined(separator: "\n"))
-                            .font(.system(.caption2, design: .monospaced))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .textSelection(.enabled)
-                    }
-                    .frame(height: 240)
+                    DiagnosticLines(store: controller.logStore)
                 }
 
                 Section("安全提示") {
@@ -139,10 +133,10 @@ private struct PowerReferenceEditor: View {
 }
 
 private struct AppUpdateSection: View {
+    @EnvironmentObject private var controller: DashboardController
     @ViewState private var checking = false
     @ViewState private var feedback = ""
     @ViewState private var available: ReleaseUpdates?
-    @Environment(\.openURL) private var openURL
     private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
     private let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
 
@@ -154,13 +148,7 @@ private struct AppUpdateSection: View {
             }.disabled(checking)
             if !feedback.isEmpty { Text(feedback).font(.footnote) }
             if let available {
-                Button("用 SideStore 安装新版") { openSideStore("install", available.package) }
-                Link("下载 IPA", destination: available.package)
-            }
-            Button("添加 SideStore 更新源") { openSideStore("source", ReleaseUpdates.source) }
-            Button("复制订阅地址") {
-                UIPasteboard.general.string = ReleaseUpdates.source.absoluteString
-                feedback = "已复制订阅地址"
+                Link("前往最新发布 · \(available.iosVersion) (\(available.iosBuild))", destination: available.releasePage)
             }
         }
     }
@@ -170,21 +158,37 @@ private struct AppUpdateSection: View {
         feedback = ""
         available = nil
         defer { checking = false }
+        async let release = ReleaseUpdates.check()
+        async let resources = controller.refreshResources()
+        var result: [String] = []
         do {
-            let latest = try await ReleaseUpdates.check()
+            let latest = try await release
             if latest.newer(than: version, build: Int(build) ?? 0) {
                 available = latest
-                feedback = "可更新到 \(latest.iosVersion) (\(latest.iosBuild))"
             } else {
-                feedback = "当前已是最新版本"
+                result.append("App 已是最新版本")
             }
         } catch {
-            feedback = "检查失败，请确认手机能访问 GitHub 后重试。"
+            result.append("应用版本检查失败，请确认手机能访问 GitHub。")
         }
+        do {
+            result.append(try await resources ? "已应用新版表盘资源" : "表盘资源已是最新")
+        } catch {
+            result.append("表盘资源检查失败，继续使用当前表盘。")
+        }
+        feedback = result.joined(separator: " · ")
     }
-    private func openSideStore(_ action: String, _ url: URL) {
-        openURL(ReleaseUpdates.sideStore(action, url: url)) { opened in
-            if !opened { feedback = "未能打开 SideStore。可以复制订阅地址，或下载新版 IPA 自行签名。" }
-        }
+}
+
+private struct DiagnosticLines: View {
+    @ObservedObject var store: DiagnosticLogStore
+    var body: some View {
+                    ScrollView {
+                        Text(store.lines.joined(separator: "\n"))
+                            .font(.system(.caption2, design: .monospaced))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                    }
+                    .frame(height: 240)
     }
 }

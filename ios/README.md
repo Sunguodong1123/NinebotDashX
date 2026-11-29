@@ -119,7 +119,7 @@ swiftc NinebotDashX/{NinebotH264Encoder,NinebotProtocol,Localization}.swift Test
 ### 方式 A：GitHub Actions（推荐，无需 Mac）
 
 1. Fork 本仓库，进入 Actions 页启用 workflow。
-2. 手动触发 **Build unsigned IPA**，等待完成后在 Artifacts 下载 `NinebotDashX-2.6.12-build31-unsigned.ipa`。
+2. 手动触发 **Build unsigned IPA**，等待完成后在 Artifacts 下载 `NinebotDashX-2.6.12-build32-unsigned.ipa`。
 
 ### 方式 B：本地 Xcode
 

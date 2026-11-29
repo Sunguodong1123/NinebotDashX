@@ -17,12 +17,12 @@ public final class MainActivity extends Activity {
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final Runnable tick=new Runnable(){public void run(){if(!visible)return;
         String label=RideService.status;if(!label.contentEquals(status.getText()))status.setText(label);
-        boolean busy=RideService.active||RideService.pairing;start.setText(busy?"停止当前连接":"开始投屏到九号 5 寸仪表");
+        boolean busy=RideService.active||RideService.pairing;String action=busy?"停止当前连接":"开始投屏到九号 5 寸仪表";if(!action.contentEquals(start.getText()))start.setText(action);
         if(busy&&demo.isChecked())demo.setChecked(false);
-        chosen.setText(prefs.getString("name","尚未选择车辆"));
+        String vehicle=prefs.getString("name","尚未选择车辆");if(!vehicle.contentEquals(chosen.getText()))chosen.setText(vehicle);
         String source="当前来源 · "+(demo.isChecked()?"模拟骑行":RideService.ride.speedSourceAt(SystemClock.elapsedRealtime()));
         if(!source.contentEquals(speedSource.getText()))speedSource.setText(source);
-        preview.invalidate();ui.postDelayed(this,125);
+        preview.requestFrame();ui.postDelayed(this,125);
     }};
     int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
     TextView label(String value,int size){TextView v=new TextView(this);v.setText(value);v.setTextSize(size);v.setTextColor(0xffe5eff8);v.setPadding(0,dp(12),0,dp(5));root.addView(v);return v;}
@@ -92,17 +92,50 @@ public final class MainActivity extends Activity {
     void toast(String text){Toast.makeText(this,text,Toast.LENGTH_LONG).show();}
     protected void onResume(){super.onResume();visible=true;ui.post(tick);}
     protected void onPause(){super.onPause();visible=false;ui.removeCallbacks(tick);}
-    protected void onDestroy(){if(picker!=null)picker.dismiss();super.onDestroy();}
+    protected void onDestroy(){preview.worker.shutdown();if(picker!=null)picker.dismiss();super.onDestroy();}
     final class Preview extends View {
-        final Dashboard dash=new Dashboard(MainActivity.this);final Bitmap image=Bitmap.createBitmap(848,480,Bitmap.Config.ARGB_8888);final Canvas buffer=new Canvas(image);
-        final Paint p=new Paint(Paint.FILTER_BITMAP_FLAG);
-        Preview(){super(MainActivity.this);}
+        final java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();
+        final Dashboard dash=new Dashboard(MainActivity.this);
+        final Paint paint=new Paint(Paint.FILTER_BITMAP_FLAG);
+        final Rect visibleArea=new Rect(), destination=new Rect();
+        Bitmap front, spare;
+        boolean busy;
+        String error;
+        Preview(){
+            super(MainActivity.this);
+            // Composite a cached frame. Drawing into a software layer also isolates the
+            // two reusable bitmaps from deferred reads by the hardware compositor.
+            setLayerType(View.LAYER_TYPE_SOFTWARE,null);
+        }
         protected void onMeasure(int width,int height){int w=MeasureSpec.getSize(width);setMeasuredDimension(w,Math.max(1,w*480/848));}
+        void requestFrame(){
+            if(busy || !isShown() || !getLocalVisibleRect(visibleArea))return;
+            long now=SystemClock.elapsedRealtime();
+            int limit=prefs.getInt("scale",80);String id=Dashboard.IDS[prefs.getInt("theme",3)];
+            String wallpaper=prefs.getString("wall."+id,"");
+            Ride ride=demo.isChecked()?Ride.demo(now,limit):RideService.ride.snapshot(now,limit);
+            Bitmap next=spare;spare=null;busy=true;
+            worker.execute(()->{
+                Bitmap frame=next!=null?next:Bitmap.createBitmap(848,480,Bitmap.Config.ARGB_8888);
+                String problem=null;
+                try{dash.draw(new Canvas(frame),ride,id,wallpaper,now);}
+                catch(Exception e){problem=e.getMessage()==null?"资源加载失败":e.getMessage();}
+                String result=problem;
+                ui.post(()->{
+                    busy=false;
+                    if(isDestroyed())return;
+                    if(result==null){spare=front;front=frame;}else spare=frame;
+                    error=result;invalidate();
+                });
+            });
+        }
         protected void onDraw(Canvas c){
-            long now=SystemClock.elapsedRealtime();int limit=prefs.getInt("scale",80);String id=Dashboard.IDS[prefs.getInt("theme",3)];
-            Ride r=demo!=null&&demo.isChecked()?Ride.demo(now,limit):RideService.ride.snapshot(now,limit);
-            try{dash.draw(buffer,r,id,prefs.getString("wall."+id,""),now);c.drawBitmap(image,null,new Rect(0,0,getWidth(),getHeight()),p);}
-            catch(Exception e){p.setColor(0xffeeeeee);p.setTextSize(dp(14));c.drawText("表盘资源错误 · "+e.getMessage(),8,getHeight()/2f,p);}
+            if(front!=null){
+                destination.set(0,0,getWidth(),getHeight());
+                c.drawBitmap(front,null,destination,paint);
+            }else if(error!=null){
+                paint.setColor(0xffeeeeee);paint.setTextSize(dp(14));c.drawText(error,8,getHeight()/2f,paint);
+            }
         }
     }
 }

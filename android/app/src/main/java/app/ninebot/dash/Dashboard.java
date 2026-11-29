@@ -84,7 +84,10 @@ final class Dashboard {
         }catch(Exception ignored){wall=null;movie=null;}
     }
     void draw(Canvas canvas,Ride r,String theme,String wallpaper,long now)throws Exception{
-        prepare(theme,r.limit);wallpaper(wallpaper);
+        prepare(theme,r.limit);
+        ThemeResources.Style style=ThemeResources.current(context).themes.get(theme);
+        if(style==null)style=ThemeResources.DEFAULT;
+        wallpaper(wallpaper.isEmpty() && style.gif!=null ? Uri.fromFile(style.gif).toString() : wallpaper);
         long wallTime=System.currentTimeMillis();
         if(wallTime/60000!=lastMinute){lastMinute=wallTime/60000;currentTime=clock.format(new Date(wallTime));}
         canvas.drawBitmap(backdrop,0,0,null);
@@ -101,16 +104,27 @@ final class Dashboard {
         if(Double.isFinite(r.battery))layer(canvas,"b"+Math.round(r.battery/5));
         float[] chart=id.equals("sport")?new float[]{630,350,188,100}:id.equals("hyperdrive")?new float[]{532,379,282,62}:id.equals("firefly")?new float[]{630,351,190,36}:null;
         if(chart!=null)drawChart(canvas,r,chart);
+        if(id.equals("virtualCockpit") && style.needleGlow!=null && style.needleGlow>0) {
+            double sampled=Math.min(40,Math.max(0,Math.round(r.speed/r.limit*40)))/40.0;
+            double angle=Math.toRadians(-130+260*sampled-90);
+            float x=(float)Math.cos(angle), y=(float)Math.sin(angle);
+            p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(2);p.setColor(0xffff4040);
+            p.setShadowLayer(style.needleGlow,0,0,0xffff2440);
+            canvas.drawLine(420+x*104,247+y*104,420+x*177,247+y*177,p);
+            p.clearShadowLayer();
+        }
         for(Slot s:slots){
             String text=s.value(r,currentTime);if(text.isEmpty())continue;
             p.setColor(s.color);p.setTypeface(s.font);p.setTextSize(100);p.setTextSkewX(s.italic?-.17f:0);
             p.setStyle(s.outline?Paint.Style.STROKE:Paint.Style.FILL);p.setStrokeWidth(2);
             if(r.power<0&&(s.value.contains("{power")||s.value.contains("{watts")))p.setColor(0xff30e694);
             if(s.value.equals("{band}")&&r.speed>=r.limit*.5)p.setColor(0xffffa63d);
+            ThemeResources.Slot patch=style.slot(s.x,s.y);
+            if(patch!=null && patch.color!=null)p.setColor(patch.color);
             p.getTextBounds(text,0,text.length(),glyph);if(glyph.isEmpty())continue;
             float scale=Math.min(s.w/glyph.width(),s.h/glyph.height()),inkWidth=glyph.width()*scale;
             float dx=s.align==1?(s.w-inkWidth)/2:s.align==2?s.w-inkWidth:0;
-            canvas.save();canvas.translate(s.x+dx,s.y);canvas.scale(scale,scale);canvas.drawText(text,-glyph.left,-glyph.top,p);canvas.restore();
+            canvas.save();canvas.translate(s.x+dx+(patch==null?0:patch.dx),s.y+(patch==null?0:patch.dy));canvas.scale(scale,scale);canvas.drawText(text,-glyph.left,-glyph.top,p);canvas.restore();
         }
         p.setStyle(Paint.Style.FILL);p.setTextSkewX(0);
     }

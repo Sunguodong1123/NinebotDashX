@@ -3,12 +3,31 @@ import CoreVideo
 import Foundation
 import UIKit
 
+final class DashboardPreviewState: ObservableObject {
+    @Published var image: UIImage?
+}
+
+final class DashboardStockState: ObservableObject {
+    @Published var reading = StockVehicleReadings()
+}
+
 /// Central orchestrator: sensors -> telemetry snapshot -> render -> stream/encode,
 /// plus BLE connections (Ninebot vehicle, ANT BMS, Xiaoha broadcast).
 @MainActor
 final class DashboardController: ObservableObject {
     // MARK: published UI state
-    @Published var snapshot = TelemetrySnapshot()
+    private(set) var snapshot = TelemetrySnapshot()
+    let preview = DashboardPreviewState()
+    var previewOnScreen = false
+    var previewCovered = false
+    private var styles: [String: ThemeStyle] = [:]
+    private let drawing = DispatchQueue(label: "dash.dashboard.draw", qos: .userInitiated)
+    private var drawingFrame = false
+    private var previewEpoch = 0
+    let stockUI = DashboardStockState()
+    @Published private(set) var uiSpeedSource = DashboardSpeedSource.waiting
+    @Published private(set) var uiConnected = false
+    private var lastStockUI: TimeInterval = 0
     @Published var theme: DashboardTheme = .sport {
         didSet { UserDefaults.standard.set(theme.rawValue, forKey: "dashboard.theme") }
     }
@@ -50,6 +69,29 @@ final class DashboardController: ObservableObject {
     }
     @Published var streamStatus = "未推流"
     private let wallpapers = ThemeWallpaperStore()
+    private let resourceStore = ThemeResourceStore(directory: FileManager.default.urls(for: .applicationSupportDirectory,
+        in: .userDomainMask)[0].appendingPathComponent("DashboardResources-v1"), verifyImage: DownloadedWallpaper.verify)
+    private let downloadedWallpaper = DownloadedWallpaper()
+    private var resourceRevision = 0
+
+    func refreshResources() async throws -> Bool {
+        let previous = await resourceStore.installed()
+        let pack = try await resourceStore.update()
+        applyResources(pack)
+        return pack.revision > previous.revision
+    }
+    private func applyResources(_ pack: ThemeResources) {
+        guard pack.revision > resourceRevision else { return }
+        resourceRevision = pack.revision
+        styles = pack.themes
+        renderPreviewNow()
+    }
+    private var resourceGIF: URL? {
+        styles[theme.rawValue]?.wallpaperGIF.map { resourceStore.directory.appendingPathComponent($0 + ".gif") }
+    }
+    private func wallpaperFrame(at uptime: TimeInterval) -> UIImage? {
+        wallpapers.frame(for: theme, at: uptime) ?? downloadedWallpaper.frame(resourceGIF, at: uptime)
+    }
     @Published private(set) var pendingWallpapers: [DashboardTheme: UUID] = [:]
     @Published var wallpaperError: String?
     @Published var showClock = true {
@@ -58,7 +100,6 @@ final class DashboardController: ObservableObject {
             renderPreviewNow()
         }
     }
-    @Published var previewImage: UIImage?
     @Published var demoMode = false
     @Published var dashboardIP = "192.168.1.1" {
         didSet { UserDefaults.standard.set(dashboardIP, forKey: "dashboard.ip") }
@@ -135,9 +176,15 @@ final class DashboardController: ObservableObject {
         vehicle.autoResumeProjection = autoResumeAfterPower
         showClock = UserDefaults.standard.object(forKey: "dashboard.showClock") as? Bool ?? true
         wireCallbacks()
+        Task { applyResources(await resourceStore.installed()) }
     }
 
     private func wireCallbacks() {
+        Publishers.MergeMany(vehicle.$status.map { _ in () }.eraseToAnyPublisher(),
+                             vehicle.$garage.map { _ in () }.eraseToAnyPublisher(),
+                             vehicle.$phase.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+                             vehicle.$rangeMode.removeDuplicates().map { _ in () }.eraseToAnyPublisher())
+            .sink { [weak self] in self?.objectWillChange.send() }.store(in: &cancellables)
         let center = NotificationCenter.default
         center.publisher(for: UIApplication.didEnterBackgroundNotification)
             .sink { [weak self] _ in self?.streamer.setBackgrounded(true) }
@@ -463,23 +510,56 @@ final class DashboardController: ObservableObject {
             s.cockpitPowerMix = max(0, snapshot.cockpitPowerMix - max(0, dt) / 0.35)
         }
         snapshot = s
+        if uiSpeedSource != s.speedSource { uiSpeedSource = s.speedSource }
+        if uiConnected != s.dashboardConnected { uiConnected = s.dashboardConnected }
+        if uptime - lastStockUI >= 0.5 {
+            lastStockUI = uptime
+            let uiStock = stockUI.reading
+            if uiStock.watts != stock.watts || uiStock.batteryPercent != stock.batteryPercent ||
+                uiStock.rangeKm != stock.rangeKm || uiStock.rangeMode != stock.rangeMode {
+                stockUI.reading = stock
+            }
+        }
 
         watchVehicleNavigation()
 
         let foreground = UIApplication.shared.applicationState != .background
         let previewInterval = (s.speedEffects.isAnimating || animatingDial) ? 0.061 : 0.19
-        let wantsPreview = foreground && (wallpapers.isAnimated(theme) || uptime - lastPreviewAt >= previewInterval)
+        let wantsPreview = foreground && previewOnScreen && !previewCovered && (wallpapers.isAnimated(theme) || resourceGIF != nil || uptime - lastPreviewAt >= previewInterval)
         let sendVideo = streaming && !waitingForPower && (streamer.state == .streaming || streamer.state == .waitingReply)
-        guard wantsPreview || sendVideo else { return }
-        let wallpaper = wallpapers.frame(for: theme, at: uptime)
-        if sendVideo, let buffer = renderer.makePixelBuffer(),
-           renderer.render(snapshot: s, theme: theme, into: buffer, wallpaper: wallpaper) {
-            let ms = Int64(uptime * 1000)
-            streamer.submitFrame(buffer, timestampMs: ms)
-        }
-        if wantsPreview {
-            lastPreviewAt = uptime
-            previewImage = renderer.renderPreviewImage(snapshot: s, theme: theme, wallpaper: wallpaper)
+        requestFrame(preview: wantsPreview, video: sendVideo, at: uptime)
+    }
+
+    // Keep one job in flight. The UI publishes completed images only to the preview card.
+    private func requestFrame(preview wantsPreview: Bool, video: Bool, at uptime: TimeInterval) {
+        guard (wantsPreview || video), !drawingFrame else { return }
+        drawingFrame = true
+        if wantsPreview { lastPreviewAt = uptime }
+        let theme = self.theme, s = snapshot, session = udpSession, epoch = previewEpoch
+        let wallpaper = wallpaperFrame(at: uptime), style = styles[theme.rawValue] ?? ThemeStyle()
+        let renderer = self.renderer
+        drawing.async { [weak self] in
+            autoreleasepool {
+                var buffer: CVPixelBuffer?
+                var image: UIImage?
+                if video, let next = renderer.makePixelBuffer(),
+                   renderer.render(snapshot: s, theme: theme, into: next, wallpaper: wallpaper, style: style) {
+                    buffer = next
+                    if wantsPreview { image = renderer.previewFrame(from: next) }
+                } else if wantsPreview {
+                    image = renderer.renderPreviewImage(snapshot: s, theme: theme, wallpaper: wallpaper, style: style)
+                }
+                let completed = (buffer, image)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.drawingFrame = false
+                    guard self.theme == theme, self.previewEpoch == epoch else { return }
+                    if let buffer = completed.0, self.streaming, !self.waitingForPower, self.udpSession == session {
+                        self.streamer.submitFrame(buffer, timestampMs: Int64(uptime * 1000))
+                    }
+                    if let image = completed.1, self.previewOnScreen, !self.previewCovered { self.preview.image = image }
+                }
+            }
         }
     }
 
@@ -519,7 +599,9 @@ final class DashboardController: ObservableObject {
     func renderPreviewNow() {
         clock.invalidate()
         snapshot.clockText = showClock ? clock.label(at: Date()) : nil
-        previewImage = renderer.renderPreviewImage(snapshot: snapshot, theme: theme, wallpaper: wallpapers.frame(for: theme, at: ProcessInfo.processInfo.systemUptime))
+        previewEpoch &+= 1
+        lastPreviewAt = 0
+        requestFrame(preview: previewOnScreen && !previewCovered, video: false, at: ProcessInfo.processInfo.systemUptime)
     }
 }
 

@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "revision": 1,
+  "themes": {
+    "sport": {}, "trackpro": {}, "daylight": {}, "bmwSport": {},
+    "hyperdrive": {}, "firefly": {}, "blade": {}, "kinetik": {}, "virtualCockpit": {}
+  }
+}

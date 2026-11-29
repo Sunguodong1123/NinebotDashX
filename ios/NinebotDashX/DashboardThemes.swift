@@ -187,6 +187,9 @@ private struct RidePanel {
               _ color: UIColor = .white,_ align: NSTextAlignment = .left,
               italic: Bool = false, weight: UIFont.Weight = .heavy, glow: UIColor? = nil, outline: Bool = false) {
         guard width > 0, height > 0, !text.isEmpty else { return }
+        let slot = c.themeStyle.slots?["\(Int(floor(x + 0.5))),\(Int(floor(y + 0.5)))"]
+        let x = x + CGFloat(slot?.dx ?? 0), y = y + CGFloat(slot?.dy ?? 0)
+        let color = slot?.color.flatMap { Int($0, radix: 16) }.map(rgb) ?? color
         if text == "—" {
             let w = min(width, height * 1.05)
             let dx = align == .right ? width-w : align == .center ? (width-w)/2 : 0
@@ -942,7 +945,7 @@ private extension RidePanel {
             if a < -105 { arc(x,y,r-15,a,-105,green,8) }
             else { arc(x,y,r-15,-105,max(-104,a),.white,8) }
         }
-        c.ctx.saveGState();c.ctx.setShadow(offset:.zero,blur:8,color:UIColor.red.cgColor)
+        c.ctx.saveGState();c.ctx.setShadow(offset:.zero,blur:CGFloat(c.themeStyle.needleGlow ?? 8),color:UIColor.red.cgColor)
         stroke([pos(x,y,r*(large ? 0.56 : 0.72),a),pos(x,y,r-8,a)],red,4)
         stroke([pos(x,y,r*(large ? 0.56 : 0.72),a),pos(x,y,r-8,a)],.white,1.2)
         c.ctx.restoreGState()
