@@ -21,9 +21,10 @@ public final class RideService extends Service {
     private final LocationListener gps=new LocationListener(){
         public void onLocationChanged(Location location){
             long stamp=location.getElapsedRealtimeNanos()/1000000;
-            if(SystemClock.elapsedRealtime()-stamp>3500||!location.hasSpeed()||location.hasAccuracy()&&location.getAccuracy()>60
+            long now=SystemClock.elapsedRealtime();
+            if(now-stamp>=2500||!location.hasSpeed()||location.hasAccuracy()&&location.getAccuracy()>60
                 ||location.hasSpeedAccuracy()&&location.getSpeedAccuracyMetersPerSecond()>3)return;
-            ride.gps(stamp,location.getSpeed()*3.6,location.hasBearing()?location.getBearing():Double.NaN,location.hasAltitude()?location.getAltitude():Double.NaN);
+            ride.gps(stamp,location.getSpeed()*3.6,location.hasBearing()?location.getBearing():Double.NaN,location.hasAltitude()?location.getAltitude():Double.NaN,now);
         }
         public void onStatusChanged(String p,int s,Bundle b){} public void onProviderEnabled(String p){}public void onProviderDisabled(String p){}
     };
@@ -50,7 +51,7 @@ public final class RideService extends Service {
             status=pair?"正在连接所选车辆":"等待仪表连接";
             if(Build.VERSION.SDK_INT>=29)startForeground(5,notification(status),type);else startForeground(5,notification(status));
             active=!pair;pairing=pair;wants=true;retry=!pair&&getSharedPreferences("dash",0).getBoolean("reconnect",true);
-            ride=new Ride();epoch++;
+            ride=new Ride();ride.setHybrid(getSharedPreferences("dash",0).getBoolean("hybridSpeed",true));epoch++;
             if(!pair){
                 lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"NinebotDashX:projection");lock.acquire();
                 if(location&&locations.isProviderEnabled(LocationManager.GPS_PROVIDER))locations.requestLocationUpdates(LocationManager.GPS_PROVIDER,500,0,gps);

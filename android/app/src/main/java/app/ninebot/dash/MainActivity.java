@@ -12,7 +12,7 @@ import android.widget.*;
 import java.util.*;
 
 public final class MainActivity extends Activity {
-    private SharedPreferences prefs;private LinearLayout root;private Preview preview;private TextView status,chosen;private Button start;private Switch demo;
+    private SharedPreferences prefs;private LinearLayout root;private Preview preview;private TextView status,chosen,speedSource;private Button start;private Switch demo;
     private VehiclePicker picker;private Runnable pending;private boolean visible;private int wallTheme;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final Runnable tick=new Runnable(){public void run(){if(!visible)return;
@@ -20,6 +20,8 @@ public final class MainActivity extends Activity {
         boolean busy=RideService.active||RideService.pairing;start.setText(busy?"停止当前连接":"开始投屏到九号 5 寸仪表");
         if(busy&&demo.isChecked())demo.setChecked(false);
         chosen.setText(prefs.getString("name","尚未选择车辆"));
+        String source="当前来源 · "+(demo.isChecked()?"模拟骑行":RideService.ride.speedSourceAt(SystemClock.elapsedRealtime()));
+        if(!source.contentEquals(speedSource.getText()))speedSource.setText(source);
         preview.invalidate();ui.postDelayed(this,125);
     }};
     int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
@@ -43,6 +45,17 @@ public final class MainActivity extends Activity {
         label("仪表主题",18);
         Spinner themes=new Spinner(this);ArrayAdapter<String> themesAdapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,Dashboard.NAMES);themes.setAdapter(themesAdapter);root.addView(themes);themes.setSelection(prefs.getInt("theme",3));
         themes.setOnItemSelectedListener(listener(i->prefs.edit().putInt("theme",i).apply()));
+        label("测速模式",16);
+        Spinner speedMode=new Spinner(this);
+        speedMode.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"仅 GPS","蓝牙＋GPS"}));
+        root.addView(speedMode);
+        speedMode.setSelection(prefs.getBoolean("hybridSpeed",true)?1:0);
+        speedMode.setOnItemSelectedListener(listener(i->{
+            boolean hybrid=i==1;
+            prefs.edit().putBoolean("hybridSpeed",hybrid).apply();
+            RideService.ride.setHybrid(hybrid);
+        }));
+        speedSource=label("",14);
         label("速度表最高刻度",16);String[] limits=new String[Dashboard.LIMITS.length];int current=0;
         for(int i=0;i<limits.length;i++){limits[i]=Dashboard.LIMITS[i]+" km/h";if(prefs.getInt("scale",80)==Dashboard.LIMITS[i])current=i;}
         Spinner scale=new Spinner(this);scale.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,limits));root.addView(scale);scale.setSelection(current);scale.setOnItemSelectedListener(listener(i->prefs.edit().putInt("scale",Dashboard.LIMITS[i]).apply()));
@@ -50,6 +63,8 @@ public final class MainActivity extends Activity {
         button("恢复当前主题默认壁纸",v->prefs.edit().remove("wall."+Dashboard.IDS[prefs.getInt("theme",3)]).apply());
         option("精准续航通道（按车型支持）","precise",false).setOnCheckedChangeListener((b,on)->{prefs.edit().putBoolean("precise",on).apply();synchronized(RideService.ride){RideService.ride.rangeAt=-1;}});
         option("仪表重新上电后重投","reconnect",true);
+        label("应用更新",18);
+        button("检查更新",v->ReleaseUpdates.check(this,(Button)v));
     }
     private interface Choice {void select(int value);}
     private AdapterView.OnItemSelectedListener listener(Choice cb){return new AdapterView.OnItemSelectedListener(){

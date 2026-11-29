@@ -34,7 +34,7 @@ for field in StockVehicleField.allCases {
         precondition(!allowed(VehicleBLEFrame(src: frame.src, dst: frame.dst, command: frame.command,
                                              index: frame.index, payload: Data([byte]))))
     }
-    for index: UInt8 in [0x26, 0x5e, 0, 255] {
+    for index: UInt8 in [0x27, 0x5e, 0, 255] {
         precondition(!allowed(VehicleBLEFrame(src: frame.src, dst: frame.dst, command: frame.command,
                                              index: index, payload: frame.payload)))
     }
@@ -45,11 +45,11 @@ for field in StockVehicleField.allCases {
 }
 precondition(StockVehicleField.allCases.map { Array(try! $0.request.encode()) } == [
     [0x5a,0xa5,1,0x3e,1,1,0xb5,2], [0x5a,0xa5,1,0x3e,1,1,0x25,2],
-    [0x5a,0xa5,1,0x3e,1,1,0xbd,2], [0x5a,0xa5,1,0x3e,1,1,0xaf,2]
+    [0x5a,0xa5,1,0x3e,1,1,0xbd,2], [0x5a,0xa5,1,0x3e,1,1,0xaf,2], [0x5a,0xa5,1,0x3e,1,1,0x26,2]
 ])
 precondition(allowed(VehicleBLEFrame(src: 0x3e, dst: 0x23, command: 0x71, index: 0, payload: Data([1])), active: false))
 precondition(allowed(VehicleBLEFrame(src: 0x3e, dst: 0x23, command: 0x71, index: 0, payload: Data([0])), projection: false))
-print("Four exact read frames permitted in the active authenticated session; navigation unaffected.")
+print("Five exact read frames permitted in the active authenticated session; navigation unaffected.")
 
 precondition(request(0, false) == nil && request(0) == .battery)
 reply(.battery, [89, 0], at: 0.01, source: 4)
@@ -62,8 +62,10 @@ precondition(request(0.07) == .range)
 reply(.range, [0x3e,3], at: 0.08)
 precondition(request(0.14) == .power)
 reply(.power, [0xdc,5], at: 0.15)
+precondition(request(0.19) == .speed)
+reply(.speed, [0xf0, 0], at: 0.195)
 let initial = polls.readings(at: 0.2)
-precondition(initial.batteryPercent == 89 && initial.rangeKm == 83 && initial.watts == 1500)
+precondition(initial.batteryPercent == 89 && initial.rangeKm == 83 && initial.watts == 1500 && initial.speedKph == 24)
 var dash = TelemetrySnapshot()
 dash.speedKph = 27.5
 initial.apply(to: &dash)
@@ -74,7 +76,7 @@ reply(.power, [0x12,0xfd], at: 0.4)
 precondition(polls.readings(at: 0.41).watts == -750)
 precondition(request(0.66) == .power)
 reply(.power, [0, 0], at: 0.68)
-precondition(polls.readings(at: 0.7).watts == 0 && messages.count == 3)
+precondition(polls.readings(at: 0.7).watts == 0 && messages.count == 4)
 precondition(polls.readings(at: 3.3).watts == nil && polls.readings(at: 3.3).batteryPercent == 89)
 precondition(polls.readings(at: 9.09).batteryPercent == nil && polls.readings(at: 9.09).rangeKm == nil)
 print("89%, 83 km, 1500 W, regen, valid zero, independent expiry and original speed passed.")
@@ -86,6 +88,8 @@ precondition(polls.readings(at: 10.81).batteryPercent == nil && request(10.82) =
 reply(.range, [0xff,0xff], at: 10.83)
 precondition(request(10.84) == .power)
 reply(.power, [9], at: 10.85)
+precondition(request(10.86) == .speed)
+reply(.speed, [0xff,0xff], at: 10.87)
 precondition(request(11) == nil && request(14.83) == .battery)
 reply(.battery, [255,0], at: 14.84)
 precondition(polls.readings(at: 14.84).batteryPercent == nil)
@@ -94,6 +98,8 @@ reply(.range, [0,0], at: 14.86)
 precondition(request(14.87) == .power)
 reply(.power, [0,0], at: 14.88)
 precondition(polls.readings(at: 14.9).rangeKm == 0 && polls.readings(at: 14.9).watts == 0)
+precondition(request(14.90) == .speed)
+reply(.speed, [0,0], at: 14.91)
 precondition(request(30) == .battery)
 reply(.battery, [0], at: 30.01)
 precondition(polls.readings(at: 30.01).batteryPercent == 0)
@@ -118,12 +124,12 @@ polls.sendFailed(at: 0) { messages.append($0) }
 precondition(request(0.01) == .range)
 reply(.range, [5,0], at: 0.02)
 var slowOrder: [StockVehicleField] = []
-for now in [20.0, 40, 60] {
+for now in [20.0, 40, 60, 80] {
     let field = request(now)!
     slowOrder.append(field)
     reply(field, [1,0], at: now + 0.01)
 }
-precondition(slowOrder == [.power, .battery, .range])
+precondition(slowOrder == [.power, .speed, .battery, .range])
 print("Transport failure and sparse dashboard ticks do not starve other fields.")
 
 polls = StockVehicleTelemetry()
@@ -136,6 +142,8 @@ polls.selectRange(.precise)
 precondition(polls.readings(at: 0.04).rangeKm == nil && polls.readings(at: 0.04).batteryPercent == 88)
 precondition(request(0.04) == .power)
 reply(.power, [0,0], at: 0.05)
+precondition(request(0.052) == .speed)
+reply(.speed, [0,0], at: 0.055)
 precondition(request(0.06) == .preciseRange)
 reply(.range, [0x39,0x03], at: 0.07)
 precondition(polls.readings(at: 0.07).rangeKm == nil)
@@ -157,6 +165,8 @@ precondition(polls.readings(at: 0.14).rangeKm == nil && request(0.15) == .range)
 polls.selectRange(.precise)
 precondition(request(0.16) == nil && request(1.0) == .power)
 reply(.power, [42,0], at: 1.01)
+precondition(request(1.012) == .speed)
+reply(.speed, [0,0], at: 1.015)
 precondition(request(1.02) == .preciseRange)
 reply(.preciseRange, [0xff,0xff], at: 1.03)
 precondition(polls.readings(at: 1.04).rangeKm == nil && polls.readings(at: 1.04).watts == 42)
@@ -166,3 +176,34 @@ reply(.battery, [88], at: 2.01)
 precondition(request(2.02) == .preciseRange && request(2.83) == .power)
 precondition(polls.readings(at: 2.84).rangeKm == nil)
 print("PASS precise range mode, decimal dashboard formatting, rapid switch, missing and late replies, and reconnect")
+
+var selector = DashboardSpeedSelector()
+func estimate(_ wheel: Double?, _ gps: Double?, _ fix: Double?) -> (Double, DashboardSpeedSource) {
+    selector.select(bluetooth: wheel, gps: gps, fixTime: fix, phoneSpeed: gps ?? 0)
+}
+precondition(StockVehicleField.speed.decode(Data([0xf5,0])) == 24.5)
+precondition(StockVehicleField.speed.decode(Data([0xff,0xff])) == nil && StockVehicleField.speed.decode(Data([1])) == nil)
+precondition(estimate(0, 0.9, 0) == (0, .bluetooth) && estimate(1, 1.1, 1) == (0, .bluetooth))
+precondition(estimate(24, 24.5, 2) == (24.25, .blended))
+precondition(estimate(24, 28, 3) == (24, .bluetooth))
+precondition(estimate(24, 28, 3) == (24, .bluetooth))
+precondition(estimate(24, 29, 4) == (29, .gps))
+precondition(estimate(21, 23.5, 5) == (23.5, .gps))
+precondition(estimate(21, 22, 6) == (22, .gps))
+precondition(estimate(21, 22, 6) == (22, .gps))
+precondition(estimate(21, 22, 7) == (22, .gps))
+precondition(estimate(21, 22, 8) == (21, .bluetooth))
+precondition(estimate(18, nil, nil) == (18, .bluetooth))
+precondition(estimate(nil, 17, 9) == (17, .gps))
+precondition(estimate(nil, nil, nil) == (0, .waiting))
+
+var gpsOnlyPoller = StockVehicleTelemetry()
+for tick in 0..<100 {
+    let now = Double(tick) / 10
+    if let field = gpsOnlyPoller.next(at: now, canSend: true, includeSpeed: false, report: { _ in }) {
+        precondition(field != .speed)
+        gpsOnlyPoller.accept(VehicleBLEFrame(src: 1,dst: 0x3e,command: 4,index: field.rawValue,payload: Data([0,0])), at: now+0.01) { _ in }
+    }
+}
+precondition(polls.readings(at: 100).speedKph == nil)
+print("PASS hybrid crossover, distinct GPS fixes, stationary zero, fallback and GPS-only polling")

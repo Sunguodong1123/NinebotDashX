@@ -3,7 +3,7 @@ import CoreMotion
 import Foundation
 
 /// GPS + 50Hz IMU speed fusion with simple latency compensation.
-/// Live dashboard speed comes from phone sensors.
+/// Provides phone motion and timestamped GPS fixes to the dashboard.
 final class SpeedFusionEngine: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published private(set) var speedKph: Double = 0
     @Published private(set) var longitudinalG: Double = 0
@@ -19,6 +19,10 @@ final class SpeedFusionEngine: NSObject, ObservableObject, CLLocationManagerDele
     private let motionManager = CMMotionManager()
     private var rawGPSSpeedKph: Double = 0
     private var lastGPSAt: Date?
+    func speedFix(at now: Date) -> (kph: Double, time: TimeInterval)? {
+        guard let lastGPSAt, (0..<2.5).contains(now.timeIntervalSince(lastGPSAt)) else { return nil }
+        return (rawGPSSpeedKph, lastGPSAt.timeIntervalSinceReferenceDate)
+    }
     private var forwardAccel: Double = 0 // m/s² gravity-compensated, device-forward
     private var fusionTimer: Timer?
     private var running = false
@@ -90,6 +94,9 @@ final class SpeedFusionEngine: NSObject, ObservableObject, CLLocationManagerDele
             }
             onLog?("GPS 定位权限已就绪（车载高敏模式 + 50Hz 惯导融合）")
         case .denied, .restricted:
+            locationReady = false
+            lastGPSAt = nil
+            hasGPSFix = false
             onLog?("未获得定位权限，请在系统设置中开启位置权限以读取 GPS 速度")
         default: break
         }
@@ -99,7 +106,7 @@ final class SpeedFusionEngine: NSObject, ObservableObject, CLLocationManagerDele
         guard let latest = locations.last, latest.horizontalAccuracy >= 0, latest.horizontalAccuracy < 40 else { return }
         hasGPSFix = true
         altitudeMeters = latest.verticalAccuracy >= 0 ? latest.altitude : nil
-        guard latest.speed.isFinite, latest.speed >= 0,
+        guard latest.speed.isFinite, (0...300).contains(latest.speed * 3.6), latest.speedAccuracy <= 3,
               lastGPSAt.map({ latest.timestamp > $0 }) ?? true else { return }
         rawGPSSpeedKph = latest.speed * 3.6
         lastGPSAt = latest.timestamp
@@ -110,15 +117,13 @@ final class SpeedFusionEngine: NSObject, ObservableObject, CLLocationManagerDele
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        lastGPSAt = nil
         hasGPSFix = false
     }
 
     private func tick() {
         guard running else { return }
-        let gpsKph = lastGPSAt.flatMap { timestamp -> Double? in
-            let age = Date().timeIntervalSince(timestamp)
-            return (0..<2.5).contains(age) ? rawGPSSpeedKph : nil
-        }
+        let gpsKph = speedFix(at: Date())?.kph
         let uptime = ProcessInfo.processInfo.systemUptime
         let motion = motionManager.deviceMotion.flatMap { sample in
             (0..<0.5).contains(uptime - sample.timestamp) ? sample : nil

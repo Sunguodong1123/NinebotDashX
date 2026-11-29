@@ -113,11 +113,15 @@ final class VehicleLink {
             else if((phase==Phase.ACTIVE||phase==Phase.OPEN)&&index==0x30)send(0x23,0x71,0x30,(byte)1);
             return;
         }
-        if(src==1&&cmd==4&&index==reading&&now()-readAt<900){
+        if(phase==Phase.ACTIVE&&src==1&&cmd==4&&index==reading&&now()-readAt<900){
             boolean precise=context.getSharedPreferences("dash",0).getBoolean("precise",false);
             if((index==0xaf&&!precise)||(index==0x25&&precise)){reading=-1;return;}
             reading=-1;
-            if(index==0xb5&&data.length>=1&&data.length<=2&&(data[0]&255)<=100)ride.reading(index,data[0]&255,now());
+            if(index==0x26){
+                double speed=Ride.decodeWheel(data);
+                ride.reading(index,speed,now());
+                if(!Double.isFinite(speed))next[index]=now()+4000;
+            }else if(index==0xb5&&data.length>=1&&data.length<=2&&(data[0]&255)<=100)ride.reading(index,data[0]&255,now());
             else if(data.length==2){int word=(data[0]&255)+(data[1]&255)*256;
                 if(index==0xbd)ride.reading(index,(short)word,now());else if(word!=65535)ride.reading(index,word*.1,now());}
         }
@@ -134,9 +138,9 @@ final class VehicleLink {
                 if(phase==Phase.ACTIVE){
                     if(reading>=0&&t-readAt>=900){next[reading]=t+4000;reading=-1;}
                     boolean precise=context.getSharedPreferences("dash",0).getBoolean("precise",false);
-                    int[] fields={0xb5,precise?0xaf:0x25,0xbd};
-                    if(reading<0)for(int n=0;n<3;n++){int f=fields[(slot+n)%3];if(t<next[f])continue;
-                        reading=f;readAt=t;slot=(slot+n+1)%3;next[f]=t+(f==0xbd?250:2500);send(1,1,f,(byte)2);break;}
+                    int[] fields={0xb5,precise?0xaf:0x25,0xbd,0x26};
+                    if(reading<0)for(int n=0;n<fields.length;n++){int f=fields[(slot+n)%fields.length];if(t<next[f] || (f==0x26 && !ride.usesWheel()))continue;
+                        reading=f;readAt=t;slot=(slot+n+1)%fields.length;next[f]=t+(f==0xbd?250:f==0x26?500:2500);send(1,1,f,(byte)2);break;}
                 }
             }
         }catch(Exception e){end(false,e.getMessage());return;}

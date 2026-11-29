@@ -6,6 +6,7 @@ enum StockVehicleField: UInt8, CaseIterable {
     case range = 0x25
     case power = 0xbd
     case preciseRange = 0xaf
+    case speed = 0x26
 
     static let display: UInt8 = 0x01
     static let phone: UInt8 = 0x3e
@@ -15,14 +16,15 @@ enum StockVehicleField: UInt8, CaseIterable {
     var request: VehicleBLEFrame {
         VehicleBLEFrame(src: Self.phone, dst: Self.display, command: Self.read, index: rawValue, payload: Data([2]))
     }
-    var interval: TimeInterval { self == .power ? 0.25 : 2.5 }
-    var lifetime: TimeInterval { self == .power ? 2.5 : 9 }
+    var interval: TimeInterval { self == .speed ? 0.5 : (self == .power ? 0.25 : 2.5) }
+    var lifetime: TimeInterval { self == .speed ? 1.5 : (self == .power ? 2.5 : 9) }
     var label: String {
         switch self {
         case .battery: return "原厂电量"
         case .range: return "常规续航 0x25"
         case .preciseRange: return "精准续航 0xAF"
         case .power: return "车辆功率"
+        case .speed: return "车辆速度 0x26"
         }
     }
 
@@ -36,6 +38,7 @@ enum StockVehicleField: UInt8, CaseIterable {
         switch self {
         case .range, .preciseRange: return word == .max ? nil : Double(word) / 10
         case .power: return Double(Int16(bitPattern: word))
+        case .speed: return word <= 3000 ? Double(word) / 10 : nil
         case .battery: return nil
         }
     }
@@ -45,6 +48,7 @@ struct StockVehicleReadings {
     var batteryPercent: Int?
     var rangeKm: Double?
     var watts: Double?
+    var speedKph: Double?
     var rangeMode: VehicleRangeMode = .standard
 
     static func rangeText(_ km: Double?) -> String {
@@ -98,7 +102,7 @@ struct StockVehicleTelemetry {
     }
 
     // One outstanding read. Each missing field backs off independently so the other fields still progress.
-    mutating func next(at now: TimeInterval, canSend: Bool, report: (String) -> Void) -> StockVehicleField? {
+    mutating func next(at now: TimeInterval, canSend: Bool, includeSpeed: Bool = true, report: (String) -> Void) -> StockVehicleField? {
         if let request = pending {
             guard now >= request.deadline else { return nil }
             if pendingRangeObsolete {
@@ -109,11 +113,11 @@ struct StockVehicleTelemetry {
             }
         }
         guard canSend else { return nil }
-        let fields: [StockVehicleField] = [.battery, rangeMode.field, .power]
+        let fields: [StockVehicleField] = [.battery, rangeMode.field, .power, .speed]
         for offset in fields.indices {
             let index = (cursor + offset) % fields.count
             let field = fields[index]
-            guard now >= due[field, default: 0] else { continue }
+            guard (field != .speed || includeSpeed), now >= due[field, default: 0] else { continue }
             cursor = (index + 1) % fields.count
             pending = (field, now + 0.8)
             due[field] = now + field.interval
@@ -169,6 +173,6 @@ struct StockVehicleTelemetry {
             guard let sample = samples[field], now >= sample.time, now - sample.time < field.lifetime else { return nil }
             return sample.value
         }
-        return StockVehicleReadings(batteryPercent: value(.battery).map(Int.init), rangeKm: value(rangeMode.field), watts: value(.power), rangeMode: rangeMode)
+        return StockVehicleReadings(batteryPercent: value(.battery).map(Int.init), rangeKm: value(rangeMode.field), watts: value(.power), speedKph: value(.speed), rangeMode: rangeMode)
     }
 }

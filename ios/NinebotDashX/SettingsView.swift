@@ -39,8 +39,14 @@ struct SettingsView: View {
                 }
 
                 Section("测速") {
-                    LabeledContent("车速来源", value: "手机 GPS＋惯导")
+                    Picker("测速模式", selection: $controller.hybridSpeedEnabled) {
+                        Text("仅 GPS").tag(false)
+                        Text("蓝牙＋GPS").tag(true)
+                    }.pickerStyle(.segmented)
+                    LabeledContent("当前来源", value: controller.demoMode ? "模拟骑行" : controller.snapshot.speedSource.rawValue)
                 }
+
+                AppUpdateSection()
 
                 Section("操作") {
                     Button("里程清零") { controller.resetTrip() }
@@ -129,5 +135,56 @@ private struct PowerReferenceEditor: View {
         .navigationTitle("超跑座舱功率量程")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { draft = reference.map { String($0) } ?? "" }
+    }
+}
+
+private struct AppUpdateSection: View {
+    @ViewState private var checking = false
+    @ViewState private var feedback = ""
+    @ViewState private var available: ReleaseUpdates?
+    @Environment(\.openURL) private var openURL
+    private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    private let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+
+    var body: some View {
+        Section("应用更新") {
+            LabeledContent("当前版本", value: "\(version) (\(build))")
+            Button(checking ? "正在检查…" : "检查更新") {
+                Task { await check() }
+            }.disabled(checking)
+            if !feedback.isEmpty { Text(feedback).font(.footnote) }
+            if let available {
+                Button("用 SideStore 安装新版") { openSideStore("install", available.package) }
+                Link("下载 IPA", destination: available.package)
+            }
+            Button("添加 SideStore 更新源") { openSideStore("source", ReleaseUpdates.source) }
+            Button("复制订阅地址") {
+                UIPasteboard.general.string = ReleaseUpdates.source.absoluteString
+                feedback = "已复制订阅地址"
+            }
+        }
+    }
+    @MainActor private func check() async {
+        guard !checking else { return }
+        checking = true
+        feedback = ""
+        available = nil
+        defer { checking = false }
+        do {
+            let latest = try await ReleaseUpdates.check()
+            if latest.newer(than: version, build: Int(build) ?? 0) {
+                available = latest
+                feedback = "可更新到 \(latest.iosVersion) (\(latest.iosBuild))"
+            } else {
+                feedback = "当前已是最新版本"
+            }
+        } catch {
+            feedback = "检查失败，请确认手机能访问 GitHub 后重试。"
+        }
+    }
+    private func openSideStore(_ action: String, _ url: URL) {
+        openURL(ReleaseUpdates.sideStore(action, url: url)) { opened in
+            if !opened { feedback = "未能打开 SideStore。可以复制订阅地址，或下载新版 IPA 自行签名。" }
+        }
     }
 }

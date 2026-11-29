@@ -18,7 +18,35 @@ public final class Regression {
         r.reading(0x25,82.5,10500);r.reading(0xb5,88,10500);r.reading(0xbd,-475,10500);
         Ride fresh=r.snapshot(11000,80);check(fresh.field("range","").equals("82.5 km")&&fresh.field("watts","").equals("-475"),"vehicle readings");
         check(r.snapshot(20000,80).field("range","").equals("—"),"stale range");
-        check(r.snapshot(11000,80).field("source","").equals("等待数据"),"demo isolated");
+        check(r.snapshot(11000,80).field("source","").equals("等待车速"),"demo isolated");
+        Ride hybrid=new Ride();
+        check(Ride.decodeWheel(hex("f500"))==24.5 && Double.isNaN(Ride.decodeWheel(hex("ffff"))) && Double.isNaN(Ride.decodeWheel(hex("01"))),"wheel decoding");
+        hybrid.heartbeat(1000);
+        hybrid.gps(1000,1,0,0); hybrid.reading(0x26,0,1000);
+        hybrid.reading(0x26,1,1500);
+        check(hybrid.snapshot(1500,80).speed==0,"parked wheel jitter");
+        hybrid.gps(2000,24.5,0,0); hybrid.reading(0x26,24,2000);
+        check(hybrid.snapshot(2100,80).speed==24.25,"fractional blend");
+        hybrid.gps(2500,28,0,0);
+        check(hybrid.snapshot(2800,80).speed==24,"repeated frame cannot confirm GPS");
+        hybrid.reading(0x26,24,2950); hybrid.gps(3000,29,0,0);
+        check(hybrid.snapshot(3100,80).speed==29,"GPS passes clipped wheel");
+        hybrid.heartbeat(4000);
+        for(int t=4000;t<=6000;t+=500){
+            hybrid.reading(0x26,21,t); hybrid.gps(t,22,0,0);
+            check(hybrid.snapshot(t,80).speed==(t<6000?22:21),"low GPS hysteresis");
+        }
+        check(hybrid.km>0 && hybrid.peak==29,"mixed trip");
+        hybrid.setHybrid(false);
+        hybrid.reading(0x26,5,6100);
+        check(hybrid.snapshot(6100,80).speed==22 && !hybrid.usesWheel(),"live switch GPS only");
+        check(hybrid.snapshot(8500,80).speed==0,"stale GPS");
+        hybrid.setHybrid(true); hybrid.reading(0x26,12,8600); hybrid.heartbeat(8700);
+        hybrid.reading(0x26,14,8900);
+        check(hybrid.snapshot(9000,80).speed==14,"wheel without GPS");
+        check(hybrid.snapshot(10400,80).field("source","").equals("等待车速"),"wheel expiry");
+        hybrid.gps(10400,18,0,0); hybrid.reading(0x26,10,10400); hybrid.clearVehicle();
+        check(hybrid.snapshot(10500,80).speed==18,"GPS after disconnect");
         // Fixtures generated independently by iOS build 30, entirely synthetic.
         OwnerSession crypto=new OwnerSession(ascii("DASH-TEST"));
         same(crypto.send(4,0x5b,0),"5aa50011438f60000062ff0000");

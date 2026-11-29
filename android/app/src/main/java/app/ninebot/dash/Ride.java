@@ -8,6 +8,86 @@ final class Ride {
     double power=Double.NaN, battery=Double.NaN, range=Double.NaN;
     long gpsTime=-1, lastBeat=-1, segment=-1, elapsed, powerAt=-1, batteryAt=-1, rangeAt=-1;
     boolean moving, demo, authenticated;
+    private boolean hybrid = true, wheelMoving, high;
+    private long wheelAt = -1, lastFix = -1, aboveSince = -1, belowSince = -1;
+    private long lastSpeedEvent = -1, previousExpiry = -1, historyAt = -1;
+    private double phoneSpeed, wheelSpeed, previousSpeed;
+    private Source source = Source.WAITING;
+
+    enum Source {
+        WAITING("等待车速"), BLE("蓝牙车速"), MIXED("混合车速"), GPS("GPS 车速");
+        final String label;
+        Source(String label) { this.label = label; }
+    }
+    synchronized void setHybrid(boolean enabled) {
+        if (hybrid == enabled) return;
+        hybrid = enabled;
+        clearWheel();
+    }
+    synchronized boolean usesWheel() { return hybrid; }
+    private void resetBand() {
+        high = false;
+        lastFix = aboveSince = belowSince = -1;
+    }
+    private void clearWheel() {
+        wheelAt = lastSpeedEvent = -1;
+        wheelMoving = false;
+        resetBand();
+    }
+    static double decodeWheel(byte[] data) {
+        if (data.length != 2) return Double.NaN;
+        int raw = (data[0] & 255) | ((data[1] & 255) << 8);
+        return raw <= 3000 ? raw / 10.0 : Double.NaN;
+    }
+    private static boolean fresh(long now, long stamp, long lifetime) {
+        return stamp >= 0 && now >= stamp && now - stamp < lifetime;
+    }
+    private void selectSpeed(long now) {
+        boolean gps = fresh(now, gpsTime, 2500);
+        boolean wheel = hybrid && fresh(now, wheelAt, 1500);
+        if (!wheel || !gps) {
+            resetBand();
+            source = wheel ? Source.BLE : gps ? Source.GPS : Source.WAITING;
+            speed = wheel ? wheelSpeed : gps ? phoneSpeed : 0;
+            return;
+        }
+        if (lastFix != gpsTime) {
+            if (lastFix >= 0 && gpsTime - lastFix >= 2500) resetBand();
+            lastFix = gpsTime;
+            aboveSince = phoneSpeed >= 25 ? (aboveSince < 0 ? gpsTime : aboveSince) : -1;
+            belowSince = phoneSpeed < 23 ? (belowSince < 0 ? gpsTime : belowSince) : -1;
+            if (aboveSince >= 0 && gpsTime - aboveSince >= 400) high = true;
+            if (belowSince >= 0 && gpsTime - belowSince >= 2000) high = false;
+        }
+        if (high) {
+            speed = phoneSpeed;
+            source = Source.GPS;
+        } else if (phoneSpeed > 24 && phoneSpeed < 25) {
+            speed = wheelSpeed + (phoneSpeed - wheelSpeed) * (phoneSpeed - 24);
+            source = Source.MIXED;
+        } else {
+            speed = wheelSpeed;
+            source = Source.BLE;
+        }
+    }
+    private void recordSpeed(long now) {
+        selectSpeed(now);
+        if (segment >= 0 && now >= segment && now - lastBeat <= 3500 && source != Source.WAITING) {
+            peak = Math.max(peak, speed);
+            if (lastSpeedEvent >= 0 && now <= previousExpiry) {
+                long dt = now - Math.max(lastSpeedEvent, segment);
+                if (dt > 0) km += (previousSpeed + speed) * .5 * dt / 3600000.0;
+            }
+        }
+        lastSpeedEvent = now;
+        previousSpeed = speed;
+        previousExpiry = source == Source.GPS ? gpsTime + 2500 : wheelAt + 1500;
+        if (source != Source.WAITING && (historyAt < 0 || now - historyAt >= 500)) {
+            if (history.size() == 36) history.removeFirst();
+            history.add(speed);
+            historyAt = now;
+        }
+    }
     int limit=80;
     private final ArrayDeque<Double> history=new ArrayDeque<>();
 
@@ -18,39 +98,55 @@ final class Ride {
     }
     synchronized void pause(long now) {
         if(segment>=0) elapsed+=Math.max(0,Math.min(now,lastBeat+3500)-segment);
-        segment=-1;lastBeat=-1;
+        segment=-1;lastBeat=-1;lastSpeedEvent=-1;
     }
     synchronized void expire(long now) {
         if(lastBeat>=0 && now-lastBeat>3500) pause(now);
     }
     synchronized void gps(long sample, double kph, double course, double meters) {
-        if(!Double.isFinite(kph)||sample<=gpsTime) return;
-        double gap=gpsTime<0?0:(sample-gpsTime)/1000.0;
-        double previous=speed;
-        moving=kph>=(moving?1.4:2.2);
-        speed=moving?Math.max(0,kph):0;
-        g=gap>0 && gap<=3 ? Math.max(-1,Math.min(1,(speed-previous)/3.6/gap/9.80665)):0;
-        if(segment>=0 && sample>=segment && gap>0 && gap<=4 && sample-lastBeat<=3500){
-            double dt=Math.min(gap,(sample-segment)/1000.0);
-            km+=(speed+previous)*0.5*dt/3600.0;peak=Math.max(peak,speed);
-        }
-        gpsTime=sample;heading=course;altitude=meters;
-        if(history.size()==36)history.removeFirst();
-        history.add(speed);
+        gps(sample, kph, course, meters, sample);
+    }
+    synchronized void gps(long sample, double kph, double course, double meters, long now) {
+        if (!Double.isFinite(kph) || kph < 0 || kph > 300 || sample <= gpsTime || !fresh(now, sample, 2500)) return;
+        double gap = gpsTime < 0 ? 0 : (sample - gpsTime) / 1000.0;
+        double previous = phoneSpeed;
+        moving = moving && gap < 2.5 ? kph > 1.5 : kph >= 2.2;
+        phoneSpeed = moving ? kph : 0;
+        g = gap > 0 && gap < 2.5 ? Math.max(-1, Math.min(1, (phoneSpeed - previous) / 3.6 / gap / 9.80665)) : 0;
+        gpsTime = sample;
+        heading = course;
+        altitude = meters;
+        recordSpeed(now);
     }
     synchronized void reading(int field,double value,long now) {
         switch(field){
+            case 0x26:
+                if (!hybrid) break;
+                if (!Double.isFinite(value) || value < 0 || value > 300) {
+                    clearWheel();
+                    break;
+                }
+                wheelMoving = fresh(now, wheelAt, 1500) && wheelMoving ? value > 1.5 : value >= 2.2;
+                wheelSpeed = wheelMoving ? value : 0;
+                wheelAt = now;
+                recordSpeed(now);
+                break;
             case 0xb5:battery=value;batteryAt=now;break;
             case 0xbd:power=value;powerAt=now;peakPower=Math.max(peakPower,value);peakRegen=Math.max(peakRegen,-value);break;
             case 0x25:case 0xaf:range=value;rangeAt=now;break;
         }
     }
-    synchronized void clearVehicle(){authenticated=false;batteryAt=rangeAt=powerAt=-1;}
+    synchronized void clearVehicle(){clearWheel();authenticated=false;batteryAt=rangeAt=powerAt=-1;}
+    synchronized String speedSourceAt(long now) {
+        selectSpeed(now);
+        return source.label;
+    }
     synchronized Ride snapshot(long now,int maximum){
         expire(now);
+        selectSpeed(now);
         Ride r=new Ride();
         r.limit=maximum;r.km=km;r.peak=peak;r.elapsed=elapsed+(segment<0?0:Math.max(0,now-segment));
-        r.gpsTime=gpsTime>=0 && now-gpsTime<=3500?gpsTime:-1;r.speed=r.gpsTime<0?0:speed;r.g=r.gpsTime<0?0:g;
+        r.gpsTime=fresh(now,gpsTime,2500)?gpsTime:-1;r.speed=speed;r.source=source;r.g=r.gpsTime<0?0:g;
         r.heading=heading;r.altitude=altitude;r.authenticated=authenticated;
         r.power=powerAt>=0&&now-powerAt<2500?power:Double.NaN;
         r.battery=batteryAt>=0&&now-batteryAt<9000?battery:Double.NaN;
@@ -94,7 +190,7 @@ final class Ride {
             case "battery":case "batteryPct":return hasBattery?fmt("%.0f",battery)+(key.endsWith("Pct")?"%":""):"—";
             case "altitude":return fix&&Double.isFinite(altitude)?fmt("%.0f m",altitude):"—";
             case "g":return fmt("%+.2f",g);case "delta":return fmt("%+.1f",speed-avg());
-            case "source":return demo?"模拟骑行":authenticated?"BLE 实时":fix?"GPS 实时":"等待数据";
+            case "source":return demo?"模拟骑行":source.label;
             case "chargeState":return !hasBattery?"—":battery>=70?"充足":battery<=20?"偏低":"正常";
             case "powerCaption":return hasPower?level+"  "+unit:"功率";
             case "level":return level;case "levelCN":return level.equals("ECO")?"经济":level.equals("SPORT")?"运动":level.equals("BOOST")?"推背":level.equals("MAX")?"全力":level;

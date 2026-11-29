@@ -15,6 +15,13 @@ final class DashboardController: ObservableObject {
     @Published var dialLimit = SpeedometerScale.defaultMaximum {
         didSet { UserDefaults.standard.set(dialLimit, forKey: "dashboard.dialLimit") }
     }
+    @Published var hybridSpeedEnabled = true {
+        didSet {
+            UserDefaults.standard.set(hybridSpeedEnabled, forKey: "dashboard.hybridSpeed")
+            speedSelector = DashboardSpeedSelector()
+        }
+    }
+    private var speedSelector = DashboardSpeedSelector()
     private var speedHistory: [Double] = []
     private var powerHold = MotorPowerPeakHold()
     private var speedEffectsTracker = SpeedEffectsTracker()
@@ -118,6 +125,7 @@ final class DashboardController: ObservableObject {
             sizeRawValue: UserDefaults.standard.object(forKey: "antBMSCardSize") as? Int,
             positionRawValue: UserDefaults.standard.object(forKey: "antBMSPosition") as? Int,
             backgroundRawValue: UserDefaults.standard.object(forKey: "antBMSCardBackground") as? Int)
+        hybridSpeedEnabled = UserDefaults.standard.object(forKey: "dashboard.hybridSpeed") as? Bool ?? true
         speedEffectsEnabled = UserDefaults.standard.object(forKey: "dashboard.speedEffects") as? Bool ?? true
         let savedLimit = UserDefaults.standard.integer(forKey: "dashboard.dialLimit")
         dialLimit = SpeedometerScale.maximum(for: savedLimit)
@@ -386,8 +394,6 @@ final class DashboardController: ObservableObject {
         let dt = min(1.0, now.timeIntervalSince(lastSnapshotTime))
         lastSnapshotTime = now
 
-        // Vehicle telemetry never participates in the speed estimate.
-        s.speedKph = fusion.speedKph
         s.longitudinalG = fusion.longitudinalG
         s.leanAngleDeg = fusion.leanAngleDeg
         s.altitudeMeters = fusion.hasGPSFix ? fusion.altitudeMeters : nil
@@ -414,8 +420,11 @@ final class DashboardController: ObservableObject {
         }
 
         let uptime = ProcessInfo.processInfo.systemUptime
-        let stock = vehicle.pollStockTelemetry(at: uptime)
+        let stock = vehicle.pollStockTelemetry(at: uptime, includeSpeed: hybridSpeedEnabled)
         stock.apply(to: &s)
+        let fix = fusion.speedFix(at: now)
+        (s.speedKph, s.speedSource) = speedSelector.select(bluetooth: hybridSpeedEnabled ? stock.speedKph : nil,
+            gps: fix?.kph, fixTime: fix?.time, phoneSpeed: (fix?.kph ?? 0) <= 1.5 ? 0 : fusion.speedKph)
 
         trip.record(speed: s.speedKph, watts: s.vehiclePowerWatts, at: uptime)
         s.tripDistanceKm = trip.distanceKm

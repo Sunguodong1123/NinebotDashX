@@ -194,6 +194,7 @@ struct TelemetrySnapshot {
     var roundDialOutput: Double?
     var speedEffects = SpeedEffectsFrame()
     var speedHistory: [Double] = []
+    var speedSource: DashboardSpeedSource = .waiting
     var speedKph: Double = 0
     var maxSpeedKph: Double = 0
     var avgSpeedKph: Double = 0
@@ -299,5 +300,56 @@ struct TripStats {
             lastSample = now
             lastHeartbeat = reply
         }
+    }
+}
+
+enum DashboardSpeedSource: String {
+    case waiting = "等待车速"
+    case bluetooth = "蓝牙车速"
+    case blended = "混合车速"
+    case gps = "GPS 车速"
+}
+
+/// Advance hysteresis only on distinct GPS fixes, independently of the render frame rate.
+struct DashboardSpeedSelector {
+    private var high = false
+    private var previousFix: TimeInterval?
+    private var aboveSince: TimeInterval?
+    private var belowSince: TimeInterval?
+    private var stopped = true
+
+    mutating func select(bluetooth: Double?, gps: Double?, fixTime: TimeInterval?,
+                         phoneSpeed: Double) -> (Double, DashboardSpeedSource) {
+        guard let bluetooth else {
+            self = Self()
+            return gps == nil ? (0, .waiting) : (phoneSpeed, .gps)
+        }
+        if stopped { stopped = bluetooth < 2.2 } else { stopped = bluetooth <= 1.5 }
+        let wheel = stopped ? 0 : bluetooth
+
+        guard let gps, let fixTime else {
+            high = false
+            previousFix = nil
+            aboveSince = nil
+            belowSince = nil
+            return (wheel, .bluetooth)
+        }
+        if previousFix != fixTime {
+            if let previousFix, fixTime - previousFix >= 2.5 || fixTime < previousFix {
+                high = false
+                aboveSince = nil
+                belowSince = nil
+            }
+            previousFix = fixTime
+            aboveSince = gps >= 25 ? (aboveSince ?? fixTime) : nil
+            belowSince = gps < 23 ? (belowSince ?? fixTime) : nil
+            if let aboveSince, fixTime - aboveSince >= 0.4 { high = true }
+            if let belowSince, fixTime - belowSince >= 2 { high = false }
+        }
+        if high { return (gps <= 1.5 ? 0 : gps, .gps) }
+        if gps > 24 && gps < 25 {
+            return (wheel + (gps - wheel) * (gps - 24), .blended)
+        }
+        return (wheel, .bluetooth)
     }
 }

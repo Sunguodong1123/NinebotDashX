@@ -77,7 +77,7 @@ private struct RidePanel {
         let d = (Int(s.headingDegrees.rounded()) % 360 + 360) % 360
         return "\(["N","NE","E","SE","S","SW","W","NW"][((d+22)/45)%8]) \(d)°"
     }
-    var source: String { s.isSimulated ? "模拟骑行" : s.bleConnected ? "BLE 实时" : s.hasGPSFix ? "GPS 实时" : "等待数据" }
+    var source: String { s.isSimulated ? "模拟骑行" : s.speedSource.rawValue }
     var drive: String { meter.level.chineseName }
     var driveInk: UIColor {
         switch meter.level {
@@ -559,7 +559,7 @@ private extension RidePanel {
         for x in stride(from: 35, through: 838, by: 36) { stroke([(CGFloat(x),54),(CGFloat(x),471)],.white.withAlphaComponent(0.045)) }
         for y in stride(from: 76, through: 470, by: 36) { stroke([(13,CGFloat(y)),(838,CGFloat(y))],.white.withAlphaComponent(0.045)) }
         c.ctx.restoreGState()
-        dot(58,74,4,.white);type(s.isSimulated ? "模拟骑行" : s.bleConnected ? "BLE" : source,69,69,120,11,muted)
+        dot(58,74,4,.white);type(source,69,69,120,11,muted)
         type("K I N E T I K",376,69,86,11,muted); dot(468,78,2,pink)
         for (i,pair) in [("极速",s.maxSpeedKph),("均速",s.avgSpeedKph)].enumerated() {
             let x = CGFloat(54+i*102)

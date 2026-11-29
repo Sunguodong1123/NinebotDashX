@@ -718,7 +718,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
         } catch { fail(CWL("认证处理失败：{1}", [error.localizedDescription]), retryable: false) }
     }
 
-    func pollStockTelemetry(at now: TimeInterval) -> StockVehicleReadings {
+    func pollStockTelemetry(at now: TimeInterval, includeSpeed: Bool) -> StockVehicleReadings {
         guard purpose == .projection, wantsSession, authenticated, !disconnecting,
               let peripheral, peripheral.state == .connected else { return StockVehicleReadings() }
         let writable = outgoing.isEmpty && writeCharacteristic != nil && peripheral.canSendWriteWithoutResponse
@@ -732,7 +732,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
         }
         guard phase == .active else { return StockVehicleReadings() }
         var message: String?
-        let field = stockTelemetry.next(at: now, canSend: writable) { message = $0 }
+        let field = stockTelemetry.next(at: now, canSend: writable, includeSpeed: includeSpeed) { message = $0 }
         if let message { logBLE(message) }
         if let field {
             let request = field.request
