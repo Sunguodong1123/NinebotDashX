@@ -1,0 +1,133 @@
+package app.ninebot.dash;
+
+import android.content.*;
+import android.graphics.*;
+import android.media.*;
+import android.net.*;
+import android.os.*;
+import java.net.*;
+import java.nio.ByteBuffer;
+import java.io.*;
+import java.util.*;
+
+/** All socket, renderer and encoder operations are owned by this thread. */
+final class CastSession extends Thread {
+    interface Listener {void message(String text);void heartbeat();void lost();void returned();}
+    private final Context context;private final Listener listener;private final Ride ride;
+    private final SharedPreferences prefs;
+    private volatile boolean running=true,videoEnabled;
+    private final InetAddress peer;
+    private int counter;
+    private volatile long standbyAt=-1;
+    CastSession(Context c,Ride ride,Listener events,boolean enabled)throws UnknownHostException{
+        super("Five-inch dashboard");context=c;this.ride=ride;listener=events;videoEnabled=enabled;prefs=c.getSharedPreferences("dash",0);peer=InetAddress.getByName("192.168.1.1");
+    }
+    void enable(boolean on){if(!on&&videoEnabled)standbyAt=SystemClock.elapsedRealtime();videoEnabled=on;}
+    void finish(){running=false;interrupt();}
+    private Network route()throws IOException{
+        ConnectivityManager cm=(ConnectivityManager)context.getSystemService(Context.CONNECTIVITY_SERVICE);
+        for(Network network:cm.getAllNetworks()){
+            NetworkCapabilities caps=cm.getNetworkCapabilities(network);LinkProperties props=cm.getLinkProperties(network);
+            if(caps==null||!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)||props==null)continue;
+            for(LinkAddress addr:props.getLinkAddresses()){
+                if(addr.getAddress() instanceof Inet4Address && addr.getPrefixLength()>0 && !addr.getAddress().equals(peer)
+                    &&new IpPrefix(addr.getAddress(),addr.getPrefixLength()).contains(peer))return network;
+            }
+        }
+        throw new IOException("等待手机连接仪表 Wi-Fi");
+    }
+    private DatagramSocket socket(Network network,int port)throws IOException{
+        DatagramSocket s=new DatagramSocket(null);
+        try{s.bind(new InetSocketAddress(port));network.bindSocket(s);s.connect(peer,port);s.setSoTimeout(3);return s;}
+        catch(IOException|RuntimeException e){s.close();throw e;}
+    }
+    @Override public void run(){
+        while(running){
+            try{Network n=route();try(DatagramSocket control=socket(n,5013);DatagramSocket video=socket(n,5012)){stream(n,control,video);}}
+            catch(Exception e){if(running){ride.pause(SystemClock.elapsedRealtime());listener.message(e.getMessage()==null?"等待仪表网络":e.getMessage());}}
+            if(running)try{Thread.sleep(1600);}catch(InterruptedException ignored){}
+        }
+    }
+    private void stream(Network network,DatagramSocket control,DatagramSocket video)throws Exception{
+        Dashboard dashboard=new Dashboard(context);NinebotProtocol protocol=new NinebotProtocol();
+        Map<Integer,Long> probes=new HashMap<>();long nextBeat=0,lastReply=-1;
+        boolean online=false,standbySilent=false;int standbyReplies=0;long nextRouteCheck=0;
+        VideoEncoder encoder=null;long nextFrame=0,encoderRetry=0;int failures=0;
+        try{
+            while(running){
+                long now=SystemClock.elapsedRealtime();
+                if(now>=nextRouteCheck){nextRouteCheck=now+3000;if(!network.equals(route()))throw new IOException("仪表 Wi-Fi 已变化，重新绑定");}
+                if(videoEnabled){standbySilent=false;standbyReplies=0;}
+                else if(now-Math.max(standbyAt,lastReply)>3200){standbySilent=true;standbyReplies=0;}
+                if(now>=nextBeat){
+                    nextBeat=now+1000;int sent=++counter;byte[] hb=NinebotProtocol.heartbeat(sent);
+                    try{control.send(new DatagramPacket(hb,hb.length));probes.put(sent,now);}catch(PortUnreachableException ignored){}
+                    probes.values().removeIf(at->now-at>3200);
+                }
+                for(int i=0;i<8;i++){
+                    DatagramPacket reply=new DatagramPacket(new byte[64],64);
+                    try{control.receive(reply);}catch(SocketTimeoutException|PortUnreachableException e){break;}
+                    if(reply.getLength()!=20)continue;
+                    int id=NinebotProtocol.heartbeatReply(Arrays.copyOf(reply.getData(),20));
+                    if(id<0||probes.remove(id)==null)continue;
+                    lastReply=now;
+                    if(videoEnabled){ride.heartbeat(now);if(!online){online=true;listener.heartbeat();}standbyReplies=0;}
+                    else if(standbySilent&&++standbyReplies==2){listener.returned();}
+                }
+                if(online && (now-lastReply>3500||!videoEnabled)){online=false;ride.pause(now);standbyReplies=0;if(videoEnabled)listener.lost();}
+                if(videoEnabled && now>=nextFrame && now>=encoderRetry){
+                    nextFrame=now+66;
+                    try{
+                        if(encoder==null)encoder=new VideoEncoder();
+                        int theme=prefs.getInt("theme",3),limit=prefs.getInt("scale",80);
+                        String id=Dashboard.IDS[theme];
+                        dashboard.draw(encoder.canvas,ride.snapshot(now,limit),id,prefs.getString("wall."+id,""),now);
+                        encoder.frame(now,protocol,video);failures=0;
+                    }catch(PortUnreachableException e){if(encoder!=null)encoder.keyframe();nextFrame=now+220;}
+                    catch(IllegalStateException|IOException e){if(encoder!=null){encoder.close();encoder=null;}encoderRetry=now+Math.min(8000,1000L<<Math.min(3,failures++));listener.message("重试视频编码 · "+e.getMessage());}
+                }else if(!videoEnabled&&encoder!=null){encoder.close();encoder=null;}
+                Thread.sleep(15);
+            }
+        }finally{if(encoder!=null)encoder.close();if(!running){byte[] bye=NinebotProtocol.bye();try{control.send(new DatagramPacket(bye,bye.length));}catch(Exception ignored){}}}
+    }
+    private static final class VideoEncoder implements AutoCloseable{
+        MediaCodec codec;GpuEncoderSurface surface;byte[] config={};
+        final Bitmap pixels=Bitmap.createBitmap(848,480,Bitmap.Config.ARGB_8888);final Canvas canvas=new Canvas(pixels);
+        final MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
+        final ByteArrayOutputStream fragments=new ByteArrayOutputStream();long fragmentPts=-1,first=-1;boolean partialKey;
+        VideoEncoder()throws IOException{
+            try{
+                codec=MediaCodec.createEncoderByType("video/avc");MediaFormat f=MediaFormat.createVideoFormat("video/avc",848,480);
+                f.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);f.setInteger(MediaFormat.KEY_BIT_RATE,1900000);
+                f.setInteger(MediaFormat.KEY_FRAME_RATE,15);f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,1);f.setInteger(MediaFormat.KEY_PROFILE,MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
+                codec.configure(f,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);surface=new GpuEncoderSurface(codec.createInputSurface(),848,480);codec.start();
+            }catch(IOException|RuntimeException e){close();throw e;}
+        }
+        void keyframe(){Bundle b=new Bundle();b.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME,0);codec.setParameters(b);}
+        void frame(long now,NinebotProtocol protocol,DatagramSocket video)throws Exception{
+            surface.submit(pixels,now*1000,true);
+            for(int n=0;n<32;n++){
+                int i=codec.dequeueOutputBuffer(info,0);
+                if(i==MediaCodec.INFO_TRY_AGAIN_LATER)return;
+                if(i==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED){
+                    config=new byte[0];MediaFormat actual=codec.getOutputFormat();
+                    for(String key:new String[]{"csd-0","csd-1"})if(actual.containsKey(key))config=Avc.join(config,Avc.annexB(Avc.bytes(actual.getByteBuffer(key))));
+                    continue;
+                }if(i<0)continue;
+                byte[] frame;try{ByteBuffer data=codec.getOutputBuffer(i);if(data==null||info.size==0)continue;data.position(info.offset);data.limit(info.offset+info.size);frame=Avc.bytes(data);}finally{codec.releaseOutputBuffer(i,false);}
+                if((info.flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)!=0){config=Avc.annexB(frame);continue;}
+                if(fragments.size()>0&&fragmentPts!=info.presentationTimeUs){fragments.reset();partialKey=false;keyframe();}
+                partialKey|=(info.flags&MediaCodec.BUFFER_FLAG_KEY_FRAME)!=0;fragmentPts=info.presentationTimeUs;fragments.write(frame);
+                if((info.flags&MediaCodec.BUFFER_FLAG_PARTIAL_FRAME)!=0)continue;
+                byte[] bytes=Avc.annexB(fragments.toByteArray());fragments.reset();
+                boolean key=partialKey||Avc.hasNal(bytes,5);partialKey=false;
+                if(key&&(!Avc.hasNal(bytes,7)||!Avc.hasNal(bytes,8)))bytes=Avc.join(config,bytes);
+                if(key&&(!Avc.hasNal(bytes,7)||!Avc.hasNal(bytes,8))){keyframe();continue;}
+                if(first<0)first=info.presentationTimeUs;
+                protocol.sendFrame(bytes,Math.max(0,(info.presentationTimeUs-first)/1000),key,true,
+                    packet->video.send(new DatagramPacket(packet,packet.length)));
+            }
+        }
+        public void close(){try{if(surface!=null)surface.close();}finally{if(codec!=null){try{codec.stop();}catch(RuntimeException ignored){}codec.release();}pixels.recycle();}}
+    }
+}

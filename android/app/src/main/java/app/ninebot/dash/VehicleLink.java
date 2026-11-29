@@ -1,0 +1,148 @@
+package app.ninebot.dash;
+
+import android.bluetooth.*;
+import android.content.*;
+import android.os.*;
+import java.util.*;
+import java.nio.charset.StandardCharsets;
+
+/** One selected vehicle, one serialized GATT connection and one outstanding telemetry read. */
+final class VehicleLink {
+    static final UUID SERVICE=uart(1),WRITE=uart(2),NOTIFY=uart(3),CCCD=UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
+    static UUID uart(int i){return UUID.fromString("6e40000"+i+"-b5a3-f393-e0a9-e50e24dcca9e");}
+    interface Events {void status(String s);void projection(boolean active);void paired();void ended(boolean retry,String why);}
+    enum Phase {DISCOVER,PREPARE,PAIR,AUTH,OPEN,ACTIVE,STANDBY,CLOSED}
+    final Handler h=new Handler(Looper.getMainLooper());
+    final Context context;final Ride ride;final Events events;final BluetoothDevice device;final OwnerKeys keys;final boolean pair;
+    BluetoothGatt gatt;BluetoothGattCharacteristic write;Phase phase=Phase.DISCOVER;
+    OwnerSession crypto;byte[] name,nonce,sn,candidate,pending=new byte[0];
+    final ArrayDeque<byte[]> queue=new ArrayDeque<>();
+    long deadline,nextCommand,writeAt,readAt;int mtu=23,reading=-1,slot;boolean busy,readyForP;
+    final long[] next=new long[256];
+    static long now(){return SystemClock.elapsedRealtime();}
+    VehicleLink(Context c,BluetoothDevice d,String vehicleName,boolean pairing,Ride r,Events e){
+        context=c;device=d;events=e;ride=r;pair=pairing;keys=new OwnerKeys(c);
+        byte[] b=vehicleName.getBytes(StandardCharsets.UTF_8);name=Arrays.copyOfRange(b,Math.max(0,b.length-16),b.length);
+    }
+    void start(){
+        try{crypto=new OwnerSession(name);deadline=now()+18000;gatt=device.connectGatt(context,false,callback,BluetoothDevice.TRANSPORT_LE,BluetoothDevice.PHY_LE_1M_MASK,h);
+            if(gatt==null)throw new IllegalStateException("系统未建立 GATT 连接");h.post(tick);}
+        catch(Exception e){end(false,e.getMessage());}
+    }
+    private void phase(Phase p,int timeout){phase=p;deadline=now()+timeout;nextCommand=now()+2000;}
+    private final BluetoothGattCallback callback=new BluetoothGattCallback(){
+        @Override public void onConnectionStateChange(BluetoothGatt g,int status,int state){
+            if(g!=gatt)return;
+            if(status!=0||state==BluetoothProfile.STATE_DISCONNECTED){end(!pair,"车辆蓝牙已断开");return;}
+            if(state==BluetoothProfile.STATE_CONNECTED){events.status("正在发现九号蓝牙服务");if(!g.discoverServices())end(true,"服务发现失败");}
+        }
+        @Override public void onServicesDiscovered(BluetoothGatt g,int status){
+            if(g!=gatt)return;
+            BluetoothGattService s=g.getService(SERVICE);
+            if(status!=0||s==null||(write=s.getCharacteristic(WRITE))==null||s.getCharacteristic(NOTIFY)==null){end(false,"所选设备没有九号指令服务");return;}
+            if(!g.requestMtu(247))subscribe(g);
+        }
+        @Override public void onMtuChanged(BluetoothGatt g,int size,int status){if(g!=gatt)return;mtu=status==0?size:23;subscribe(g);}
+        @Override public void onDescriptorWrite(BluetoothGatt g,BluetoothGattDescriptor d,int status){
+            if(g!=gatt||phase!=Phase.DISCOVER)return;
+            try{if(status!=0)throw new Exception("通知订阅失败");phase(Phase.PREPARE,8000);send(4,0x5b,0);}
+            catch(Exception e){end(false,e.getMessage());}
+        }
+        @Override public void onCharacteristicWrite(BluetoothGatt g,BluetoothGattCharacteristic c,int status){
+            if(g!=gatt)return;busy=false;if(status!=0){end(true,"蓝牙写入失败 "+status);return;}pump();
+        }
+        @Override public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c){if(g==gatt&&NOTIFY.equals(c.getUuid()))received(c.getValue());}
+        @Override public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] data){if(g==gatt&&NOTIFY.equals(c.getUuid()))received(data);}
+    };
+    private void subscribe(BluetoothGatt g){
+        BluetoothGattCharacteristic c=g.getService(SERVICE).getCharacteristic(NOTIFY);
+        BluetoothGattDescriptor d=c.getDescriptor(CCCD);
+        if(d==null||!g.setCharacteristicNotification(c,true)){end(false,"设备不支持通知");return;}
+        d.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+        if(!g.writeDescriptor(d))end(true,"无法订阅车辆通知");
+    }
+    private void send(int dst,int command,int index,byte... payload)throws Exception{
+        byte[] frame=crypto.send(dst,command,index,payload);int n=Math.max(20,Math.min(512,mtu-3));
+        for(int off=0;off<frame.length;off+=n)queue.add(Arrays.copyOfRange(frame,off,Math.min(frame.length,off+n)));
+        pump();
+    }
+    private void pump(){
+        if(gatt==null||busy||queue.isEmpty())return;
+        write.setWriteType((write.getProperties()&BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE)!=0?BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE:BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+        write.setValue(queue.remove());busy=true;writeAt=now();
+        if(!gatt.writeCharacteristic(write))end(true,"蓝牙发送队列不可用");
+    }
+    private void received(byte[] bytes){
+        if(bytes==null||phase==Phase.CLOSED)return;
+        byte[] all=Arrays.copyOf(pending,pending.length+bytes.length);System.arraycopy(bytes,0,all,pending.length,bytes.length);
+        int i=0;
+        try{while(i+2<all.length){
+            if(all[i]!=0x5a||all[i+1]!=(byte)0xa5||(all[i+2]&255)>242){i++;continue;}
+            int len=(all[i+2]&255)+13;if(i+len>all.length)break;
+            handle(crypto.receive(Arrays.copyOfRange(all,i,i+len)));i+=len;
+            if(phase==Phase.CLOSED)return;
+        }pending=Arrays.copyOfRange(all,i,all.length);}
+        catch(Exception e){end(false,e.getMessage());}
+    }
+    private void auth()throws Exception{crypto.setKey(candidate,nonce);phase(Phase.AUTH,8000);send(4,0x5d,0,sn);}
+    private void open()throws Exception{phase(Phase.OPEN,12000);events.status("已认证，等待仪表开启投屏");send(0x23,0x71,0,(byte)1);}
+    void wake(){if(phase==Phase.STANDBY){try{open();}catch(Exception e){end(true,e.getMessage());}}}
+    private void handle(byte[] b)throws Exception{
+        if(b.length<4||(b[1]&255)!=0x3e)return;
+        int src=b[0]&255,cmd=b[2]&255,index=b[3]&255;byte[] data=Arrays.copyOfRange(b,4,b.length);
+        if(src==4&&cmd==0x5b&&phase==Phase.PREPARE){
+            if(data.length<=16||data.length>80)throw new Exception("车辆身份参数长度无效");
+            nonce=Arrays.copyOf(data,16);sn=Arrays.copyOfRange(data,16,data.length);crypto.begin(nonce);
+            candidate=keys.load(device.getAddress());
+            if(!pair&&candidate!=null&&index!=0){auth();return;}
+            if(!pair)throw new Exception("请先在「选择车辆」中完成 P 键配对");
+            candidate=keys.candidate(device.getAddress());crypto.setKey(name,nonce);phase(Phase.PAIR,65000);
+            events.status("等待车机就绪，请稍候");send(4,0x5c,0,candidate);return;
+        }
+        if(src==4&&cmd==0x5c&&phase==Phase.PAIR){
+            if(index==1)auth();else if(index==0&&!readyForP){readyForP=true;events.status("车机已就绪，请短按车上的 P 键");}return;
+        }
+        if(src==4&&cmd==0x5d&&phase==Phase.AUTH){
+            if(index!=1)throw new Exception("车辆拒绝本机配对记录。请在车辆设置中确认配对状态");
+            if(pair){close();events.paired();return;}
+            synchronized(ride){ride.authenticated=true;}open();return;
+        }
+        if(src==0x23&&cmd==0x71){
+            if(phase==Phase.OPEN&&index==0){phase=Phase.ACTIVE;events.projection(true);}
+            else if((phase==Phase.ACTIVE||phase==Phase.OPEN)&&index==255&&data.length==1&&data[0]==0){phase=Phase.STANDBY;events.projection(false);}
+            else if((phase==Phase.ACTIVE||phase==Phase.OPEN)&&index==0x30)send(0x23,0x71,0x30,(byte)1);
+            return;
+        }
+        if(src==1&&cmd==4&&index==reading&&now()-readAt<900){
+            boolean precise=context.getSharedPreferences("dash",0).getBoolean("precise",false);
+            if((index==0xaf&&!precise)||(index==0x25&&precise)){reading=-1;return;}
+            reading=-1;
+            if(index==0xb5&&data.length>=1&&data.length<=2&&(data[0]&255)<=100)ride.reading(index,data[0]&255,now());
+            else if(data.length==2){int word=(data[0]&255)+(data[1]&255)*256;
+                if(index==0xbd)ride.reading(index,(short)word,now());else if(word!=65535)ride.reading(index,word*.1,now());}
+        }
+    }
+    private final Runnable tick=new Runnable(){public void run(){
+        if(phase==Phase.CLOSED)return;
+        long t=now();
+        try{
+            if(busy&&t-writeAt>4000){end(true,"蓝牙写入超时");return;}
+            if(phase!=Phase.ACTIVE&&phase!=Phase.STANDBY&&t>=deadline){end(!pair,"车辆响应超时");return;}
+            if(!busy&&queue.isEmpty()){
+                if(phase==Phase.PAIR&&t>=nextCommand){nextCommand=t+2000;send(4,0x5c,0,candidate);}
+                if(phase==Phase.OPEN&&t>=nextCommand){nextCommand=t+2000;send(0x23,0x71,0,(byte)1);}
+                if(phase==Phase.ACTIVE){
+                    if(reading>=0&&t-readAt>=900){next[reading]=t+4000;reading=-1;}
+                    boolean precise=context.getSharedPreferences("dash",0).getBoolean("precise",false);
+                    int[] fields={0xb5,precise?0xaf:0x25,0xbd};
+                    if(reading<0)for(int n=0;n<3;n++){int f=fields[(slot+n)%3];if(t<next[f])continue;
+                        reading=f;readAt=t;slot=(slot+n+1)%3;next[f]=t+(f==0xbd?250:2500);send(1,1,f,(byte)2);break;}
+                }
+            }
+        }catch(Exception e){end(false,e.getMessage());return;}
+        if(phase!=Phase.CLOSED)h.postDelayed(this,125);
+    }};
+    void close(){phase=Phase.CLOSED;h.removeCallbacks(tick);queue.clear();ride.clearVehicle();
+        BluetoothGatt g=gatt;gatt=null;if(g!=null){try{g.disconnect();}finally{g.close();}}}
+    private void end(boolean retry,String why){if(phase==Phase.CLOSED)return;close();events.ended(retry,why==null?"车辆连接失败":why);}
+}
