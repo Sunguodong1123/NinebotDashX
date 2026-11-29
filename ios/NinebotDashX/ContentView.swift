@@ -1,36 +1,48 @@
 import SwiftUI
 
 struct ContentView: View {
+    @Environment(\.scenePhase) private var scene
+    @StateObject private var updateNotice = HomeUpdateNotice()
     @EnvironmentObject var controller: DashboardController
     @ViewState private var showSettings = false
     @ViewState private var showPairing = false
     @ViewState private var showBMS = false
+    @ViewState private var showNavigation = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: 16) {
+                    if let release = updateNotice.available {
+                        HomeUpdateBanner(release:release,current:updateNotice.version,build:updateNotice.build,dismiss:updateNotice.dismiss)
+                    }
                     DashboardPreviewCard(preview: controller.preview)
                         .onAppear { controller.previewOnScreen = true; controller.renderPreviewNow() }
                         .onDisappear { controller.previewOnScreen = false }
                     streamControlCard
+                    Button { showNavigation = true } label: {
+                        Label("高德骑行导航", systemImage: "arrow.triangle.turn.up.right.diamond")
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                    }.buttonStyle(.bordered)
                     vehicleCard
                     themeCard
                     StockReadout(state: controller.stockUI) { batteryCard(stock: $0) }
                 }
                 .padding()
             }
-            .onChange(of: showSettings || showPairing || showBMS) { covered in
+            .onChange(of: showSettings || showPairing || showBMS || showNavigation) { covered in
                 controller.previewCovered = covered
                 if !covered { controller.renderPreviewNow() }
             }
+            .task(id: scene) { if scene == .active { await updateNotice.check() } }
             .navigationTitle("NinebotDashX")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }
                 }
             }
-            .sheet(isPresented: $showSettings) { SettingsView().environmentObject(controller) }
+            .sheet(isPresented: $showNavigation) { RideNavigationView(nav: controller.rideNavigation) }
+            .sheet(isPresented: $showSettings) { SettingsView().environmentObject(controller).environmentObject(updateNotice) }
             .sheet(isPresented: $showPairing) {
                 NavigationStack {
                     NinebotVehiclePairingView(connection: controller.vehicle, locked: controller.streaming)
@@ -40,7 +52,7 @@ struct ContentView: View {
                         } }
                 }
             }
-            .sheet(isPresented: $showBMS) { BMSSettingsView().environmentObject(controller) }
+            .sheet(isPresented: $showBMS) { BMSSettingsView().environmentObject(controller).environmentObject(updateNotice) }
         }
     }
 

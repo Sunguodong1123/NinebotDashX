@@ -20,6 +20,7 @@ public final class RideService extends Service {
     private String address="",name="";private boolean wants,retry;
     private final LocationListener gps=new LocationListener(){
         public void onLocationChanged(Location location){
+            RideNavigation.get(RideService.this).locate(location);
             long stamp=location.getElapsedRealtimeNanos()/1000000;
             long now=SystemClock.elapsedRealtime();
             if(now-stamp>=2500||!location.hasSpeed()||location.hasAccuracy()&&location.getAccuracy()>60

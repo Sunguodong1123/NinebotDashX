@@ -11,3 +11,9 @@ precondition(latest.releasePage.absoluteString == "https://github.com/huajiaoshu
 let malformed = Data(#"{"dashRelease":{"iosVersion":"2.6.12","iosBuild":31,"tag":"other/release"}}"#.utf8)
 precondition((try? ReleaseUpdates.parse(malformed)) == nil)
 print("PASS packaged update manifest, build-only and numeric version comparisons, latest Release URL and invalid release")
+
+precondition(!latest.shouldNotify(version:latest.iosVersion,build:latest.iosBuild-1,dismissed:latest.tag))
+precondition(latest.shouldNotify(version:latest.iosVersion,build:latest.iosBuild-1,dismissed:"older-release"))
+precondition(!latest.shouldNotify(version:latest.iosVersion,build:latest.iosBuild,dismissed:nil))
+let restored = try ReleaseUpdates.parse(latest.feedData())
+precondition(restored.tag == latest.tag)

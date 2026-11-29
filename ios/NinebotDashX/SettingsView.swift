@@ -133,6 +133,7 @@ private struct PowerReferenceEditor: View {
 }
 
 private struct AppUpdateSection: View {
+    @EnvironmentObject private var homeNotice: HomeUpdateNotice
     @EnvironmentObject private var controller: DashboardController
     @ViewState private var checking = false
     @ViewState private var feedback = ""
@@ -163,6 +164,7 @@ private struct AppUpdateSection: View {
         var result: [String] = []
         do {
             let latest = try await release
+            homeNotice.accept(latest)
             if latest.newer(than: version, build: Int(build) ?? 0) {
                 available = latest
             } else {

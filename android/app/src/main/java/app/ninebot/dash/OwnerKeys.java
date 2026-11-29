@@ -30,9 +30,12 @@ final class OwnerKeys {
     byte[] candidate(String id)throws Exception{
         byte[] cached=load(id);if(cached!=null)return cached;
         byte[] value=new byte[32];new SecureRandom().nextBytes(value);
+        save(id,value);
+        return value;
+    }
+    void save(String id,byte[] value)throws Exception{
         Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.ENCRYPT_MODE,key());c.updateAAD(id.getBytes("UTF-8"));
         byte[] encrypted=c.doFinal(value),iv=c.getIV(),all=Arrays.copyOf(iv,iv.length+encrypted.length);System.arraycopy(encrypted,0,all,iv.length,encrypted.length);
-        if(!prefs.edit().putString(id,Base64.encodeToString(all,Base64.NO_WRAP)).commit())throw new java.io.IOException("本机配对记录未保存");
-        return value;
+        if(!prefs.edit().putString(id,Base64.encodeToString(all,Base64.NO_WRAP)).commit())throw new java.io.IOException("本机记录未保存");
     }
 }

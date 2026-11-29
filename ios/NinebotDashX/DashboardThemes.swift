@@ -2,10 +2,11 @@ import CoreText
 import UIKit
 
 enum DashboardTheme: String, CaseIterable, Identifiable {
-    case sport, trackpro, daylight, bmwSport, hyperdrive, firefly, blade, kinetik, virtualCockpit
+    case sport, trackpro, daylight, bmwSport, hyperdrive, firefly, blade, kinetik, virtualCockpit, navHUD
     var id: String { rawValue }
     private var labels: (String, String) {
         switch self {
+        case .navHUD: return ("战机导航", "路线地图 · 大箭头")
         case .sport: return ("运动霓虹", "霓虹圆弧")
         case .trackpro: return ("赛道遥测", "赛道转速条")
         case .daylight: return ("极简高亮", "强光白底")
@@ -23,6 +24,7 @@ enum DashboardTheme: String, CaseIterable, Identifiable {
     func draw(on canvas: DashCanvas, snapshot: TelemetrySnapshot) {
         let p = RidePanel(c: canvas, s: snapshot)
         switch self {
+        case .navHUD: canvas.navigationHUD(canvas.guidance, telemetry: snapshot)
         case .sport: p.neon()
         case .trackpro: p.track()
         case .daylight: p.daylight()
@@ -156,6 +158,7 @@ private struct RidePanel {
         let slot: CGRect
         let color: UIColor
         switch theme {
+        case .navHUD: return
         case .bmwSport: slot = CGRect(x:374,y:450,width:151,height:4); color = orange
         case .sport: slot = CGRect(x:630,y:329,width:75,height:4); color = orange
         case .daylight: slot = CGRect(x:716,y:307,width:96,height:4); color = rgb(0xb85207)

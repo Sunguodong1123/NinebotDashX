@@ -13,6 +13,7 @@ final class SpeedFusionEngine: NSObject, ObservableObject, CLLocationManagerDele
     @Published private(set) var hasGPSFix = false
     @Published private(set) var locationReady = false
 
+    var onLocation: ((CLLocation) -> Void)?
     var onLog: ((String) -> Void)?
 
     private let locationManager = CLLocationManager()
@@ -104,6 +105,7 @@ final class SpeedFusionEngine: NSObject, ObservableObject, CLLocationManagerDele
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let latest = locations.last, latest.horizontalAccuracy >= 0, latest.horizontalAccuracy < 40 else { return }
+        onLocation?(latest)
         hasGPSFix = true
         altitudeMeters = latest.verticalAccuracy >= 0 ? latest.altitude : nil
         guard latest.speed.isFinite, (0...300).contains(latest.speed * 3.6), latest.speedAccuracy <= 3,

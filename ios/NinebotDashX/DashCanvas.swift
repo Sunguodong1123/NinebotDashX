@@ -9,6 +9,7 @@ final class DashCanvas {
     let ctx: CGContext
     let size: CGSize
 
+    var guidance: GuidanceFrame?
     var themeStyle = ThemeStyle()
     let wallpaper: UIImage?
 

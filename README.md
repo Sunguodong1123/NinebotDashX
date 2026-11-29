@@ -1,20 +1,28 @@
 # NinebotDashX
 
-把骑行仪表投到九号电动自行车的五寸车机。手机端可以先用模拟骑行预览主题。iOS 版为 **2.6.12（构建 32）**，安卓测试版为 **0.1.2**。
+把骑行仪表投到九号电动自行车的五寸车机。手机端可以先用模拟骑行预览主题。iOS 版为 **2.7.0（构建 33）**，安卓测试版为 **0.2.0**。
 
-[下载未签名 IPA](https://github.com/huajiaoshu520/NinebotDashX/releases/download/v2.6.12-build32/NinebotDashX-2.6.12-build32-unsigned.ipa) · [下载 Android APK](https://github.com/huajiaoshu520/NinebotDashX/releases/download/v2.6.12-build32/NinebotDashX-android-0.1.2.apk) · [全部版本](https://github.com/huajiaoshu520/NinebotDashX/releases)
+[下载最新版 IPA 和 APK](https://github.com/huajiaoshu520/NinebotDashX/releases/latest)
+
+首页会检查 GitHub 新版本。更新卡片显示已安装版本和可下载版本，点「前往下载」打开对应 Release。点 × 只隐藏当前这次发布，设置里仍可手动检查。
+
+## 高德骑行导航
+
+首页打开「高德骑行导航」，保存个人高德 Web 服务 Key，允许精确定位。选择电动车或自行车，搜索并点选目的地后，仪表自动切到「战机导航」。最近五个目的地保存在本机。点「结束导航」恢复出发前的主题。投屏仍使用原有五寸仪表连接。
+
+地图模式显示路线、转弯距离、路名、总剩余公里数和预计到达时间。底图不可用时显示已规划路线和网格。简易模式免下载底图，放大箭头、下个路口距离和剩余公里数。主题预览中开启模拟骑行即可查看示例路口。导航只显示画面。搜索与算路需要互联网；手机把起点、目的地或地图中心发给高德。Key 保存在系统钥匙串或 Android Keystore 保护的本地记录中。
 
 ## iOS
 
-- 支持运动霓虹、赛道遥测、极简高亮、宝马运动、超维引擎、流萤·萨姆、锋线竞速、动能竞速、超跑座舱。可为每款主题单独选照片、GIF、视频或实况照片作为壁纸。
-- 测速模式可选「仅 GPS」或「蓝牙＋GPS」，九款表盘的实时车速、极速和里程共用所选来源。投屏收到仪表对本次心跳的有效回复后开始计时，待机时暂停。顶部时钟与原厂状态栏同排。
+- 支持运动霓虹、赛道遥测、极简高亮、宝马运动、超维引擎、流萤·萨姆、锋线竞速、动能竞速、超跑座舱、战机导航。可为每款主题单独选照片、GIF、视频或实况照片作为壁纸。
+- 测速模式可选「仅 GPS」或「蓝牙＋GPS」，各款表盘的实时车速、极速和里程共用所选来源。投屏收到仪表对本次心跳的有效回复后开始计时，待机时暂停。顶部时钟与原厂状态栏同排。
 - 可从手机当前已连接的兼容 BLE 设备中选车。首次配对需要在车上按 P 键。原厂 V2 遥测按可用性展示电量、功率与一位小数的续航。不同固件是否支持精准续航字段，需要实车对照。
 
 打开 `ios/NinebotDashX.xcodeproj`，选择 `NinebotDashX` scheme 即可构建。安装发布页的 IPA 需要自行签名。详细配对方法、构建命令和回归测试见 [iOS 使用说明](ios/README.md)。
 
 ## Android
 
-原生 Android 客户端支持九款表盘实时预览、五寸 H.264 投屏、P 键配对、原厂电量/续航/功率读取和会话内自动重投。APK 已通过构建与签名校验，遥测解析、计时规则与传输代码已有离线测试。MMAX2 110P 的安卓端实车兼容性待验证。详见 [Android 使用与构建说明](android/README.md)。
+原生 Android 客户端支持十款表盘实时预览、五寸 H.264 投屏、P 键配对、原厂电量/续航/功率读取和会话内自动重投。APK 已通过构建与签名校验，遥测解析、计时规则与传输代码已有离线测试。MMAX2 110P 的安卓端实车兼容性待验证。详见 [Android 使用与构建说明](android/README.md)。
 
 ## 测速与应用更新
 
@@ -37,7 +45,7 @@ python3 tools/make-update-source.py "$ipa" "$apk" --aapt "$ANDROID_HOME/build-to
 | 项目 | 本项目中的用途 |
 | --- | --- |
 | [midi89888i/NinebotDashX](https://github.com/midi89888i/NinebotDashX) | iOS 工程基于此项目的 `e252ee9` 继续开发。 |
-| [zyfzsi/NinebotDash](https://github.com/zyfzsi/NinebotDash) | 九款主题的布局、数据位置和动效参考了 1.3.8 的展示。仪表使用本项目的绘制代码，流萤主题使用原版角色图层。 |
+| [zyfzsi/NinebotDash](https://github.com/zyfzsi/NinebotDash) | 九款表盘参考 1.3.8 的布局与动效。战机导航参考 1.4.0/1.4.1 的公开交互说明，路线匹配与渲染独立实现。仪表使用本项目的绘制代码，流萤主题使用原版角色图层。 |
 | [xmz28/CarWithin](https://github.com/xmz28/CarWithin) | 双端工程组织参考；Android 版复用提交 `2ae5355` 的 Five-inch UDP 协议、AVC 封装和 EGL 编码器输入实现（NinebotProtocol、Avc、GpuEncoderSurface）。 |
 | [ZaNgVVB/carwithin](https://github.com/ZaNgVVB/carwithin) | iOS 上游注明的车辆 BLE 配对、认证及 ANT BMS 读取来源。 |
 | [xmz28/ninebot_pro](https://github.com/xmz28/ninebot_pro) | 五寸仪表 UDP 视频分片与心跳协议。 |

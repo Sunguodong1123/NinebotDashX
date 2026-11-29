@@ -35,7 +35,7 @@ date = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00"
 entry = dict(version=version, date=date, downloadURL=f"{base}/{args.ipa.name}",
              size=args.ipa.stat().st_size, minOSVersion=info["MinimumOSVersion"])
 app = dict(name="NinebotDashX", bundleIdentifier=info["CFBundleIdentifier"], developerName="huajiaoshu520",
-           localizedDescription="九号五寸仪表投屏，支持九款表盘、蓝牙与 GPS 混合测速。", iconURL=icon,
+           localizedDescription="九号五寸仪表投屏，支持十款表盘、高德骑行导航、蓝牙与 GPS 混合测速。", iconURL=icon,
            versions=[entry], appPermissions=dict(entitlements=[], privacy={
                k: v for k, v in info.items() if k.endswith("UsageDescription")}))
 source = dict(name="NinebotDashX", identifier="com.huajiaoshu520.ninebotdashx.source", sourceURL=feed,

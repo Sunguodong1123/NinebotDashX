@@ -24,6 +24,8 @@ final class DashboardController: ObservableObject {
     private let drawing = DispatchQueue(label: "dash.dashboard.draw", qos: .userInitiated)
     private var drawingFrame = false
     private var previewEpoch = 0
+    let rideNavigation = RideNavigation()
+    private var beforeNavigation: DashboardTheme?
     let stockUI = DashboardStockState()
     @Published private(set) var uiSpeedSource = DashboardSpeedSource.waiting
     @Published private(set) var uiConnected = false
@@ -198,6 +200,18 @@ final class DashboardController: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.renderPreviewNow() }
             .store(in: &cancellables)
+        fusion.onLocation = { [weak self] in self?.rideNavigation.locate($0) }
+        rideNavigation.onActive = { [weak self] active in
+            guard let self else { return }
+            if active {
+                if self.beforeNavigation == nil { self.beforeNavigation = self.theme }
+                self.theme = .navHUD
+            } else {
+                if self.theme == .navHUD, let previous = self.beforeNavigation { self.theme = previous }
+                self.beforeNavigation = nil
+            }
+            self.renderPreviewNow()
+        }
         fusion.onLog = { [weak self] in self?.logStore.log($0) }
         streamer.onLog = { [weak self] in self?.logStore.log($0) }
         streamer.onConfirmedHeartbeat = { [weak self] id, receivedAt in
@@ -537,17 +551,18 @@ final class DashboardController: ObservableObject {
         if wantsPreview { lastPreviewAt = uptime }
         let theme = self.theme, s = snapshot, session = udpSession, epoch = previewEpoch
         let wallpaper = wallpaperFrame(at: uptime), style = styles[theme.rawValue] ?? ThemeStyle()
+        let guidance = rideNavigation.destination == nil && s.isSimulated ? GuidanceFrame.preview(simple: rideNavigation.simple) : rideNavigation.frame
         let renderer = self.renderer
         drawing.async { [weak self] in
             autoreleasepool {
                 var buffer: CVPixelBuffer?
                 var image: UIImage?
                 if video, let next = renderer.makePixelBuffer(),
-                   renderer.render(snapshot: s, theme: theme, into: next, wallpaper: wallpaper, style: style) {
+                   renderer.render(snapshot: s, theme: theme, into: next, wallpaper: wallpaper, style: style, guidance: guidance) {
                     buffer = next
                     if wantsPreview { image = renderer.previewFrame(from: next) }
                 } else if wantsPreview {
-                    image = renderer.renderPreviewImage(snapshot: s, theme: theme, wallpaper: wallpaper, style: style)
+                    image = renderer.renderPreviewImage(snapshot: s, theme: theme, wallpaper: wallpaper, style: style, guidance: guidance)
                 }
                 let completed = (buffer, image)
                 DispatchQueue.main.async { [weak self] in

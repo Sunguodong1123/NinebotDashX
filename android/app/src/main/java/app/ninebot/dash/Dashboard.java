@@ -11,9 +11,10 @@ import java.text.SimpleDateFormat;
 import java.util.*;
 
 final class Dashboard {
-    static final String[] IDS={"sport","trackpro","daylight","bmwSport","hyperdrive","firefly","blade","kinetik","virtualCockpit"};
-    static final String[] NAMES={"运动霓虹","赛道遥测","极简高亮","宝马运动","超维引擎","流萤·萨姆","锋线竞速","动能竞速","超跑座舱"};
+    static final String[] IDS={"sport","trackpro","daylight","bmwSport","hyperdrive","firefly","blade","kinetik","virtualCockpit","navHUD"};
+    static final String[] NAMES={"运动霓虹","赛道遥测","极简高亮","宝马运动","超维引擎","流萤·萨姆","锋线竞速","动能竞速","超跑座舱","战机导航"};
     static final int[] LIMITS={25,40,60,80,100,120};
+    private final NavigationHUD navHUD=new NavigationHUD();
     private final Context context;
     private final AssetManager assets;
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
@@ -84,18 +85,20 @@ final class Dashboard {
         }catch(Exception ignored){wall=null;movie=null;}
     }
     void draw(Canvas canvas,Ride r,String theme,String wallpaper,long now)throws Exception{
-        prepare(theme,r.limit);
+        boolean navigating=theme.equals("navHUD");
+        if(!navigating)prepare(theme,r.limit);
         ThemeResources.Style style=ThemeResources.current(context).themes.get(theme);
         if(style==null)style=ThemeResources.DEFAULT;
         wallpaper(wallpaper.isEmpty() && style.gif!=null ? Uri.fromFile(style.gif).toString() : wallpaper);
         long wallTime=System.currentTimeMillis();
         if(wallTime/60000!=lastMinute){lastMinute=wallTime/60000;currentTime=clock.format(new Date(wallTime));}
-        canvas.drawBitmap(backdrop,0,0,null);
+        if(navigating)canvas.drawColor(0xff071119);else canvas.drawBitmap(backdrop,0,0,null);
         if(wall!=null||movie!=null){
             int w=movie!=null?movie.width():wall.getWidth(), h=movie!=null?movie.height():wall.getHeight();
             if(w>0&&h>0){float scale=Math.max(848f/w,480f/h);canvas.save();canvas.translate((848-w*scale)/2,(480-h*scale)/2);canvas.scale(scale,scale);
                 p.setColor(0x55ffffff);p.setStyle(Paint.Style.FILL);if(movie!=null){movie.setTime((int)(now%Math.max(1,movie.duration())));movie.draw(canvas,0,0,p);}else canvas.drawBitmap(wall,null,new Rect(0,0,w,h),p);canvas.restore();}
         }
+        if(navigating){navHUD.draw(canvas,r,RideNavigation.get(context),currentTime);return;}
         if(id.equals("firefly"))layer(canvas,"f"+((now/205)%20));
         layer(canvas,"s"+Math.min(40,Math.max(0,Math.round(r.speed/r.limit*40))));
         if(id.equals("virtualCockpit")&&Double.isFinite(r.power)||r.output()>0||r.recovery()>0)

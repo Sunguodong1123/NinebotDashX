@@ -33,7 +33,7 @@ final class DashboardRenderer: @unchecked Sendable {
 
     /// Draw one frame; returns the same pixel buffer it drew into.
     @discardableResult
-    func render(snapshot: TelemetrySnapshot, theme: DashboardTheme, into pixelBuffer: CVPixelBuffer, wallpaper: UIImage? = nil, style: ThemeStyle = ThemeStyle()) -> Bool {
+    func render(snapshot: TelemetrySnapshot, theme: DashboardTheme, into pixelBuffer: CVPixelBuffer, wallpaper: UIImage? = nil, style: ThemeStyle = ThemeStyle(), guidance: GuidanceFrame? = nil) -> Bool {
         guard CVPixelBufferLockBaseAddress(pixelBuffer, []) == kCVReturnSuccess else { return false }
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
         guard let base = CVPixelBufferGetBaseAddress(pixelBuffer) else { return false }
@@ -49,6 +49,7 @@ final class DashboardRenderer: @unchecked Sendable {
         UIGraphicsPushContext(ctx)
         defer { UIGraphicsPopContext() }
         let canvas = DashCanvas(ctx: ctx, size: CGSize(width: Self.width, height: Self.height), wallpaper: wallpaper)
+        canvas.guidance = guidance
         canvas.themeStyle = style
         theme.draw(on: canvas, snapshot: snapshot)
         return true
@@ -70,14 +71,15 @@ final class DashboardRenderer: @unchecked Sendable {
     }
 
     /// Preview image for the phone UI (rendered independently at lower cadence).
-    func renderPreviewImage(snapshot: TelemetrySnapshot, theme: DashboardTheme, wallpaper: UIImage? = nil, style: ThemeStyle = ThemeStyle()) -> UIImage? {
+    func renderPreviewImage(snapshot: TelemetrySnapshot, theme: DashboardTheme, wallpaper: UIImage? = nil, style: ThemeStyle = ThemeStyle(), guidance: GuidanceFrame? = nil) -> UIImage? {
         let size = CGSize(width: Self.width, height: Self.height)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
         let image = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
             let canvas = DashCanvas(ctx: ctx.cgContext, size: size, wallpaper: wallpaper)
-            canvas.themeStyle = style
+            canvas.guidance = guidance
+        canvas.themeStyle = style
             theme.draw(on: canvas, snapshot: snapshot)
         }
         return image

@@ -1,13 +1,13 @@
 import Foundation
 
-struct ReleaseUpdates: Decodable {
+struct ReleaseUpdates: Codable {
     let iosVersion: String
     let iosBuild: Int
     let tag: String
     static let repository = URL(string: "https://github.com/huajiaoshu520/NinebotDashX")!
     static let source = repository.appendingPathComponent("releases/latest/download/NinebotDashX-source.json")
 
-    private struct Feed: Decodable { let dashRelease: ReleaseUpdates }
+    private struct Feed: Codable { let dashRelease: ReleaseUpdates }
 
     static func parse(_ data: Data) throws -> ReleaseUpdates {
         let release = try JSONDecoder().decode(Feed.self, from: data).dashRelease
@@ -30,6 +30,11 @@ struct ReleaseUpdates: Decodable {
         let order = iosVersion.compare(version, options: .numeric)
         return order == .orderedDescending || (order == .orderedSame && iosBuild > build)
     }
+
+    func shouldNotify(version: String, build: Int, dismissed: String?) -> Bool {
+        tag != dismissed && newer(than:version,build:build)
+    }
+    func feedData() throws -> Data { try JSONEncoder().encode(Feed(dashRelease:self)) }
 
     var releasePage: URL { Self.repository.appendingPathComponent("releases/tag/" + tag) }
 }

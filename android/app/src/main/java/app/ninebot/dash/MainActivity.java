@@ -5,6 +5,7 @@ import android.app.*;
 import android.content.*;
 import android.content.pm.*;
 import android.graphics.*;
+import android.location.*;
 import android.net.Uri;
 import android.os.*;
 import android.view.*;
@@ -13,6 +14,22 @@ import java.util.*;
 
 public final class MainActivity extends Activity {
     private SharedPreferences prefs;private LinearLayout root;private Preview preview;private TextView status,chosen,speedSource;private Button start;private Switch demo;
+    HomeUpdateBanner updateBanner;
+    private Spinner themePicker;
+    private boolean wantsNavigationGPS;
+    private final LocationListener navigationGPS=new LocationListener(){
+        public void onLocationChanged(Location l){RideNavigation.get(MainActivity.this).locate(l);}
+        public void onStatusChanged(String p,int s,Bundle b){} public void onProviderEnabled(String p){} public void onProviderDisabled(String p){}
+    };
+    private void startNavigationGPS(){
+        if(!wantsNavigationGPS||checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED)return;
+        LocationManager lm=getSystemService(LocationManager.class);
+        if(lm.isProviderEnabled(LocationManager.GPS_PROVIDER))lm.requestLocationUpdates(LocationManager.GPS_PROVIDER,750,0,navigationGPS);
+    }
+    void syncNavigationTheme(){
+        int wanted=prefs.getInt("theme",3);
+        if(themePicker!=null && themePicker.getSelectedItemPosition()!=wanted)themePicker.setSelection(wanted);
+    }
     private VehiclePicker picker;private Runnable pending;private boolean visible;private int wallTheme;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final Runnable tick=new Runnable(){public void run(){if(!visible)return;
@@ -22,6 +39,7 @@ public final class MainActivity extends Activity {
         String vehicle=prefs.getString("name","尚未选择车辆");if(!vehicle.contentEquals(chosen.getText()))chosen.setText(vehicle);
         String source="当前来源 · "+(demo.isChecked()?"模拟骑行":RideService.ride.speedSourceAt(SystemClock.elapsedRealtime()));
         if(!source.contentEquals(speedSource.getText()))speedSource.setText(source);
+        if(RideNavigation.get(MainActivity.this).destination!=null && themePicker!=null && prefs.getInt("theme",3)==RideNavigation.THEME)syncNavigationTheme();
         preview.requestFrame();ui.postDelayed(this,125);
     }};
     int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
@@ -30,7 +48,7 @@ public final class MainActivity extends Activity {
     Switch option(String title,String key,boolean value){Switch s=new Switch(this);s.setText(title);s.setChecked(prefs.getBoolean(key,value));s.setPadding(0,dp(9),0,dp(9));root.addView(s);s.setOnCheckedChangeListener((btn,on)->prefs.edit().putBoolean(key,on).apply());return s;}
     public void onCreate(Bundle state){super.onCreate(state);prefs=getSharedPreferences("dash",0);if(state!=null)wallTheme=state.getInt("wallTheme",0);
         ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(0xff0b111b);root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(16),dp(10),dp(16),dp(32));scroll.addView(root);setContentView(scroll);
-        label("NinebotDashX",27);label("五寸仪表实时预览",17);
+        label("NinebotDashX",27);updateBanner=new HomeUpdateBanner(this);root.addView(updateBanner);label("五寸仪表实时预览",17);
         preview=new Preview();root.addView(preview);
         demo=new Switch(this);demo.setText("模拟骑行");root.addView(demo);demo.setOnCheckedChangeListener((b,on)->{if(on&&(RideService.active||RideService.pairing)){b.setChecked(false);toast("请先停止实车连接");}});
         status=label(RideService.status,15);
@@ -42,8 +60,11 @@ public final class MainActivity extends Activity {
         });start.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff43c8e9));start.setTextColor(0xff061420);
         label("车辆蓝牙连接",18);chosen=label("",14);button("选择车辆 / P 键配对",v->choose());
         button("连接仪表 Wi-Fi",v->startActivity(new Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)));
+        button("高德骑行导航",v->check(false,()->{
+            wantsNavigationGPS=true;startNavigationGPS();new NavigationDialog(this);
+        }));
         label("仪表主题",18);
-        Spinner themes=new Spinner(this);ArrayAdapter<String> themesAdapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,Dashboard.NAMES);themes.setAdapter(themesAdapter);root.addView(themes);themes.setSelection(prefs.getInt("theme",3));
+        Spinner themes=new Spinner(this);themePicker=themes;ArrayAdapter<String> themesAdapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,Dashboard.NAMES);themes.setAdapter(themesAdapter);root.addView(themes);themes.setSelection(prefs.getInt("theme",3));
         themes.setOnItemSelectedListener(listener(i->prefs.edit().putInt("theme",i).apply()));
         label("测速模式",16);
         Spinner speedMode=new Spinner(this);
@@ -90,8 +111,8 @@ public final class MainActivity extends Activity {
         catch(SecurityException e){toast("无法保存此图片的读取权限");}}
     protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("wallTheme",wallTheme);}
     void toast(String text){Toast.makeText(this,text,Toast.LENGTH_LONG).show();}
-    protected void onResume(){super.onResume();visible=true;ui.post(tick);}
-    protected void onPause(){super.onPause();visible=false;ui.removeCallbacks(tick);}
+    protected void onResume(){super.onResume();visible=true;updateBanner.check();wantsNavigationGPS|=RideNavigation.get(this).destination!=null;startNavigationGPS();ui.post(tick);}
+    protected void onPause(){super.onPause();visible=false;getSystemService(LocationManager.class).removeUpdates(navigationGPS);ui.removeCallbacks(tick);}
     protected void onDestroy(){preview.worker.shutdown();if(picker!=null)picker.dismiss();super.onDestroy();}
     final class Preview extends View {
         final java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();
