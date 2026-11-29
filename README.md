@@ -2,7 +2,7 @@
 
 把骑行仪表投到九号电动自行车的五寸车机。手机端可以先用模拟骑行预览主题。iOS 版为 **2.6.12（构建 30）**，安卓测试版为 **0.1.0**。
 
-[下载未签名 IPA](https://github.com/huajiaoshu520/NinebotDashX/releases/download/v2.6.12-build30/NinebotDashX-2.6.12-build30-unsigned.ipa) · [下载 Android APK](https://github.com/huajiaoshu520/NinebotDashX/releases/download/android-v0.1.0/NinebotDashX-android-0.1.0.apk) · [全部版本](https://github.com/huajiaoshu520/NinebotDashX/releases)
+[下载未签名 IPA](https://github.com/huajiaoshu520/NinebotDashX/releases/download/v2.6.12-build30/NinebotDashX-2.6.12-build30-unsigned.ipa) · [下载 Android APK](https://github.com/huajiaoshu520/NinebotDashX/releases/download/v2.6.12-build30/NinebotDashX-android-0.1.0.apk) · [全部版本](https://github.com/huajiaoshu520/NinebotDashX/releases)
 
 ## iOS
 
