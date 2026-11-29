@@ -1,0 +1,23 @@
+name: Build unsigned IPA
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build arm64 app
+        run: |
+          xcodebuild -project ios/NinebotDashX.xcodeproj -scheme NinebotDashX \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dash" CODE_SIGNING_ALLOWED=NO build
+      - name: Package
+        run: |
+          mkdir Payload
+          cp -R "$RUNNER_TEMP/dash/Build/Products/Release-iphoneos/NinebotDashX.app" Payload/
+          /usr/bin/zip -qr NinebotDashX-2.6.12-build30-unsigned.ipa Payload/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NinebotDashX-iOS
+          path: "*.ipa"

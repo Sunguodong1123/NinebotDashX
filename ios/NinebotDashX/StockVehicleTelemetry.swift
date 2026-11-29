@@ -1,0 +1,174 @@
+import Foundation
+
+/// Read-only display-board fields used by the dashboard in an authenticated V2 session.
+enum StockVehicleField: UInt8, CaseIterable {
+    case battery = 0xb5
+    case range = 0x25
+    case power = 0xbd
+    case preciseRange = 0xaf
+
+    static let display: UInt8 = 0x01
+    static let phone: UInt8 = 0x3e
+    static let read: UInt8 = 0x01
+    static let reply: UInt8 = 0x04
+
+    var request: VehicleBLEFrame {
+        VehicleBLEFrame(src: Self.phone, dst: Self.display, command: Self.read, index: rawValue, payload: Data([2]))
+    }
+    var interval: TimeInterval { self == .power ? 0.25 : 2.5 }
+    var lifetime: TimeInterval { self == .power ? 2.5 : 9 }
+    var label: String {
+        switch self {
+        case .battery: return "原厂电量"
+        case .range: return "常规续航 0x25"
+        case .preciseRange: return "精准续航 0xAF"
+        case .power: return "车辆功率"
+        }
+    }
+
+    func decode(_ bytes: Data) -> Double? {
+        guard let low = bytes.first else { return nil }
+        if self == .battery {
+            return bytes.count <= 2 && low <= 100 ? Double(low) : nil
+        }
+        guard bytes.count == 2 else { return nil }
+        let word = UInt16(low) | (UInt16(bytes[bytes.index(after: bytes.startIndex)]) << 8)
+        switch self {
+        case .range, .preciseRange: return word == .max ? nil : Double(word) / 10
+        case .power: return Double(Int16(bitPattern: word))
+        case .battery: return nil
+        }
+    }
+}
+
+struct StockVehicleReadings {
+    var batteryPercent: Int?
+    var rangeKm: Double?
+    var watts: Double?
+    var rangeMode: VehicleRangeMode = .standard
+
+    static func rangeText(_ km: Double?) -> String {
+        km.map { String(format: "%.1f km", $0) } ?? "—"
+    }
+
+    func apply(to snapshot: inout TelemetrySnapshot) {
+        if let batteryPercent {
+            snapshot.batteryPercent = batteryPercent
+            snapshot.batterySource = .vehicleBLE
+        }
+        if let watts { snapshot.vehiclePowerWatts = watts }
+        snapshot.vehicleRangeKm = rangeKm
+        snapshot.stockVehicle = self
+    }
+}
+
+enum VehicleRangeMode: String, CaseIterable {
+    case standard = "常规"
+    case precise = "精准"
+
+    var field: StockVehicleField { self == .precise ? .preciseRange : .range }
+}
+
+struct StockVehicleTelemetry {
+    private struct Sample {
+        let value: Double
+        let time: TimeInterval
+    }
+
+    private var samples: [StockVehicleField: Sample] = [:]
+    private var due: [StockVehicleField: TimeInterval] = [:]
+    private var failed: Set<StockVehicleField> = []
+    private var cursor = 0
+    private var pending: (field: StockVehicleField, deadline: TimeInterval)?
+
+    private(set) var rangeMode: VehicleRangeMode
+    private var pendingRangeObsolete = false
+
+    init(rangeMode: VehicleRangeMode = .standard) {
+        self.rangeMode = rangeMode
+    }
+
+    mutating func selectRange(_ mode: VehicleRangeMode) {
+        guard mode != rangeMode else { return }
+        if pending?.field == rangeMode.field { pendingRangeObsolete = true }
+        samples[rangeMode.field] = nil
+        rangeMode = mode
+        due[mode.field] = nil
+        failed.remove(mode.field)
+    }
+
+    // One outstanding read. Each missing field backs off independently so the other fields still progress.
+    mutating func next(at now: TimeInterval, canSend: Bool, report: (String) -> Void) -> StockVehicleField? {
+        if let request = pending {
+            guard now >= request.deadline else { return nil }
+            if pendingRangeObsolete {
+                pending = nil
+                pendingRangeObsolete = false
+            } else {
+                deferField(request.field, at: now, reason: "等待回包超时", report: report)
+            }
+        }
+        guard canSend else { return nil }
+        let fields: [StockVehicleField] = [.battery, rangeMode.field, .power]
+        for offset in fields.indices {
+            let index = (cursor + offset) % fields.count
+            let field = fields[index]
+            guard now >= due[field, default: 0] else { continue }
+            cursor = (index + 1) % fields.count
+            pending = (field, now + 0.8)
+            due[field] = now + field.interval
+            return field
+        }
+        return nil
+    }
+
+    mutating func sendFailed(at now: TimeInterval, report: (String) -> Void) {
+        if let field = pending?.field {
+            deferField(field, at: now, reason: "本次读取未能发出", report: report)
+        }
+    }
+
+    mutating func accept(_ frame: VehicleBLEFrame, at now: TimeInterval, report: (String) -> Void) {
+        guard frame.src == StockVehicleField.display, frame.dst == StockVehicleField.phone,
+              frame.command == StockVehicleField.reply, let request = pending,
+              now < request.deadline, frame.index == request.field.rawValue else { return }
+        if pendingRangeObsolete {
+            pending = nil
+            pendingRangeObsolete = false
+            return
+        }
+        let field = request.field
+        guard let value = field.decode(frame.payload) else {
+            samples[field] = nil
+            deferField(field, at: now, reason: "车辆返回的数值无效", report: report)
+            return
+        }
+        pending = nil
+        let recovered = failed.remove(field) != nil
+        if samples[field] == nil || recovered {
+            if field == rangeMode.field {
+                let raw = frame.payload.map { String(format: "%02X", $0) }.joined(separator: " ")
+                report("\(field.label)已收到有效回包 \(StockVehicleReadings.rangeText(value)) [\(raw)]")
+            } else {
+                report("\(field.label)已收到有效回包")
+            }
+        }
+        samples[field] = Sample(value: value, time: now)
+    }
+
+    private mutating func deferField(_ field: StockVehicleField, at now: TimeInterval,
+                                     reason: String, report: (String) -> Void) {
+        pending = nil
+        let first = failed.insert(field).inserted
+        due[field] = now + (first ? 4 : 15)
+        if first { report("\(field.label)：\(reason)，稍后再试") }
+    }
+
+    func readings(at now: TimeInterval) -> StockVehicleReadings {
+        func value(_ field: StockVehicleField) -> Double? {
+            guard let sample = samples[field], now >= sample.time, now - sample.time < field.lifetime else { return nil }
+            return sample.value
+        }
+        return StockVehicleReadings(batteryPercent: value(.battery).map(Int.init), rangeKm: value(rangeMode.field), watts: value(.power), rangeMode: rangeMode)
+    }
+}

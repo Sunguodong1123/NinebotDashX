@@ -1,0 +1,158 @@
+import Foundation
+import CoreVideo
+import UIKit
+
+var snap = TelemetrySnapshot()
+snap.timestamp = Date(timeIntervalSinceReferenceDate: 88.1)
+snap.speedKph = 53
+snap.longitudinalG = 0.26
+snap.clockText = nil
+snap.peakPowerWatts = 3400
+snap.peakRegenWatts = 1100
+snap.cockpitPowerMix = 1
+
+// Same trip scales as the BMW clip. Unit conversion is independent of the mode.
+let recording: [(Double,String,String,MotorPowerGauge.Level)] = [
+    (1800,"1.8","kW",.sport), (2600,"2.6","kW",.boost), (3200,"3.2","kW",.maximum),
+    (3400,"3.4","kW",.maximum), (2500,"2.5","kW",.boost), (1000,"1.0","kW",.eco),
+    (604,"604","W",.eco), (135,"135","W",.eco), (-8,"-8","W",.idle),
+    (-522,"-522","W",.recovery), (-877,"-877","W",.recovery),
+    (-976,"-976","W",.recovery), (-1100,"-1.1","kW",.recovery), (1200,"1.2","kW",.sport)
+]
+for (watts,number,unit,level) in recording {
+    snap.vehiclePowerWatts = watts
+    let gauge = MotorPowerGauge(snap)
+    precondition(gauge.level == level && gauge.outputScale == 3500 && gauge.recoveryScale == 1200)
+    precondition(MotorPowerGauge.display(watts) == (number,unit))
+    precondition(gauge.output == 0 || gauge.recovery == 0)
+}
+for (watts,level): (Double,MotorPowerGauge.Level) in [(15,.idle),(-15,.idle),(-16,.recovery),(1049,.eco),(1050,.sport),(2100,.boost),(2975,.maximum)] {
+    snap.vehiclePowerWatts = watts
+    precondition(MotorPowerGauge(snap).level == level)
+}
+snap.vehiclePowerWatts = nil
+precondition(MotorPowerGauge(snap).level == .unavailable && MotorPowerGauge(snap).hold == 0)
+precondition(MotorPowerGauge.display(nil).number == "—")
+precondition(MotorPowerGauge.display(999.5) == ("1.0","kW"))
+precondition(MotorPowerGauge.display(-0.3) == ("0","W"))
+var hold = MotorPowerPeakHold()
+precondition(hold.update(3400,at:0)==3400)
+precondition(hold.update(500,at:0.8)==3400)
+precondition(abs(hold.update(-522,at:1.1)-2880)<0.001)
+precondition(hold.update(nil,at:1.2)==0)
+precondition(hold.update(1400,at:1.3)==1400)
+precondition(hold.update(-522,at:10)==0)
+print("PASS observed levels, signed W/kW, auto scales, peak hold and source loss")
+
+let renderer = DashboardRenderer()
+func pixels(_ image:CGImage) -> Data {
+    var data = Data(count:848*480*4)
+    data.withUnsafeMutableBytes { buf in
+        let ctx = CGContext(data:buf.baseAddress,width:848,height:480,bitsPerComponent:8,bytesPerRow:848*4,
+                            space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue)!
+        ctx.draw(image,in:CGRect(x:0,y:0,width:848,height:480))
+    }
+    return data
+}
+// The region only contains the relevant power readout. Keep speed, date, trip peak and G fixed.
+let regions: [(DashboardTheme,CGRect)] = [
+    (.bmwSport,CGRect(x:463,y:130,width:142,height:102)),
+    (.sport,CGRect(x:37,y:111,width:166,height:104)),
+    (.trackpro,CGRect(x:626,y:284,width:190,height:55)),
+    (.daylight,CGRect(x:628,y:322,width:190,height:60)),
+    (.hyperdrive,CGRect(x:231,y:327,width:138,height:55)),
+    (.firefly,CGRect(x:107,y:326,width:153,height:55)),
+    (.blade,CGRect(x:485,y:195,width:117,height:42)),
+    (.kinetik,CGRect(x:327,y:315,width:191,height:39)),
+    (.virtualCockpit,CGRect(x:48,y:137,width:140,height:52))
+]
+for (theme,region) in regions {
+    var previous:Data?
+    for watts:Double? in [1000,1800,2600,3400,-522,-976,0,nil] {
+        snap.vehiclePowerWatts = watts
+        snap.cockpitLastWatts = watts ?? 0
+        snap.cockpitPowerMix = watts == nil ? 0 : 1
+        let phone=renderer.renderPreviewImage(snapshot:snap,theme:theme)!.cgImage!
+        var raw:CVPixelBuffer?
+        precondition(CVPixelBufferCreate(nil,848,480,kCVPixelFormatType_32BGRA,nil,&raw)==kCVReturnSuccess)
+        let buffer=raw!
+        precondition(renderer.render(snapshot:snap,theme:theme,into:buffer))
+        CVPixelBufferLockBaseAddress(buffer,.readOnly)
+        let ctx=CGContext(data:CVPixelBufferGetBaseAddress(buffer),width:848,height:480,bitsPerComponent:8,
+                          bytesPerRow:CVPixelBufferGetBytesPerRow(buffer),space:CGColorSpaceCreateDeviceRGB(),
+                          bitmapInfo:CGImageAlphaInfo.premultipliedFirst.rawValue|CGBitmapInfo.byteOrder32Little.rawValue)!
+        precondition(pixels(phone)==pixels(ctx.makeImage()!))
+        CVPixelBufferUnlockBaseAddress(buffer,.readOnly)
+        let crop=phone.cropping(to:region)!
+        var zone=Data(count:crop.width*crop.height*4)
+        zone.withUnsafeMutableBytes { buf in
+            let c=CGContext(data:buf.baseAddress,width:crop.width,height:crop.height,bitsPerComponent:8,bytesPerRow:crop.width*4,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue)!
+            c.draw(crop,in:CGRect(origin:.zero,size:region.size))
+        }
+        precondition(previous != zone,"power region did not change in \(theme)")
+        previous=zone
+    }
+    print("PASS \(theme.title) 8 power states, preview and video input")
+}
+
+// Measure only pixels outside the power ticks. This distinguishes a diffuse halo from a change of tick color.
+func outerRed(_ image: CGImage, center: CGPoint, radius: CGFloat) -> (light: Int, area: Int) {
+    let data = pixels(image)
+    var light = 0
+    var area = 0
+    for y in (Int(center.y - radius - 23))..<Int(center.y + radius * 0.65) {
+        for x in (Int(center.x + 7))..<Int(center.x + radius + 25) {
+            let distance = hypot(CGFloat(x) - center.x, CGFloat(y) - center.y)
+            guard distance > radius + 9 && distance < radius + 26 else { continue }
+            let offset = (y * 848 + x) * 4
+            let red = max(0, Int(data[offset]) - Int(data[offset + 1]))
+            light += red
+            if red > 12 { area += 1 }
+        }
+    }
+    return (light, area)
+}
+
+snap.roundDialOutput = nil
+snap.heldOutputWatts = 3400
+for (theme, center, radius): (DashboardTheme, CGPoint, CGFloat) in [
+    (.bmwSport, CGPoint(x: 532, y: 198), 56), (.sport, CGPoint(x: 119, y: 174), 61)
+] {
+    func halo(_ watts: Double?) -> (light: Int, area: Int) {
+        snap.vehiclePowerWatts = watts
+        let image = renderer.renderPreviewImage(snapshot: snap, theme: theme)!.cgImage!
+        return outerRed(image, center: center, radius: radius)
+    }
+    var prior = halo(1800)
+    for watts: Double in [2300, 2600, 2900, 3100, 3400] {
+        let next = halo(watts)
+        precondition(next.light > prior.light && next.area > prior.area, "halo failed to grow at \(watts) in \(theme)")
+        prior = next
+    }
+    let dark = halo(0)
+    precondition(halo(2600).light < prior.light)
+    precondition(dark.area == 0 && halo(-522) == dark && halo(nil) == dark)
+    print("PASS \(theme.title) halo brightness and area across recorded loads, recovery, missing power and peak hold")
+}
+
+// One large step in reported power should still generate intermediate frames; switching to regen clears immediately.
+snap.vehiclePowerWatts = 3400
+let rising = MotorPowerGauge(snap)
+var blended = 0.0
+var readings: [Int] = []
+for _ in 0..<16 {
+    let next = rising.easedDialOutput(from: blended, elapsed: 1.0/15)
+    precondition(next >= blended && next <= rising.output)
+    blended = next
+    snap.roundDialOutput = blended
+    let image = renderer.renderPreviewImage(snapshot: snap, theme: .bmwSport)!.cgImage!
+    readings.append(outerRed(image, center: CGPoint(x:532,y:198), radius:56).light)
+}
+precondition(readings.first! < 100 && Set(readings).count > 5 && readings.last! > 20000)
+snap.vehiclePowerWatts = 2300
+let falling = MotorPowerGauge(snap)
+let release = falling.easedDialOutput(from: blended, elapsed: 1.0/15)
+precondition(release < blended && release > falling.output)
+snap.vehiclePowerWatts = -522
+precondition(MotorPowerGauge(snap).easedDialOutput(from: release, elapsed: 1.0/15) == 0)
+print("PASS real-time packet step, intermediate glow frames and release")

@@ -1,0 +1,46 @@
+import Foundation
+
+var trip = TripStats(heartbeatTimeout: 4)
+trip.record(speed: 36, watts: 12, at: 0)
+trip.waitForNewRide(at: 5)
+trip.record(speed: 72, watts: 18, at: 60)
+precondition(trip.duration(at: 90) == 0 && trip.distanceKm == 0 && trip.maxSpeedKph == 0)
+
+trip.confirmHeartbeat(at: 100)
+trip.record(speed: 0, watts: nil, at: 100)
+precondition(trip.duration(at: 100) == 0)
+precondition(trip.duration(at: 101) == 1)
+trip.confirmHeartbeat(at: 101)
+trip.record(speed: 36, watts: -20, at: 101)
+trip.confirmHeartbeat(at: 101)
+precondition(trip.distanceKm == 0.01 && trip.peakRegenWatts == -20)
+trip.pause(at: 102)
+trip.record(speed: 99, watts: 300, at: 105)
+precondition(trip.duration(at: 200) == 2 && trip.maxSpeedKph == 36)
+
+// Waiting for power, then automatic re-projection on a new UDP session.
+trip.confirmHeartbeat(at: 200)
+trip.record(speed: 36, watts: 10, at: 200)
+trip.confirmHeartbeat(at: 201)
+precondition(trip.duration(at: 201) == 3 && trip.distanceKm == 0.01)
+// The render queue can be suspended without delivering a disconnect callback.
+precondition(trip.duration(at: 400) == 7)
+trip.record(speed: 100, watts: 400, at: 400)
+trip.confirmHeartbeat(at: 401)
+trip.record(speed: 0, watts: nil, at: 401)
+precondition(trip.duration(at: 401) == 7 && trip.maxSpeedKph == 36)
+
+// Clearing a live ride keeps its heartbeat deadline and restarts its counters now.
+trip.reset(at: 402)
+precondition(trip.duration(at: 402) == 0 && trip.duration(at: 404) == 2)
+precondition(trip.distanceKm == 0 && trip.maxSpeedKph == 0)
+precondition(trip.duration(at: 430) == 3)
+trip.pause(at: 432)
+trip.waitForNewRide(at: 500)
+precondition(trip.duration(at: 599) == 3)
+trip.confirmHeartbeat(at: 600)
+precondition(trip.duration(at: 600) == 0 && trip.duration(at: 601) == 1)
+trip.pause(at: 601)
+trip.reset(at: 602)
+precondition(trip.duration(at: 700) == 0)
+print("PASS ride timing: preview, stationary first reply, loss, standby, resume, stale heartbeat, stop, new ride and reset")

@@ -1,0 +1,522 @@
+import Combine
+import CoreVideo
+import Foundation
+import UIKit
+
+/// Central orchestrator: sensors -> telemetry snapshot -> render -> stream/encode,
+/// plus BLE connections (Ninebot vehicle, ANT BMS, Xiaoha broadcast).
+@MainActor
+final class DashboardController: ObservableObject {
+    // MARK: published UI state
+    @Published var snapshot = TelemetrySnapshot()
+    @Published var theme: DashboardTheme = .sport {
+        didSet { UserDefaults.standard.set(theme.rawValue, forKey: "dashboard.theme") }
+    }
+    @Published var dialLimit = SpeedometerScale.defaultMaximum {
+        didSet { UserDefaults.standard.set(dialLimit, forKey: "dashboard.dialLimit") }
+    }
+    private var speedHistory: [Double] = []
+    private var powerHold = MotorPowerPeakHold()
+    private var speedEffectsTracker = SpeedEffectsTracker()
+    @Published var speedEffectsEnabled = true {
+        didSet {
+            UserDefaults.standard.set(speedEffectsEnabled, forKey: "dashboard.speedEffects")
+        }
+    }
+    private var historyAt = Date.distantPast
+    @Published var cockpitReferenceWatts: Int? {
+        didSet { UserDefaults.standard.set(cockpitReferenceWatts, forKey: "powerMax.referenceWatts") }
+    }
+    @Published var autoResumeAfterPower = true {
+        didSet {
+            UserDefaults.standard.set(autoResumeAfterPower, forKey: "projection.autoResumeAfterPower")
+            vehicle.autoResumeProjection = autoResumeAfterPower
+            if !autoResumeAfterPower && (waitingForPower || resumingUDP) {
+                logStore.log("已在设置关闭自动重投，结束等待")
+                stopStreaming()
+            }
+        }
+    }
+    @Published private(set) var waitingForPower = false
+    @Published var streaming = false {
+        didSet { if renderTimer != nil { installRenderTimer() } }
+    }
+    @Published var streamStatus = "未推流"
+    private let wallpapers = ThemeWallpaperStore()
+    @Published private(set) var pendingWallpapers: [DashboardTheme: UUID] = [:]
+    @Published var wallpaperError: String?
+    @Published var showClock = true {
+        didSet {
+            UserDefaults.standard.set(showClock, forKey: "dashboard.showClock")
+            renderPreviewNow()
+        }
+    }
+    @Published var previewImage: UIImage?
+    @Published var demoMode = false
+    @Published var dashboardIP = "192.168.1.1" {
+        didSet { UserDefaults.standard.set(dashboardIP, forKey: "dashboard.ip") }
+    }
+    @Published var fpsSelection = 15
+
+    // vehicle connection (carwithin logic)
+    let vehicle = NinebotVehicleConnection()
+    // ANT BMS
+    let bmsClient = ANTBMSClient()
+    @Published var antBMSEnabled = false {
+        didSet {
+            UserDefaults.standard.set(antBMSEnabled, forKey: "antBMSEnabled")
+            if antBMSEnabled { bmsClient.start() } else { bmsClient.stop() }
+        }
+    }
+    @Published var bmsCardConfiguration = ANTBMSCardConfiguration()
+
+    // xiaoha
+    let xiaoha = XiaohaScanner()
+    @Published var xiaohaEnabled = false {
+        didSet {
+            UserDefaults.standard.set(xiaohaEnabled, forKey: "xiaohaEnabled")
+            if xiaohaEnabled { xiaoha.start() } else { xiaoha.stop() }
+        }
+    }
+    @Published var latestXiaoha: XiaohaBatteryReading?
+
+    let logStore = DiagnosticLogStore()
+
+    private let fusion = SpeedFusionEngine()
+    private let demo = DemoRideSimulator()
+    private let renderer = DashboardRenderer()
+    private var clock = DashboardClock()
+    private let streamer = NinebotStreamer()
+    private let bmsOverlay = BMSOverlayPresenter()
+    private var lastPreviewAt: TimeInterval = 0
+    private var renderTimer: Timer?
+    private var trip = TripStats(heartbeatTimeout: NinebotStreamer.heartbeatTimeout)
+    private var cancellables = Set<AnyCancellable>()
+    private var lastSpeedUpdateAt: TimeInterval = 0
+    private var lastSnapshotTime = Date()
+    private var navigationRequested = false
+    private let wakeProbe = DashboardWakeProbe()
+    private var rideVehicleID: UUID?
+    private var returnObserved = false
+    private var hadHeartbeat = false
+    private var resumingUDP = false
+    private var udpSession: UUID?
+
+    init() {
+        let savedTheme = UserDefaults.standard.string(forKey: "dashboard.theme")
+        if savedTheme == "powerMax" {
+            theme = .virtualCockpit
+            UserDefaults.standard.set(DashboardTheme.virtualCockpit.rawValue, forKey: "dashboard.theme")
+        } else {
+            theme = DashboardTheme(rawValue: savedTheme ?? "") ?? .firefly
+        }
+        dashboardIP = UserDefaults.standard.string(forKey: "dashboard.ip") ?? "192.168.1.1"
+        antBMSEnabled = UserDefaults.standard.bool(forKey: "antBMSEnabled")
+        xiaohaEnabled = UserDefaults.standard.bool(forKey: "xiaohaEnabled")
+        bmsCardConfiguration = ANTBMSCardConfiguration(
+            savedFields: UserDefaults.standard.stringArray(forKey: "antBMSCardFields"),
+            sizeRawValue: UserDefaults.standard.object(forKey: "antBMSCardSize") as? Int,
+            positionRawValue: UserDefaults.standard.object(forKey: "antBMSPosition") as? Int,
+            backgroundRawValue: UserDefaults.standard.object(forKey: "antBMSCardBackground") as? Int)
+        speedEffectsEnabled = UserDefaults.standard.object(forKey: "dashboard.speedEffects") as? Bool ?? true
+        let savedLimit = UserDefaults.standard.integer(forKey: "dashboard.dialLimit")
+        dialLimit = SpeedometerScale.maximum(for: savedLimit)
+        let reference = UserDefaults.standard.integer(forKey: "powerMax.referenceWatts")
+        cockpitReferenceWatts = TelemetrySnapshot.validPowerReference.contains(reference) ? reference : nil
+        autoResumeAfterPower = (UserDefaults.standard.object(forKey: "projection.autoResumeAfterPower") as? Bool) ?? true
+        vehicle.autoResumeProjection = autoResumeAfterPower
+        showClock = UserDefaults.standard.object(forKey: "dashboard.showClock") as? Bool ?? true
+        wireCallbacks()
+    }
+
+    private func wireCallbacks() {
+        let center = NotificationCenter.default
+        center.publisher(for: UIApplication.didEnterBackgroundNotification)
+            .sink { [weak self] _ in self?.streamer.setBackgrounded(true) }
+            .store(in: &cancellables)
+        center.publisher(for: UIApplication.didBecomeActiveNotification)
+            .sink { [weak self] _ in self?.streamer.setBackgrounded(false) }
+            .store(in: &cancellables)
+        Publishers.Merge3(center.publisher(for: NSLocale.currentLocaleDidChangeNotification),
+                          center.publisher(for: .NSSystemTimeZoneDidChange),
+                          center.publisher(for: UIApplication.significantTimeChangeNotification))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.renderPreviewNow() }
+            .store(in: &cancellables)
+        fusion.onLog = { [weak self] in self?.logStore.log($0) }
+        streamer.onLog = { [weak self] in self?.logStore.log($0) }
+        streamer.onConfirmedHeartbeat = { [weak self] id, receivedAt in
+            guard let self, self.streaming, self.udpSession == id, !self.waitingForPower,
+                  self.streamer.state == .streaming else { return }
+            self.trip.confirmHeartbeat(at: receivedAt)
+        }
+        streamer.onStateChange = { [weak self] id, state in
+            guard let self else { return }
+            Task { @MainActor in
+                guard self.udpSession == id, self.streaming, !self.waitingForPower, self.streamer.state == state else { return }
+                switch state {
+                case .idle: break
+                case .retrying(let message):
+                    self.trip.pause(at: ProcessInfo.processInfo.systemUptime)
+                    self.streamStatus = message
+                case .waitingReply:
+                    if self.hadHeartbeat && self.autoResumeAfterPower {
+                        self.enterPowerStandby(knownOffline: true)
+                        if self.navigationRequested { self.vehicle.pauseForMissingDashboard() }
+                    } else if self.hadHeartbeat {
+                        self.stopStreaming()
+                    } else {
+                        self.streamStatus = "等待九号仪表回应…"
+                    }
+                case .streaming:
+                    self.hadHeartbeat = true
+                    self.resumingUDP = false
+                    self.streamStatus = "仪表已回应 · 正在推流"
+                case .failed(let msg):
+                    self.stopStreaming()
+                    self.streamStatus = msg
+                }
+                self.objectWillChange.send()
+            }
+        }
+        streamer.onDashboardFeedback = { [weak self] in self?.logStore.log($0) }
+        vehicle.onProjectionStandby = { [weak self] in self?.enterPowerStandby(knownOffline: false) }
+        vehicle.onDashboardExit = { [weak self] in
+            guard let self, self.streaming else { return }
+            // The vehicle manager owns the pending exit acknowledgement.
+            self.navigationRequested = false
+            self.stopStreaming()
+        }
+        wakeProbe.onLog = { [weak self] in self?.logStore.log($0) }
+        vehicle.onLog = { [weak self] in self?.logStore.log($0) }
+        bmsClient.onLog = { [weak self] in self?.logStore.log("BMS：" + $0) }
+        bmsClient.onChange = { [weak self] in self?.objectWillChange.send() }
+        xiaoha.onReading = { [weak self] reading in
+            Task { @MainActor in self?.latestXiaoha = reading }
+        }
+    }
+
+    // MARK: lifecycle
+
+    func start() {
+        guard renderTimer == nil else { return }
+        fusion.start()
+        fusion.setBackgroundLocationEnabled(false)
+        if antBMSEnabled { bmsClient.start() }
+        if xiaohaEnabled { xiaoha.start() }
+        installRenderTimer()
+    }
+
+    private func installRenderTimer() {
+        renderTimer?.invalidate()
+        let fps = streaming ? fpsSelection : 15
+        let timer = Timer(timeInterval: 1.0 / Double(fps), repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+        renderTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func stop() {
+        renderTimer?.invalidate(); renderTimer = nil
+        fusion.stop()
+        stopStreaming()
+    }
+
+    // MARK: streaming control — carwithin-style: BLE first, navi on, then stream
+
+    func startStreaming() {
+        guard !streaming else { return }
+        trip.waitForNewRide(at: ProcessInfo.processInfo.systemUptime)
+        rideVehicleID = vehicle.garage.selected?.id
+        streaming = true
+        streamStatus = "正在启动投屏…"
+        fusion.setBackgroundLocationEnabled(true)
+        // If a vehicle is paired, run the carwithin flow: connect BLE, authenticate,
+        // send navi-on (0x71). The dashboard then wakes its Wi-Fi projection.
+        if vehicle.garage.selected != nil {
+            navigationRequested = true
+            vehicle.startProjection()
+            logStore.log("已通过 BLE 请求仪表开启导航投屏（免九号出行）")
+        } else {
+            logStore.log("未配对车辆：假定仪表已通过九号出行开启投屏")
+            beginUDPStream()
+        }
+    }
+
+    func retryWaitingProjection() {
+        guard streaming, waitingForPower, autoResumeAfterPower else { return }
+        if navigationRequested {
+            guard rideVehicleID == vehicle.garage.selected?.id else { stopStreaming(); return }
+            if vehicle.phase == .idle { vehicle.startProjection() }
+            else { vehicle.dashboardIsBack() }
+        } else {
+            resumeVideo()
+            beginUDPStream()
+        }
+        logStore.log("已手动请求重投，继续等待当前仪表")
+    }
+
+    func stopStreaming() {
+        guard streaming else { return }
+        trip.pause(at: ProcessInfo.processInfo.systemUptime)
+        streaming = false
+        waitingForPower = false
+        returnObserved = false
+        resumingUDP = false
+        hadHeartbeat = false
+        udpSession = nil
+        rideVehicleID = nil
+        wakeProbe.reset()
+        streamStatus = "未推流"
+        fusion.setBackgroundLocationEnabled(false)
+        if navigationRequested {
+            navigationRequested = false
+            vehicle.stopProjection()
+        }
+        streamer.stop()
+    }
+
+    private func enterPowerStandby(knownOffline: Bool) {
+        guard streaming, autoResumeAfterPower, !waitingForPower else { return }
+        trip.pause(at: ProcessInfo.processInfo.systemUptime)
+        waitingForPower = true
+        returnObserved = false
+        resumingUDP = false
+        hadHeartbeat = false
+        udpSession = nil
+        wakeProbe.begin(knownOffline: knownOffline)
+        streamer.stop(notifyDashboard: false)
+        streamStatus = "等待仪表重新上线…"
+        logStore.log("自动重投待机，等待原车辆蓝牙重连或仪表心跳恢复")
+    }
+
+    private func watchVehicleNavigation() {
+        guard streaming else { return }
+        if navigationRequested {
+            guard rideVehicleID == vehicle.garage.selected?.id else { stopStreaming(); return }
+            if vehicle.phase == .failed {
+                let reason = vehicle.status
+                stopStreaming()
+                streamStatus = reason
+                return
+            }
+        }
+
+        let now = ProcessInfo.processInfo.systemUptime
+        if waitingForPower {
+            if navigationRequested && vehicle.phase == .active {
+                resumeVideo()
+            } else {
+                guard streamer.state == .idle || streamer.state.isFailure else { return }
+                if wakeProbe.detectsReturn(ip: dashboardIP.trimmingCharacters(in: .whitespacesAndNewlines), now: now) {
+                    logStore.log("待机心跳已恢复，收到两次匹配回应")
+                    returnObserved = true
+                    if navigationRequested { vehicle.dashboardIsBack() }
+                }
+                guard returnObserved else { return }
+                if navigationRequested {
+                    if vehicle.phase == .idle {
+                        returnObserved = false
+                        vehicle.startProjection()
+                    }
+                    return
+                }
+                resumeVideo()
+            }
+        }
+        if !navigationRequested || vehicle.phase == .active {
+            beginUDPStream()
+        }
+    }
+
+    private func resumeVideo() {
+        wakeProbe.reset()
+        returnObserved = false
+        waitingForPower = false
+        resumingUDP = true
+        udpSession = nil
+        streamStatus = "仪表已上线，正在恢复投屏…"
+        logStore.log("仪表已上线，重新建立视频连接")
+    }
+
+    private func beginUDPStream() {
+        guard udpSession == nil else { return }
+        let id = UUID()
+        udpSession = id
+        var config = NinebotStreamer.Config()
+        config.dashboardIP = dashboardIP.trimmingCharacters(in: .whitespacesAndNewlines)
+        config.resumingAfterPower = resumingUDP
+        config.fps = fpsSelection
+        streamer.start(config: config, sessionID: id)
+    }
+
+    func toggleDemo() {
+        demoMode.toggle()
+        demo.setActive(demoMode)
+        powerHold = MotorPowerPeakHold()
+        snapshot.roundDialOutput = 0
+        speedEffectsTracker = SpeedEffectsTracker()
+        speedHistory.removeAll(keepingCapacity: true)
+        historyAt = .distantPast
+        logStore.log(demoMode ? "已进入模拟骑行模式" : "已退出模拟骑行模式")
+    }
+
+    func resetTrip() {
+        trip.reset(at: ProcessInfo.processInfo.systemUptime)
+        powerHold = MotorPowerPeakHold()
+        snapshot.roundDialOutput = 0
+        speedEffectsTracker = SpeedEffectsTracker()
+        snapshot.speedEffects = SpeedEffectsFrame()
+        speedHistory.removeAll(keepingCapacity: true)
+        historyAt = .distantPast
+        if demoMode { demo.setActive(false); demo.setActive(true) }
+        snapshot.maxSpeedKph = 0
+        snapshot.heldOutputWatts = 0
+        snapshot.peakPowerWatts = 0
+        snapshot.peakRegenWatts = 0
+        logStore.log("已重置行程里程、极速与功率峰值统计")
+    }
+
+    // MARK: main render tick (~15 Hz)
+
+    private func tick() {
+        var s = TelemetrySnapshot()
+        let now = Date()
+        let dt = min(1.0, now.timeIntervalSince(lastSnapshotTime))
+        lastSnapshotTime = now
+
+        // Vehicle telemetry never participates in the speed estimate.
+        s.speedKph = fusion.speedKph
+        s.longitudinalG = fusion.longitudinalG
+        s.leanAngleDeg = fusion.leanAngleDeg
+        s.altitudeMeters = fusion.hasGPSFix ? fusion.altitudeMeters : nil
+        s.headingDegrees = fusion.headingDegrees
+        s.hasGPSFix = fusion.hasGPSFix
+
+        // Preserve auxiliary sources for any field the vehicle does not report.
+        let antReading = bmsClient.freshReading
+        if antBMSEnabled, let reading = antReading {
+            s.batteryPercent = reading.stateOfCharge
+            s.batteryVoltage = reading.voltage
+            s.batteryCurrentAmps = reading.current
+            s.batteryTempMax = reading.maximumTemperature
+            s.batteryCellDeltaV = reading.cellDelta
+            s.vehiclePowerWatts = Double(reading.power)
+            s.batterySource = .antBMS
+            s.antBMSConnected = true
+        } else if xiaohaEnabled, let x = latestXiaoha, Date().timeIntervalSince(x.observedAt) < 30 {
+            s.batteryPercent = x.percent
+            s.batterySource = .xiaoha
+        } else {
+            s.batteryPercent = nil
+            s.batterySource = .none
+        }
+
+        let uptime = ProcessInfo.processInfo.systemUptime
+        let stock = vehicle.pollStockTelemetry(at: uptime)
+        stock.apply(to: &s)
+
+        trip.record(speed: s.speedKph, watts: s.vehiclePowerWatts, at: uptime)
+        s.tripDistanceKm = trip.distanceKm
+        s.maxSpeedKph = trip.maxSpeedKph
+        s.tripDurationSec = trip.duration(at: uptime)
+        s.peakPowerWatts = trip.peakPowerWatts
+        s.peakRegenWatts = abs(trip.peakRegenWatts)
+
+        s.bleConnected = vehicle.phase == .active
+        s.dashboardConnected = streamer.state == .streaming
+        s.timestamp = now
+        s.clockText = showClock ? clock.label(at: now) : nil
+
+        if demoMode { demo.snapshot(into: &s) }
+        s.heldOutputWatts = powerHold.update(s.vehiclePowerWatts, at: uptime)
+        let gauge = MotorPowerGauge(s)
+        let dialOutput = gauge.easedDialOutput(from: snapshot.roundDialOutput ?? 0, elapsed: dt)
+        s.roundDialOutput = dialOutput
+        let animatingDial = (theme == .bmwSport || theme == .sport) && abs(dialOutput - gauge.output) > 0.002
+        s.cockpitReferenceWatts = cockpitReferenceWatts
+        s.dialLimit = dialLimit
+        s.speedEffects = speedEffectsTracker.sample(speed: s.speedKph, peak: s.maxSpeedKph,
+                                                   scale: dialLimit, uptime: uptime, enabled: speedEffectsEnabled)
+        s.avgSpeedKph = s.tripDurationSec > 0 ? s.tripDistanceKm * 3600 / s.tripDurationSec : 0
+        if now.timeIntervalSince(historyAt) >= 1 {
+            speedHistory.append(s.speedKph)
+            if speedHistory.count > 36 { speedHistory.removeFirst() }
+            historyAt = now
+        }
+        s.speedHistory = speedHistory
+        if let watts = s.vehiclePowerWatts, watts.isFinite {
+            s.cockpitLastWatts = watts
+            s.cockpitPowerMix = min(1, snapshot.cockpitPowerMix + max(0, dt) / 0.35)
+        } else {
+            s.cockpitLastWatts = snapshot.cockpitLastWatts
+            s.cockpitPowerMix = max(0, snapshot.cockpitPowerMix - max(0, dt) / 0.35)
+        }
+        snapshot = s
+
+        watchVehicleNavigation()
+
+        let foreground = UIApplication.shared.applicationState != .background
+        let previewInterval = (s.speedEffects.isAnimating || animatingDial) ? 0.061 : 0.19
+        let wantsPreview = foreground && (wallpapers.isAnimated(theme) || uptime - lastPreviewAt >= previewInterval)
+        let sendVideo = streaming && !waitingForPower && (streamer.state == .streaming || streamer.state == .waitingReply)
+        guard wantsPreview || sendVideo else { return }
+        let wallpaper = wallpapers.frame(for: theme, at: uptime)
+        if sendVideo, let buffer = renderer.makePixelBuffer(),
+           renderer.render(snapshot: s, theme: theme, into: buffer, wallpaper: wallpaper) {
+            let ms = Int64(uptime * 1000)
+            streamer.submitFrame(buffer, timestampMs: ms)
+        }
+        if wantsPreview {
+            lastPreviewAt = uptime
+            previewImage = renderer.renderPreviewImage(snapshot: s, theme: theme, wallpaper: wallpaper)
+        }
+    }
+
+    func hasMotionWallpaper(for theme: DashboardTheme) -> Bool { wallpapers.isAnimated(theme) }
+
+    func hasWallpaper(for theme: DashboardTheme) -> Bool {
+        wallpapers.image(for: theme) != nil
+    }
+
+    func importWallpaper(_ provider: NSItemProvider, for target: DashboardTheme) {
+        let request = UUID()
+        pendingWallpapers[target] = request
+        WallpaperPickerImport.load(provider) { [weak self] result in
+            Task { @MainActor in
+                guard let self, self.pendingWallpapers[target] == request else { return }
+                self.pendingWallpapers[target] = nil
+                do {
+                    try self.wallpapers.save(result.get(), for: target)
+                    if self.theme == target { self.renderPreviewNow() }
+                } catch {
+                    self.wallpaperError = "\(target.title)：\(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    func resetWallpaper(for target: DashboardTheme) {
+        pendingWallpapers[target] = nil
+        do {
+            try wallpapers.reset(target)
+            if theme == target { renderPreviewNow() }
+        } catch {
+            wallpaperError = "\(target.title)：\(error.localizedDescription)"
+        }
+    }
+
+    func renderPreviewNow() {
+        clock.invalidate()
+        snapshot.clockText = showClock ? clock.label(at: Date()) : nil
+        previewImage = renderer.renderPreviewImage(snapshot: snapshot, theme: theme, wallpaper: wallpapers.frame(for: theme, at: ProcessInfo.processInfo.systemUptime))
+    }
+}
+
+extension NinebotStreamer.State {
+    var isFailure: Bool {
+        if case .failed = self { return true }
+        return false
+    }
+}
