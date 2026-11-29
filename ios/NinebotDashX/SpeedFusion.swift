@@ -115,7 +115,7 @@ final class SpeedFusionEngine: NSObject, ObservableObject, CLLocationManagerDele
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateHeading heading: CLHeading) {
-        if heading.headingAccuracy >= 0 { headingDegrees = heading.trueHeading }
+        if heading.headingAccuracy >= 0 { headingDegrees = heading.trueHeading >= 0 ? heading.trueHeading : heading.magneticHeading }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {

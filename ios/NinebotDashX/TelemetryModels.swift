@@ -226,6 +226,7 @@ struct TelemetrySnapshot {
     var dashboardConnected: Bool = false
     var isSimulated: Bool = false
     var timestamp: Date = Date()
+    var phonePercent: Int?
     var clockText: String?
 
     enum BatterySource: String {

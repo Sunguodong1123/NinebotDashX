@@ -92,7 +92,7 @@ final class Dashboard {
         wallpaper(wallpaper.isEmpty() && style.gif!=null ? Uri.fromFile(style.gif).toString() : wallpaper);
         long wallTime=System.currentTimeMillis();
         if(wallTime/60000!=lastMinute){lastMinute=wallTime/60000;currentTime=clock.format(new Date(wallTime));}
-        if(navigating)canvas.drawColor(0xff071119);else canvas.drawBitmap(backdrop,0,0,null);
+        if(navigating)canvas.drawColor(0xff000000);else canvas.drawBitmap(backdrop,0,0,null);
         if(wall!=null||movie!=null){
             int w=movie!=null?movie.width():wall.getWidth(), h=movie!=null?movie.height():wall.getHeight();
             if(w>0&&h>0){float scale=Math.max(848f/w,480f/h);canvas.save();canvas.translate((848-w*scale)/2,(480-h*scale)/2);canvas.scale(scale,scale);

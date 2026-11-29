@@ -200,7 +200,12 @@ final class DashboardController: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.renderPreviewNow() }
             .store(in: &cancellables)
-        fusion.onLocation = { [weak self] in self?.rideNavigation.locate($0) }
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        fusion.onLocation = { [weak self] fix in
+            guard let self else { return }
+            self.rideNavigation.cruiseMapVisible = self.theme == .navHUD && !self.demoMode
+            self.rideNavigation.locate(fix)
+        }
         rideNavigation.onActive = { [weak self] active in
             guard let self else { return }
             if active {
@@ -496,6 +501,8 @@ final class DashboardController: ObservableObject {
 
         s.bleConnected = vehicle.phase == .active
         s.dashboardConnected = streamer.state == .streaming
+        let phoneLevel = UIDevice.current.batteryLevel
+        s.phonePercent = phoneLevel >= 0 ? Int((phoneLevel * 100).rounded()) : nil
         s.timestamp = now
         s.clockText = showClock ? clock.label(at: now) : nil
 
@@ -551,7 +558,7 @@ final class DashboardController: ObservableObject {
         if wantsPreview { lastPreviewAt = uptime }
         let theme = self.theme, s = snapshot, session = udpSession, epoch = previewEpoch
         let wallpaper = wallpaperFrame(at: uptime), style = styles[theme.rawValue] ?? ThemeStyle()
-        let guidance = rideNavigation.destination == nil && s.isSimulated ? GuidanceFrame.preview(simple: rideNavigation.simple) : rideNavigation.frame
+        let guidance = rideNavigation.destination == nil && s.isSimulated ? GuidanceFrame.preview(simple: rideNavigation.simple, elapsed:s.tripDurationSec) : rideNavigation.frame
         let renderer = self.renderer
         drawing.async { [weak self] in
             autoreleasepool {

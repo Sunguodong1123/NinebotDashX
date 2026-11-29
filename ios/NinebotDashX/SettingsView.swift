@@ -24,6 +24,12 @@ struct SettingsView: View {
                     }
                 }
                 Section("推流") {
+                    HStack {
+                        Text("仪表 IP")
+                        TextField("192.168.1.1",text:$controller.dashboardIP).keyboardType(.decimalPad)
+                            .multilineTextAlignment(.trailing).disabled(controller.streaming)
+                    }
+                    Toggle("模拟骑行",isOn:Binding(get:{ controller.demoMode },set:{ _ in controller.toggleDemo() }))
                     Toggle("重新上电后自动重投", isOn: $controller.autoResumeAfterPower)
                     Text("首次投屏后，仪表重新上线时恢复当前主题。手动停止可取消本次自动重投。").font(.footnote).foregroundStyle(.secondary)
                     Picker("帧率", selection: $controller.fpsSelection) {

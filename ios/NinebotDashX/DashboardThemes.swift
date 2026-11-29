@@ -24,7 +24,7 @@ enum DashboardTheme: String, CaseIterable, Identifiable {
     func draw(on canvas: DashCanvas, snapshot: TelemetrySnapshot) {
         let p = RidePanel(c: canvas, s: snapshot)
         switch self {
-        case .navHUD: canvas.navigationHUD(canvas.guidance, telemetry: snapshot)
+        case .navHUD: p.navigationHUD(canvas.guidance)
         case .sport: p.neon()
         case .trackpro: p.track()
         case .daylight: p.daylight()
@@ -38,7 +38,7 @@ enum DashboardTheme: String, CaseIterable, Identifiable {
         if let progress = snapshot.speedEffects.recordProgress {
             p.drawRecordSweep(for: self, progress: progress)
         }
-        if let time = snapshot.clockText {
+        if self != .navHUD, let time = snapshot.clockText {
             // The 5-inch display places the music icon and track title just to the right of this slot.
             p.rect(172, 8, 82, 26, UIColor.black.withAlphaComponent(0.70), 6)
             p.type(time, 175, 12, 76, 18, .white, .center, weight: .semibold)
@@ -46,12 +46,12 @@ enum DashboardTheme: String, CaseIterable, Identifiable {
     }
 }
 
-private func rgb(_ value: Int) -> UIColor {
+func rgb(_ value: Int) -> UIColor {
     UIColor(red: CGFloat((value >> 16) & 255)/255, green: CGFloat((value >> 8) & 255)/255,
             blue: CGFloat(value & 255)/255, alpha: 1)
 }
 
-private struct RidePanel {
+struct RidePanel {
     let c: DashCanvas
     let s: TelemetrySnapshot
     let meter: MotorPowerGauge

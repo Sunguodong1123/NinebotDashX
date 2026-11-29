@@ -28,8 +28,11 @@ final class RideNavigation {
         List<RideRoute.Point> line=Collections.emptyList();
     }
     static Frame demo() {
-        Frame f=new Frame();f.active=true;f.arrow="←";f.road="左转 · 示例路口";f.next=120;f.remaining=3200;f.eta=System.currentTimeMillis()+720000;
-        f.center=new RideRoute.Point(116.4,39.9);f.line=Arrays.asList(f.center,new RideRoute.Point(116.4,39.90108),new RideRoute.Point(116.398,39.90108));
+        Frame f=new Frame();f.active=true;f.arrow="←";f.road="望京街";
+        double phase=SystemClock.elapsedRealtime()/1000.0%90;
+        f.next=10*Math.max(1,Math.ceil((360-phase*3.9)/10));f.remaining=2900+f.next;
+        f.eta=System.currentTimeMillis()+(long)(Math.ceil(f.remaining/360)*60000);
+        f.center=new RideRoute.Point(116.4,39.9);f.line=Arrays.asList(f.center,new RideRoute.Point(116.4,39.9+f.next/111320),new RideRoute.Point(116.398,39.9+f.next/111320));
         return f;
     }
     static final class Tile {
@@ -51,7 +54,8 @@ final class RideNavigation {
     JSONObject destination;
     volatile Tile tile;
     volatile Frame frame=new Frame();
-    String message="";
+    String message="", keyStatus="";
+    boolean verifying;
     Runnable changed;
     JSONArray results=new JSONArray(),recent;
     RideNavigation(Context c) {
@@ -61,11 +65,32 @@ final class RideNavigation {
         try { recent=new JSONArray(prefs.getString("nav.recent","[]")); } catch(JSONException e){recent=new JSONArray();}
     }
     boolean hasKey(){return !key.isEmpty();}
-    void save(String value) {
-        value=value.trim();
-        if(value.isEmpty()){say("请输入高德 Web 服务 Key");return;}
-        try {secret.save("amap.web.v1",value.getBytes(StandardCharsets.UTF_8));key=value;say("Key 已保存，可搜索目的地");}
-        catch(Exception e){say("Key 保存失败");}
+    String maskedKey() { return key.length()>8 ? key.substring(0,4)+"****"+key.substring(key.length()-4) : "••••"; }
+    String distance(JSONObject p) {
+        RideRoute.Point point=RideRoute.Point.parse(p.optString("location"));
+        return point!=null && latest!=null && SystemClock.elapsedRealtime()-lastFix<30000 ? Ride.fmt("%.1fkm",point.meters(latest)/1000) : "";
+    }
+    void clearRecent() { recent=new JSONArray();prefs.edit().remove("nav.recent").apply();say(""); }
+    void removeKey() {
+        if(verifying)return;
+        try {secret.save("amap.web.v1",new byte[0]);key="";keyStatus="";search("");stop();}
+        catch(Exception e){keyStatus="移除 Key 失败";say("");}
+    }
+    void verify(String value,Runnable success) {
+        final String candidate=value.trim();
+        if(candidate.isEmpty()||verifying)return;
+        verifying=true;keyStatus="正在验证 Key…";say("");
+        network.execute(()->{
+            try {
+                parseJSON(fetchUsing(candidate,"/v3/assistant/inputtips","keywords","地铁站","datatype","poi"));
+                secret.save("amap.web.v1",candidate.getBytes(StandardCharsets.UTF_8));
+                main.post(()->{key=candidate;verifying=false;keyStatus="验证成功";success.run();say("");});
+            }catch(Exception e){main.post(()->{verifying=false;keyStatus=error(e);say("");});}
+        });
+    }
+    boolean streets(){return prefs.getBoolean("nav.streets",true);}
+    void streets(boolean on){
+        prefs.edit().putBoolean("nav.streets",on).apply();tileID++;loadingMap=false;tile=null;lastMap=-60000;if(on)updateMap();
     }
     private void say(String s) {message=s;if(changed!=null)changed.run();}
     boolean simple(){return prefs.getBoolean("nav.simple",false);}
@@ -73,7 +98,10 @@ final class RideNavigation {
         prefs.edit().putBoolean("nav.simple",on).apply();tileID++;loadingMap=false;tile=null;lastMap=-60000;if(!on)updateMap();
     }
     private byte[] fetch(String path,String... args)throws Exception {
-        String token=key;if(token.isEmpty())throw new NavError("请先填写高德 Web 服务 Key");
+        return fetchUsing(key,path,args);
+    }
+    private byte[] fetchUsing(String token,String path,String... args)throws Exception {
+        if(token.isEmpty())throw new NavError("请先填写高德 Web 服务 Key");
         Uri.Builder uri=new Uri.Builder().scheme("https").authority("restapi.amap.com").path(path).appendQueryParameter("key",token);
         for(int i=0;i<args.length;i+=2) if(!args[i+1].isEmpty())uri.appendQueryParameter(args[i],args[i+1]);
         URL url=new URL(uri.build().toString());
@@ -97,7 +125,10 @@ final class RideNavigation {
     }
     static final class NavError extends Exception {NavError(String s){super(s);}}
     private JSONObject json(String path,String... args)throws Exception{
-        JSONObject obj=new JSONObject(new String(fetch(path,args),StandardCharsets.UTF_8));
+        return parseJSON(fetch(path,args));
+    }
+    private static JSONObject parseJSON(byte[] bytes)throws Exception {
+        JSONObject obj=new JSONObject(new String(bytes,StandardCharsets.UTF_8));
         if(!"1".equals(obj.optString("status")))throw new NavError("高德返回 "+obj.optString("infocode","无有效结果"));
         return obj;
     }
@@ -113,11 +144,19 @@ final class RideNavigation {
                     JSONArray tips=json("/v3/assistant/inputtips","keywords",query,"datatype","poi","location",loc).optJSONArray("tips"),found=new JSONArray();
                     if(tips!=null)for(int i=0;i<tips.length();i++){JSONObject tip=tips.optJSONObject(i);
                         if(tip!=null&&!RideRoute.string(tip,"name").isEmpty()&&RideRoute.Point.parse(RideRoute.string(tip,"location"))!=null)
-                            found.put(new JSONObject().put("name",tip.getString("name")).put("district",RideRoute.string(tip,"district")).put("location",tip.getString("location")));}
+                            found.put(new JSONObject().put("name",tip.getString("name")).put("district",RideRoute.string(tip,"district")) .put("address",RideRoute.string(tip,"address")).put("location",tip.getString("location")));}
                     main.post(()->{if(id==searchID){results=found;say(found.length()==0?"没有找到地点，请加上城市或街道名":"");}});
                 }catch(Exception e){main.post(()->{if(id==searchID)say(error(e));});}
             });
         },350);
+    }
+    static String turn(String arrow) {
+        switch(arrow){case "←":return "左转";case "→":return "右转";case "↖":return "向左前方";case "↗":return "向右前方";case "↙":return "向左后方";case "↘":return "向右后方";case "↶":return "掉头";default:return "直行";}
+    }
+    String summary(){
+        Frame f=frame;
+        return Ride.fmt("剩余 %.1f 公里",f.remaining/1000)+(f.eta>0?" · 约 "+Math.max(0,(long)Math.ceil((f.eta-System.currentTimeMillis())/60000.0))+" 分钟":"")
+                +" · "+(f.arrived?"已到达终点":f.off?"偏航重算":Math.round(f.next)+" 米后"+turn(f.arrow));
     }
     void start(JSONObject place) {
         if(latest==null || SystemClock.elapsedRealtime()-lastFix>15000){say("正在等待精确定位，请到开阔处重试");return;}
@@ -138,8 +177,8 @@ final class RideNavigation {
                     for(int i=0;i<recent.length()&&hist.length()<5;i++){JSONObject p=recent.optJSONObject(i);if(p!=null&&!p.optString("location").equals(place.optString("location")))hist.put(p);}
                     recent=hist;if(previousTheme<0)previousTheme=prefs.getInt("theme",3);
                     prefs.edit().putString("nav.recent",hist.toString()).putInt("theme",THEME).apply();
-                    tileID++;tile=null;loadingMap=false;lastMap=-60000;planning=false;
-                    update(latest==null?origin:latest,true);say(frame.arrived?"已到达目的地":"");
+                    tileID++;tile=null;loadingMap=false;lastMap=-60000;planning=false;searchID++;results=new JSONArray();
+                    update(latest==null?origin:latest,true);say(frame.arrived?"已到达目的地":"路线已就绪："+place.optString("name"));
                 });
             }catch(Exception e){main.post(()->{if(id==planID){planning=false;say(error(e));}});}
         });
@@ -153,7 +192,10 @@ final class RideNavigation {
         long stamp=fix.getElapsedRealtimeNanos()/1000000,age=SystemClock.elapsedRealtime()-stamp;
         if(age<0||age>12000||!fix.hasAccuracy()||fix.getAccuracy()>40||stamp<=lastFix)return;
         latest=RideRoute.Point.gps(fix.getLongitude(),fix.getLatitude());lastFix=stamp;
-        update(latest,fix.getAccuracy()<=30);
+        if(route==null){
+            Frame f=new Frame();f.center=latest;f.bearing=fix.hasBearing()?Math.toRadians(fix.getBearing()):frame.bearing;
+            frame=f;if(prefs.getInt("theme",3)==THEME)updateMap();
+        }else update(latest,fix.getAccuracy()<=30);
     }
     private void update(RideRoute.Point p,boolean accurate) {
         if(route==null||frame.arrived)return;
@@ -183,7 +225,7 @@ final class RideNavigation {
     }
     private void updateMap() {
         long now=SystemClock.elapsedRealtime();
-        if(!frame.active||frame.arrived||simple()||loadingMap||now-lastMap<12000)return;
+        if(!hasKey()||latest==null||(!frame.active&&prefs.getInt("theme",3)!=THEME)||!streets()||frame.arrived||simple()||loadingMap||now-lastMap<12000)return;
         RideRoute.Point center=frame.center;
         if(tile!=null&&tile.center.meters(center)<115)return;
         loadingMap=true;lastMap=now;int id=++tileID;
