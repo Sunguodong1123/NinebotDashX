@@ -59,11 +59,10 @@ final class NavigationHUD {
         text(c,value,left,y,nw*scale,h,color,.5f,true);
         text(c,unit,left+(nw+gap)*scale,y+.55f*h,uw*scale,.43f*h,DIM,0,true);
     }
-    void draw(Canvas c,Ride r,RideNavigation nav,String clock){
+    void draw(Canvas c,Ride r,RideNavigation nav){
         RideNavigation.Frame f=nav.frame;
         if(r.demo&&!f.active)f=RideNavigation.demo();
         drawMap(c,f,r,nav);
-        text(c,clock,362,54,124,16,DIM,.5f,false);
         float fraction=(float)Math.max(0,Math.min(1,r.speed/Math.max(1,r.limit))),cy=236-150*fraction;
         for(int sign:new int[]{1,-1}){
             int x=424-167*sign;

@@ -35,7 +35,6 @@ extension RidePanel {
         let f = guidance ?? GuidanceFrame()
         c.background(.black,tintOpacity:0.78)
         navMap(f)
-        if let clock = s.clockText { type(clock,362,54,124,16,muted,.center) }
         for (x,sign): (CGFloat,CGFloat) in [(257,1),(591,-1)] {
             let y = 236 - 150*fraction
             stroke([(x,84),(x,236)],rgb(0x26303c),3)

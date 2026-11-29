@@ -19,6 +19,7 @@ final class Dashboard {
     private final AssetManager assets;
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final Rect glyph=new Rect();
+    private Slot navigationClock;
     private final LruCache<String,Bitmap> images=new LruCache<String,Bitmap>(12*1024){
         protected int sizeOf(String k, Bitmap v){return Math.max(1,v.getAllocationByteCount()/1024);}
     };
@@ -68,6 +69,22 @@ final class Dashboard {
             for(int i=0;i<rows.length();i++)slots.add(new Slot(rows.getJSONArray(i)));selectedLimit=limit;
         }
     }
+    // The bundled themes share this clock slot across speed scales. Read it once
+    // so navigation uses the same typography and alignment as the regular dials.
+    private Slot navigationClock() throws Exception {
+        if (navigationClock == null) {
+            JSONArray rows = json("sport/text.json").getJSONArray("80");
+            for (int i = 0; i < rows.length(); i++) {
+                JSONArray row = rows.getJSONArray(i);
+                if ("{clock}".equals(row.getString(0))) {
+                    navigationClock = new Slot(row);
+                    break;
+                }
+            }
+            if (navigationClock == null) throw new JSONException("Missing dashboard clock slot");
+        }
+        return navigationClock;
+    }
     private void wallpaper(String next){
         if(next.equals(uri))return;uri=next;wall=null;movie=null;if(next.isEmpty())return;
         try{
@@ -98,7 +115,14 @@ final class Dashboard {
             if(w>0&&h>0){float scale=Math.max(848f/w,480f/h);canvas.save();canvas.translate((848-w*scale)/2,(480-h*scale)/2);canvas.scale(scale,scale);
                 p.setColor(0x55ffffff);p.setStyle(Paint.Style.FILL);if(movie!=null){movie.setTime((int)(now%Math.max(1,movie.duration())));movie.draw(canvas,0,0,p);}else canvas.drawBitmap(wall,null,new Rect(0,0,w,h),p);canvas.restore();}
         }
-        if(navigating){navHUD.draw(canvas,r,RideNavigation.get(context),currentTime);return;}
+        if (navigating) {
+            navHUD.draw(canvas,r,RideNavigation.get(context));
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0xb3000000);
+            canvas.drawRoundRect(172,8,254,34,6,6,p);
+            drawSlot(canvas,r,style,navigationClock());
+            return;
+        }
         if(id.equals("firefly"))layer(canvas,"f"+((now/205)%20));
         layer(canvas,"s"+Math.min(40,Math.max(0,Math.round(r.speed/r.limit*40))));
         if(id.equals("virtualCockpit")&&Double.isFinite(r.power)||r.output()>0||r.recovery()>0)
@@ -116,20 +140,21 @@ final class Dashboard {
             canvas.drawLine(420+x*104,247+y*104,420+x*177,247+y*177,p);
             p.clearShadowLayer();
         }
-        for(Slot s:slots){
-            String text=s.value(r,currentTime);if(text.isEmpty())continue;
-            p.setColor(s.color);p.setTypeface(s.font);p.setTextSize(100);p.setTextSkewX(s.italic?-.17f:0);
-            p.setStyle(s.outline?Paint.Style.STROKE:Paint.Style.FILL);p.setStrokeWidth(2);
-            if(r.power<0&&(s.value.contains("{power")||s.value.contains("{watts")))p.setColor(0xff30e694);
-            if(s.value.equals("{band}")&&r.speed>=r.limit*.5)p.setColor(0xffffa63d);
-            ThemeResources.Slot patch=style.slot(s.x,s.y);
-            if(patch!=null && patch.color!=null)p.setColor(patch.color);
-            p.getTextBounds(text,0,text.length(),glyph);if(glyph.isEmpty())continue;
-            float scale=Math.min(s.w/glyph.width(),s.h/glyph.height()),inkWidth=glyph.width()*scale;
-            float dx=s.align==1?(s.w-inkWidth)/2:s.align==2?s.w-inkWidth:0;
-            canvas.save();canvas.translate(s.x+dx+(patch==null?0:patch.dx),s.y+(patch==null?0:patch.dy));canvas.scale(scale,scale);canvas.drawText(text,-glyph.left,-glyph.top,p);canvas.restore();
-        }
+        for (Slot slot : slots) drawSlot(canvas,r,style,slot);
         p.setStyle(Paint.Style.FILL);p.setTextSkewX(0);
+    }
+    private void drawSlot(Canvas canvas,Ride r,ThemeResources.Style style,Slot s) {
+        String text=s.value(r,currentTime);if(text.isEmpty())return;
+        p.setColor(s.color);p.setTypeface(s.font);p.setTextSize(100);p.setTextSkewX(s.italic?-.17f:0);
+        p.setStyle(s.outline?Paint.Style.STROKE:Paint.Style.FILL);p.setStrokeWidth(2);
+        if(r.power<0&&(s.value.contains("{power")||s.value.contains("{watts")))p.setColor(0xff30e694);
+        if(s.value.equals("{band}")&&r.speed>=r.limit*.5)p.setColor(0xffffa63d);
+        ThemeResources.Slot patch=style.slot(s.x,s.y);
+        if(patch!=null && patch.color!=null)p.setColor(patch.color);
+        p.getTextBounds(text,0,text.length(),glyph);if(glyph.isEmpty())return;
+        float scale=Math.min(s.w/glyph.width(),s.h/glyph.height()),inkWidth=glyph.width()*scale;
+        float dx=s.align==1?(s.w-inkWidth)/2:s.align==2?s.w-inkWidth:0;
+        canvas.save();canvas.translate(s.x+dx+(patch==null?0:patch.dx),s.y+(patch==null?0:patch.dy));canvas.scale(scale,scale);canvas.drawText(text,-glyph.left,-glyph.top,p);canvas.restore();
     }
     private void drawChart(Canvas c,Ride r,float[] b){
         double[] speeds=r.history();if(speeds.length<2)return;

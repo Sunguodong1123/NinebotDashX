@@ -38,7 +38,7 @@ enum DashboardTheme: String, CaseIterable, Identifiable {
         if let progress = snapshot.speedEffects.recordProgress {
             p.drawRecordSweep(for: self, progress: progress)
         }
-        if self != .navHUD, let time = snapshot.clockText {
+        if let time = snapshot.clockText {
             // The 5-inch display places the music icon and track title just to the right of this slot.
             p.rect(172, 8, 82, 26, UIColor.black.withAlphaComponent(0.70), 6)
             p.type(time, 175, 12, 76, 18, .white, .center, weight: .semibold)
