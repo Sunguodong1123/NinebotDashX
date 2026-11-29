@@ -1,0 +1,50 @@
+name: Publish Android preview
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-android-preview.yml']
+permissions:
+  contents: write
+concurrency: android-preview-release
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check ride and protocol regressions
+        working-directory: android
+        run: |
+          classes=$(mktemp -d)
+          src=app/src/main/java/app/ninebot/dash
+          javac -encoding UTF-8 -d "$classes" "$src"/{Ride,OwnerSession,Avc,NinebotProtocol}.java tests/Regression.java
+          java -cp "$classes" app.ninebot.dash.Regression
+      - name: Build Android preview
+        working-directory: android
+        run: ./gradlew --no-daemon :app:assembleDebug
+      - name: Verify and publish installable APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=android-v0.1.0
+          package=NinebotDashX-android-0.1.0.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk "$package"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose "$package"
+          sha256sum "$package" > "$package.sha256"
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          安卓 8.0 及以上适用。下载下方 APK 即可安装。该测试包使用 GitHub 构建环境的开发签名。
+
+          包含九款表盘、五寸仪表 H.264 投屏、原厂电量和续航、P 键配对与会话内自动重投。实车配对、锁屏投屏和车辆重新上电后的恢复待 MMAX2 110P 验证。
+
+          [iOS 构建 30](https://github.com/huajiaoshu520/NinebotDashX/releases/tag/v2.6.12-build30)
+          NOTES
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release view "$tag" --json assets --jq '.assets[].name' | grep -Fx "$package"
+          else
+            gh release create "$tag" "$package" "$package.sha256" --target "$GITHUB_SHA" --prerelease --title "NinebotDashX Android 0.1.0" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
