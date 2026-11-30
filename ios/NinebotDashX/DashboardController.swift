@@ -25,6 +25,14 @@ final class DashboardController: ObservableObject {
     private var drawingFrame = false
     private var previewEpoch = 0
     let rideNavigation = RideNavigation()
+    @Published private(set) var localCarPlayStatus = ""
+    private var localCarPlayID: UUID?
+    @Published private(set) var localCarPlayActive = false
+    private var localCarPlayReceiver: NativeReceiver?
+    private var localCarPlayStartupTask: Task<Void, Never>?
+    private let localCarPlayTransport = SameDeviceProbe()
+    private let localCarPlayKeepAlive = BackgroundKeepAlive()
+    private var nativeMapFrames: CarWithinMapVideo?
     private var beforeNavigation: DashboardTheme?
     let stockUI = DashboardStockState()
     @Published private(set) var uiSpeedSource = DashboardSpeedSource.waiting
@@ -96,11 +104,8 @@ final class DashboardController: ObservableObject {
     }
     @Published private(set) var pendingWallpapers: [DashboardTheme: UUID] = [:]
     @Published var wallpaperError: String?
-    @Published var showClock = true {
-        didSet {
-            UserDefaults.standard.set(showClock, forKey: "dashboard.showClock")
-            renderPreviewNow()
-        }
+    @Published var enhanceClusterIcons = UserDefaults.standard.bool(forKey: "dashboard.enhanceClusterIcons") {
+        didSet { UserDefaults.standard.set(enhanceClusterIcons, forKey: "dashboard.enhanceClusterIcons") }
     }
     @Published var demoMode = false
     @Published var dashboardIP = "192.168.1.1" {
@@ -135,7 +140,6 @@ final class DashboardController: ObservableObject {
     private let fusion = SpeedFusionEngine()
     private let demo = DemoRideSimulator()
     private let renderer = DashboardRenderer()
-    private var clock = DashboardClock()
     private let streamer = NinebotStreamer()
     private let bmsOverlay = BMSOverlayPresenter()
     private var lastPreviewAt: TimeInterval = 0
@@ -176,7 +180,6 @@ final class DashboardController: ObservableObject {
         cockpitReferenceWatts = TelemetrySnapshot.validPowerReference.contains(reference) ? reference : nil
         autoResumeAfterPower = (UserDefaults.standard.object(forKey: "projection.autoResumeAfterPower") as? Bool) ?? true
         vehicle.autoResumeProjection = autoResumeAfterPower
-        showClock = UserDefaults.standard.object(forKey: "dashboard.showClock") as? Bool ?? true
         wireCallbacks()
         Task { applyResources(await resourceStore.installed()) }
     }
@@ -189,21 +192,18 @@ final class DashboardController: ObservableObject {
             .sink { [weak self] in self?.objectWillChange.send() }.store(in: &cancellables)
         let center = NotificationCenter.default
         center.publisher(for: UIApplication.didEnterBackgroundNotification)
-            .sink { [weak self] _ in self?.streamer.setBackgrounded(true) }
+            .sink { [weak self] _ in
+                self?.streamer.setBackgrounded(true)
+            }
             .store(in: &cancellables)
         center.publisher(for: UIApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in self?.streamer.setBackgrounded(false) }
             .store(in: &cancellables)
-        Publishers.Merge3(center.publisher(for: NSLocale.currentLocaleDidChangeNotification),
-                          center.publisher(for: .NSSystemTimeZoneDidChange),
-                          center.publisher(for: UIApplication.significantTimeChangeNotification))
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.renderPreviewNow() }
-            .store(in: &cancellables)
         UIDevice.current.isBatteryMonitoringEnabled = true
+        fusion.onHeading = { [weak self] degrees in self?.rideNavigation.updateCompass(degrees) }
         fusion.onLocation = { [weak self] fix in
             guard let self else { return }
-            self.rideNavigation.cruiseMapVisible = self.theme == .navHUD && !self.demoMode
+            self.rideNavigation.cruiseMapVisible = self.theme == .navHUD && !self.localCarPlayActive && (self.rideNavigation.car || !self.demoMode)
             self.rideNavigation.locate(fix)
         }
         rideNavigation.onActive = { [weak self] active in
@@ -294,10 +294,145 @@ final class DashboardController: ObservableObject {
     func stop() {
         renderTimer?.invalidate(); renderTimer = nil
         fusion.stop()
+        stopLocalCarPlay()
         stopStreaming()
     }
 
     // MARK: streaming control — carwithin-style: BLE first, navi on, then stream
+
+    func openCarDestination(_ url: URL, completion: @escaping (Bool) -> Void) {
+        guard localCarPlayActive else { completion(false); return }
+        UIApplication.shared.open(url, options: [:]) { opened in
+            completion(opened)
+        }
+    }
+
+    func startLocalCarPlay(ssid: String, password: String) {
+        guard rideNavigation.car, !localCarPlayActive else { return }
+        guard !ssid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              (try? AccessoryMessages.WiFi(ssid: ssid, password: password)) != nil else {
+            localCarPlayStatus = "请输入有效的 Wi-Fi 名称。密码需要 8–63 字节，开放网络可留空。"
+            return
+        }
+        #if targetEnvironment(simulator)
+        localCarPlayStatus = "本机 CarPlay 需要实体 iPhone。"
+        #else
+        guard let address = ReceiverConfiguration.wifiIPv4Address() else {
+            localCarPlayStatus = "请先让 iPhone 加入 Wi-Fi。"
+            return
+        }
+        guard let identity = try? AccessoryIdentityStore.load() else {
+            localCarPlayStatus = "请先导入有效的 CarPlay 配件认证身份。"
+            return
+        }
+        rideNavigation.cruiseMapVisible = false
+        theme = .navHUD
+        localCarPlayActive = true
+        localCarPlayStatus = "正在启动本机 CarPlay…"
+        let id = UUID()
+        localCarPlayID = id
+        let config = ReceiverConfiguration(name: "DashX", address: address, ssid: ssid, password: password,
+                                           width: 872, height: 864, maxFPS: 30, audioEnabled: false,
+                                           deviceID: ReceiverConfiguration.persistentDeviceID())
+        let receiver = NativeReceiver()
+        localCarPlayReceiver = receiver
+        let frames = CarWithinMapVideo(size: CGSize(width: 436, height: 432), preferHardware: true, requestKeyframe: { [weak receiver] in
+            receiver?.requestKeyFrame(reason: "DashX 地图")
+        }, onError: { [weak self] error in
+            DispatchQueue.main.async {
+                guard let self, self.localCarPlayID == id else { return }
+                self.logStore.log(error.localizedDescription)
+            }
+        })
+        nativeMapFrames = frames
+        let finish: (String) -> Void = { [weak self] message in
+            guard let self, self.localCarPlayID == id else { return }
+            self.stopLocalCarPlay()
+            self.localCarPlayStatus = message
+        }
+        localCarPlayTransport.onStage = { [weak self] message in
+            guard let self, self.localCarPlayID == id else { return }
+            self.localCarPlayStatus = message
+        }
+        localCarPlayTransport.onFinished = finish
+        receiver.onListening = { [weak self] port in
+            guard let self, self.localCarPlayID == id else { return }
+            var live = config
+            live.port = port
+            self.localCarPlayTransport.start(configuration: live, identity: identity)
+        }
+        receiver.onControlConnected = { [weak self] in
+            guard let self, self.localCarPlayID == id else { return }
+            self.localCarPlayTransport.didConnectControl()
+        }
+        receiver.onLog = { [weak self] message in
+            guard let self, self.localCarPlayID == id else { return }
+            self.logStore.log(message)
+        }
+        receiver.onFailure = { finish("本机 CarPlay 接收失败，请检查本地网络权限和连接日志。") }
+        receiver.onVideo = { [weak frames] data, codec in
+            guard codec == .h264 else { return }
+            frames?.appendH264(data)
+        }
+        localCarPlayStartupTask = Task { [weak self] in
+            for _ in 0..<120 {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled, self?.localCarPlayID == id else { return }
+                if let self, self.localCarPlayImage() != nil {
+                    do {
+                        try CarPlayWiFiPasswords.remember(password, for: ssid)
+                        self.localCarPlayStatus = "正在接收本机 CarPlay 画面"
+                    } catch {
+                        self.localCarPlayStatus = "CarPlay 已连接，钥匙串未能保存此 Wi-Fi 密码"
+                    }
+                    return
+                }
+            }
+            finish("等待本机 CarPlay 画面超时，请核对 Wi-Fi 信息和认证身份。")
+        }
+        localCarPlayKeepAlive.start()
+        receiver.start(configuration: config, identity: identity)
+        previewEpoch &+= 1
+        renderPreviewNow()
+        #endif
+    }
+
+    func localCarPlayImage() -> CGImage? {
+        localCarPlayActive ? nativeMapFrames?.displayFrame().image : nil
+    }
+
+    func touchLocalCarPlay(_ points: [TouchPoint]) {
+        localCarPlayReceiver?.touches(source: "DashX", points)
+    }
+
+    func showLocalCarPlayHome() {
+        localCarPlayReceiver?.press(.home)
+    }
+
+    func stopLocalCarPlay() {
+        localCarPlayID = nil
+        localCarPlayTransport.stop()
+        localCarPlayTransport.onFinished = nil
+        localCarPlayTransport.onStage = nil
+        localCarPlayReceiver?.stop()
+        localCarPlayReceiver = nil
+        localCarPlayStartupTask?.cancel()
+        localCarPlayStartupTask = nil
+        localCarPlayKeepAlive.stop()
+        localCarPlayActive = false
+        nativeMapFrames?.stop()
+        nativeMapFrames = nil
+        rideNavigation.cruiseMapVisible = theme == .navHUD && (rideNavigation.car || !demoMode)
+        localCarPlayStatus = ""
+        previewEpoch &+= 1
+        renderPreviewNow()
+    }
+
+    func selectNavigationMode(_ mode: Int) {
+        guard mode != rideNavigation.mode else { return }
+        stopLocalCarPlay()
+        rideNavigation.setMode(mode)
+    }
 
     func startStreaming() {
         guard !streaming else { return }
@@ -504,7 +639,6 @@ final class DashboardController: ObservableObject {
         let phoneLevel = UIDevice.current.batteryLevel
         s.phonePercent = phoneLevel >= 0 ? Int((phoneLevel * 100).rounded()) : nil
         s.timestamp = now
-        s.clockText = showClock ? clock.label(at: now) : nil
 
         if demoMode { demo.snapshot(into: &s) }
         s.heldOutputWatts = powerHold.update(s.vehiclePowerWatts, at: uptime)
@@ -545,7 +679,8 @@ final class DashboardController: ObservableObject {
         watchVehicleNavigation()
 
         let foreground = UIApplication.shared.applicationState != .background
-        let previewInterval = (s.speedEffects.isAnimating || animatingDial) ? 0.061 : 0.19
+        let carPlayPreview = localCarPlayActive && theme == .navHUD
+        let previewInterval = (carPlayPreview || s.speedEffects.isAnimating || animatingDial) ? 0.061 : 0.19
         let wantsPreview = foreground && previewOnScreen && !previewCovered && (wallpapers.isAnimated(theme) || resourceGIF != nil || uptime - lastPreviewAt >= previewInterval)
         let sendVideo = streaming && !waitingForPower && (streamer.state == .streaming || streamer.state == .waitingReply)
         requestFrame(preview: wantsPreview, video: sendVideo, at: uptime)
@@ -558,14 +693,36 @@ final class DashboardController: ObservableObject {
         if wantsPreview { lastPreviewAt = uptime }
         let theme = self.theme, s = snapshot, session = udpSession, epoch = previewEpoch
         let wallpaper = wallpaperFrame(at: uptime), style = styles[theme.rawValue] ?? ThemeStyle()
-        let guidance = rideNavigation.destination == nil && s.isSimulated ? GuidanceFrame.preview(simple: rideNavigation.simple, elapsed:s.tripDurationSec) : rideNavigation.frame
-        let renderer = self.renderer
-        drawing.async { [weak self] in
+        var guidance: GuidanceFrame
+        if theme != .navHUD {
+            guidance = GuidanceFrame()
+        } else if rideNavigation.car {
+            if let nativeMapFrames {
+                let video = nativeMapFrames.displayFrame()
+                guidance = rideNavigation.carFrame(liveVideo: true, image: video.image)
+                if video.recovering {
+                    guidance.carNotice = "等待地图关键帧"
+                    if video.image != nil { guidance.carImageCaption = "地图恢复中" }
+                } else if localCarPlayActive && video.image == nil {
+                    guidance.carNotice = "等待 CarPlay 画面"
+                }
+            } else {
+                guidance = rideNavigation.carFrame(liveVideo: false, image: nil)
+            }
+        } else if rideNavigation.destination == nil && s.isSimulated {
+            guidance = .preview(mode: rideNavigation.mapMode, elapsed: s.tripDurationSec)
+        } else {
+            guidance = rideNavigation.frame
+        }
+        guidance.headingUp = rideNavigation.headingUp
+        guidance.travelHeading = s.isSimulated && !rideNavigation.car ? s.headingDegrees : rideNavigation.travelHeading
+        let renderer = self.renderer, enhanceIcons = enhanceClusterIcons
+        drawing.async { [weak self, guidance] in
             autoreleasepool {
                 var buffer: CVPixelBuffer?
                 var image: UIImage?
                 if video, let next = renderer.makePixelBuffer(),
-                   renderer.render(snapshot: s, theme: theme, into: next, wallpaper: wallpaper, style: style, guidance: guidance) {
+                   renderer.render(snapshot: s, theme: theme, into: next, wallpaper: wallpaper, style: style, guidance: guidance, enhanceClusterIcons: enhanceIcons) {
                     buffer = next
                     if wantsPreview { image = renderer.previewFrame(from: next) }
                 } else if wantsPreview {
@@ -619,8 +776,6 @@ final class DashboardController: ObservableObject {
     }
 
     func renderPreviewNow() {
-        clock.invalidate()
-        snapshot.clockText = showClock ? clock.label(at: Date()) : nil
         previewEpoch &+= 1
         lastPreviewAt = 0
         requestFrame(preview: previewOnScreen && !previewCovered, video: false, at: ProcessInfo.processInfo.systemUptime)

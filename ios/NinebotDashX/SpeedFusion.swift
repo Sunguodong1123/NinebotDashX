@@ -13,6 +13,7 @@ final class SpeedFusionEngine: NSObject, ObservableObject, CLLocationManagerDele
     @Published private(set) var hasGPSFix = false
     @Published private(set) var locationReady = false
 
+    var onHeading: ((Double) -> Void)?
     var onLocation: ((CLLocation) -> Void)?
     var onLog: ((String) -> Void)?
 
@@ -24,7 +25,7 @@ final class SpeedFusionEngine: NSObject, ObservableObject, CLLocationManagerDele
         guard let lastGPSAt, (0..<2.5).contains(now.timeIntervalSince(lastGPSAt)) else { return nil }
         return (rawGPSSpeedKph, lastGPSAt.timeIntervalSinceReferenceDate)
     }
-    private var forwardAccel: Double = 0 // m/s² gravity-compensated, device-forward
+    private var accelerationDisplay = AccelerationDisplayFilter()
     private var fusionTimer: Timer?
     private var running = false
     /// IMU-integrated speed offset, resynced to GPS continuously.
@@ -75,6 +76,8 @@ final class SpeedFusionEngine: NSObject, ObservableObject, CLLocationManagerDele
         speedKph = 0
         hasGPSFix = false
         stationaryFilter = StationarySpeedFilter()
+        accelerationDisplay = AccelerationDisplayFilter()
+        longitudinalG = 0
     }
 
     /// Call when streaming to keep location alive in background (requires background mode).
@@ -115,7 +118,9 @@ final class SpeedFusionEngine: NSObject, ObservableObject, CLLocationManagerDele
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateHeading heading: CLHeading) {
-        if heading.headingAccuracy >= 0 { headingDegrees = heading.trueHeading >= 0 ? heading.trueHeading : heading.magneticHeading }
+        guard heading.headingAccuracy >= 0 else { return }
+        headingDegrees = heading.trueHeading >= 0 ? heading.trueHeading : heading.magneticHeading
+        if heading.headingAccuracy <= 45 { onHeading?(headingDegrees) }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
@@ -138,13 +143,14 @@ final class SpeedFusionEngine: NSObject, ObservableObject, CLLocationManagerDele
             let ux = motion.userAcceleration.x, uy = motion.userAcceleration.y
             let horizontal = (ux * ux + uy * uy).squareRoot()
             // sign: use direction of travel estimate; simple heuristic — assume accel forward unless braking peak
-            forwardAccel = horizontal * (ux + uy >= 0 ? 1 : -1)
-            longitudinalG = forwardAccel / 9.81
+            let signedG = horizontal * (ux + uy >= 0 ? 1 : -1)
+            // Core Motion already reports userAcceleration in G.
+            longitudinalG = accelerationDisplay.update(signedG, at: motion.timestamp)
             // integrate IMU speed, anchored to GPS
             if stationaryFilter.shouldZeroInertialSpeed(gpsKph: gpsKph, horizontalAccelerationG: horizontal) {
                 imuSpeedKph = 0
             } else {
-                imuSpeedKph = max(0, imuSpeedKph + forwardAccel * dt * 3.6)
+                imuSpeedKph = max(0, imuSpeedKph + signedG * dt * 3.6)
                 if let gpsKph {
                     imuSpeedKph += (gpsKph - imuSpeedKph) * min(1, dt * 2.0)
                 }
@@ -153,6 +159,8 @@ final class SpeedFusionEngine: NSObject, ObservableObject, CLLocationManagerDele
             let gx = motion.gravity.x
             leanAngleDeg = atan2(gx, motion.gravity.z) * 180 / .pi
         } else {
+            accelerationDisplay = AccelerationDisplayFilter()
+            longitudinalG = 0
             lastIMUAt = nil
             imuSpeedKph = gpsKph ?? 0
         }
@@ -169,6 +177,7 @@ final class DemoRideSimulator {
     private var peakSpeed: Double = 0
     private var peakOutput: Double = 0
     private var peakRecovery: Double = 0
+    private var accelerationDisplay = AccelerationDisplayFilter()
 
     func setActive(_ value: Bool) {
         if value && !active {
@@ -227,7 +236,7 @@ final class DemoRideSimulator {
         s.peakRegenWatts = peakRecovery
         s.headingDegrees = (115+t*1.8).truncatingRemainder(dividingBy:360)
         s.altitudeMeters = 42+3*sin(t/20)
-        s.longitudinalG = reading.g
+        s.longitudinalG = accelerationDisplay.update(reading.g, at: t)
         s.batteryPercent = max(5, 88 - Int(t / 60))
         s.batteryVoltage = 71.2 - speed * 0.02
         s.batteryCurrentAmps = (s.vehiclePowerWatts ?? 0) / max(50, s.batteryVoltage ?? 72)

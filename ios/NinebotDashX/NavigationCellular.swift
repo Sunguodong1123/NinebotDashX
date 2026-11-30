@@ -1,23 +1,23 @@
 import Foundation
 import Network
 
-/// Retry only AMap GET requests on the cellular interface when the instrument's
+/// Retry map-service GET requests on the cellular interface when the instrument's
 /// Wi-Fi has no Internet route. Local UDP projection keeps its own sockets.
 final class NavigationCellular: @unchecked Sendable {
     private let queue = DispatchQueue(label:"dash.navigation.cellular")
     private let connection: NWConnection
     private var completion: CheckedContinuation<Data,Error>?
     private var response = Data()
-    private static let host = "restapi.amap.com"
+    private static let hosts = ["restapi.amap.com", "api.map.baidu.com"]
     private let request: Data
     init?(url: URL) {
-        guard url.scheme == "https", url.host == Self.host, let c = URLComponents(url:url,resolvingAgainstBaseURL:false),
+        guard url.scheme == "https", let host = url.host, Self.hosts.contains(host), let c = URLComponents(url:url,resolvingAgainstBaseURL:false),
               let query = c.percentEncodedQuery else { return nil }
         let path = c.percentEncodedPath + "?" + query
-        request = Data("GET \(path) HTTP/1.1\r\nHost: \(Self.host)\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n".utf8)
+        request = Data("GET \(path) HTTP/1.1\r\nHost: \(host)\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n".utf8)
         let parameters = NWParameters.tls
         parameters.requiredInterfaceType = .cellular
-        connection = NWConnection(host:NWEndpoint.Host(Self.host),port:443,using:parameters)
+        connection = NWConnection(host:NWEndpoint.Host(host),port:443,using:parameters)
     }
     func run() async throws -> Data {
         try await withTaskCancellationHandler(operation:{

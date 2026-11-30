@@ -9,7 +9,7 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section("仪表盘") {
-                    Toggle("显示当前时间", isOn: $controller.showClock)
+                    Toggle("投屏时提亮原厂图标背景", isOn: $controller.enhanceClusterIcons)
                     SpeedScaleControl(maximum: $controller.dialLimit)
                     Toggle("极速动态", isOn: $controller.speedEffectsEnabled)
                     NavigationLink {

@@ -20,7 +20,9 @@ struct ContentView: View {
                         .onAppear { controller.previewOnScreen = true; controller.renderPreviewNow() }
                         .onDisappear { controller.previewOnScreen = false }
                     streamControlCard
-                    NavigationHomeCard(nav:controller.rideNavigation) { showNavigation = true }
+                    NavigationHomeCard(nav: controller.rideNavigation,
+                                       nativeCar: controller.rideNavigation.car && controller.localCarPlayActive,
+                                       sharedStatus: controller.localCarPlayActive ? controller.localCarPlayStatus : nil) { showNavigation = true }
                     vehicleCard
                     themeCard
                     StockReadout(state: controller.stockUI) { batteryCard(stock: $0) }
@@ -45,7 +47,7 @@ struct ContentView: View {
                 }.padding(.horizontal,16).padding(.vertical,6)
                     .background(Color(red:0.038,green:0.059,blue:0.094))
             }
-            .sheet(isPresented: $showNavigation) { RideNavigationView(nav: controller.rideNavigation) }
+            .sheet(isPresented: $showNavigation) { RideNavigationView(nav: controller.rideNavigation).environmentObject(controller) }
             .sheet(isPresented: $showSettings) { SettingsView().environmentObject(controller).environmentObject(updateNotice) }
             .sheet(isPresented: $showPairing) {
                 NavigationStack {
@@ -337,19 +339,21 @@ private struct HomeGroupBox: GroupBoxStyle {
 }
 private struct NavigationHomeCard: View {
     @ObservedObject var nav: RideNavigation
+    let nativeCar: Bool
+    let sharedStatus: String?
     let open: () -> Void
     var body: some View {
         let active = nav.destination != nil
         VStack(alignment:.leading,spacing:9) {
             HStack(spacing:9) {
-                Circle().fill(active ? homeCyan : nav.hasKey ? .green : .gray).frame(width:10,height:10)
+                Circle().fill(active ? homeCyan : nav.car || nav.hasKey ? .green : .gray).frame(width:10,height:10)
                 VStack(alignment:.leading,spacing:2) {
-                    HStack(spacing:5) { Text("高德骑行导航").font(.headline); Text(nav.bike ? "自行车":"电动车").badgePill(.cyan) }
-                    Text(nav.destination.map { "目的地：" + $0.name } ?? (nav.hasKey ? "已就绪 · 点击搜索目的地开始骑行导航" : "未配置高德 Key · 点击填写您自己的 Key"))
+                    HStack(spacing:5) { Text(nativeCar ? "CarPlay 汽车导航" : nav.provider.name + (nav.car ? "汽车导航" : "骑行导航")).font(.headline); Text(nav.car ? "汽车" : nav.bike ? "自行车":"电动车").badgePill(.cyan) }
+                    Text(nav.car ? sharedStatus ?? "自由巡航 · 苹果地图" : nav.destination.map { "目的地：" + $0.name } ?? (nav.hasKey ? "已就绪 · 点击搜索目的地开始骑行导航" : "未配置" + nav.provider.name + " " + nav.provider.credential + " · 点击配置"))
                         .font(.caption).foregroundStyle(active ? homeCyan : .secondary)
                 }
                 Spacer(minLength:2)
-                Button(active ? "换地点" : nav.hasKey ? "设目的地" : "去配置",action:open).buttonStyle(CyanPill())
+                Button(nav.car ? "地图设置" : active ? "换地点" : nav.hasKey ? "设目的地" : "去配置",action:open).buttonStyle(CyanPill())
             }
             if active {
                 Text(nav.routeSummary).font(.footnote)

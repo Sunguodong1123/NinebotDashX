@@ -2,7 +2,7 @@
 import argparse
 from datetime import datetime, timezone
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import plistlib
 import re
 import subprocess
@@ -14,6 +14,14 @@ parser.add_argument("apk", type=Path)
 parser.add_argument("--aapt", default="aapt")
 parser.add_argument("--output", type=Path, required=True)
 args = parser.parse_args()
+
+for package in (args.ipa, args.apk):
+    with ZipFile(package) as archive:
+        blocked = {"carplayidentity", "bundledidentity", "identityimport"}
+        for name in archive.namelist():
+            path = PurePosixPath(name.lower())
+            if blocked.intersection(path.parts) or path.suffix in {".p7b", ".cer", ".x963", ".p12"}:
+                parser.error(f"Public package contains an identity resource: {package.name}")
 
 with ZipFile(args.ipa) as archive:
     info = plistlib.loads(archive.read("Payload/NinebotDashX.app/Info.plist"))
@@ -35,7 +43,7 @@ date = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00"
 entry = dict(version=version, date=date, downloadURL=f"{base}/{args.ipa.name}",
              size=args.ipa.stat().st_size, minOSVersion=info["MinimumOSVersion"])
 app = dict(name="NinebotDashX", bundleIdentifier=info["CFBundleIdentifier"], developerName="huajiaoshu520",
-           localizedDescription="九号五寸仪表投屏，支持十款表盘、高德骑行导航、蓝牙与 GPS 混合测速。", iconURL=icon,
+           localizedDescription="九号五寸仪表投屏，支持十款表盘、高德与百度骑行导航、蓝牙与 GPS 混合测速。", iconURL=icon,
            versions=[entry], appPermissions=dict(entitlements=[], privacy={
                k: v for k, v in info.items() if k.endswith("UsageDescription")}))
 source = dict(name="NinebotDashX", identifier="com.huajiaoshu520.ninebotdashx.source", sourceURL=feed,

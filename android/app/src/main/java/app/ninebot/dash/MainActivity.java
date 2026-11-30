@@ -15,13 +15,16 @@ import java.util.*;
 public final class MainActivity extends Activity {
     private SharedPreferences prefs;private LinearLayout root;private Preview preview;private TextView status,chosen,speedSource;private Button start;private Switch demo;
     HomeUpdateBanner updateBanner;
+    CarMapAction carMap;
+    private CruiseMapPage cruisePage;
+    private Ride.AccelerationDisplayFilter demoAcceleration = new Ride.AccelerationDisplayFilter();
     private LinearLayout page;
     private TextView navLine,navTitle;
     private Button navAction,endNav;
     private Button[] themeButtons;
     private int selectedTheme=-1;
     void startNavigationLocation(){check(false,()->{wantsNavigationGPS=true;startNavigationGPS();});}
-    private void openNavigation(){new NavigationDialog(this);if(RideNavigation.get(this).hasKey())startNavigationLocation();}
+    private void openNavigation(){new NavigationDialog(this);if((RideNavigation.get(this).hasKey()||RideNavigation.get(this).car()))startNavigationLocation();}
     private android.graphics.drawable.GradientDrawable rounded(int color,int radius){
         android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;
     }
@@ -31,11 +34,12 @@ public final class MainActivity extends Activity {
     }
     private void updateNav(){
         RideNavigation nav=RideNavigation.get(this);boolean active=nav.destination!=null;
-        String summary=active?"目的地："+nav.destination.optString("name")+"\n"+nav.summary():nav.hasKey()?"已就绪 · 点击搜索目的地开始骑行导航":"未配置高德 Key · 点击填写您自己的 Key";
-        String title="高德骑行导航　"+(nav.prefs.getBoolean("nav.bike",false)?"自行车":"电动车");
+        String summary=nav.car()?"自由巡航 · "+nav.basemapDescription():active?"目的地："+nav.destination.optString("name")+"\n"+nav.summary():nav.hasKey()?"已就绪 · 点击搜索目的地开始骑行导航":"未配置"+nav.provider.label+" "+nav.provider.credential+" · 点击配置";
+        String title=nav.car()?nav.provider.label+"汽车导航　汽车":nav.provider.label+"骑行导航　"+(nav.prefs.getBoolean("nav.bike",false)?"自行车":"电动车");
+        if(nav.car() && carMap!=null && carMap.busy()) summary=carMap.status();
         if(!title.contentEquals(navTitle.getText()))navTitle.setText(title);
         if(!summary.contentEquals(navLine.getText()))navLine.setText(summary);
-        String action=active?"换地点":nav.hasKey()?"设目的地":"去配置";
+        String action=nav.car()?"设目的地":active?"换地点":nav.hasKey()?"设目的地":"去配置";
         if(!action.contentEquals(navAction.getText()))navAction.setText(action);
         endNav.setVisibility(active?View.VISIBLE:View.GONE);
     }
@@ -52,6 +56,7 @@ public final class MainActivity extends Activity {
     };
     private void startNavigationGPS(){
         if(!wantsNavigationGPS||checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED)return;
+        RideNavigation.get(this).compass.enable(this);
         LocationManager lm=getSystemService(LocationManager.class);
         if(lm.isProviderEnabled(LocationManager.GPS_PROVIDER))lm.requestLocationUpdates(LocationManager.GPS_PROVIDER,750,0,navigationGPS);
     }
@@ -73,7 +78,7 @@ public final class MainActivity extends Activity {
         String vehicle=prefs.getString("name","尚未选择车辆");if(!vehicle.contentEquals(chosen.getText()))chosen.setText(vehicle);
         String source="当前来源 · "+(demo.isChecked()?"模拟骑行":RideService.ride.speedSourceAt(SystemClock.elapsedRealtime()));
         if(!source.contentEquals(speedSource.getText()))speedSource.setText(source);
-        updateNav();syncNavigationTheme();
+        carMap.update();updateNav();syncNavigationTheme();
         preview.requestFrame();ui.postDelayed(this,125);
     }};
     int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
@@ -81,7 +86,16 @@ public final class MainActivity extends Activity {
     Button button(String title,View.OnClickListener action){Button b=new Button(this);b.setText(title);b.setAllCaps(false);b.setOnClickListener(action);root.addView(b);return b;}
     Switch option(String title,String key,boolean value){Switch s=new Switch(this);s.setText(title);s.setChecked(prefs.getBoolean(key,value));s.setPadding(0,dp(9),0,dp(9));root.addView(s);s.setOnCheckedChangeListener((btn,on)->prefs.edit().putBoolean(key,on).apply());return s;}
     public void onCreate(Bundle state){super.onCreate(state);prefs=getSharedPreferences("dash",0);if(state!=null)wallTheme=state.getInt("wallTheme",0);
-        ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(0xff0b111b);root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(16),dp(10),dp(16),dp(32));scroll.addView(root);setContentView(scroll);
+        ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(0xff0b111b);root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(16),dp(10),dp(16),dp(32));scroll.addView(root);
+        FrameLayout stack = new FrameLayout(this);
+        FrameLayout webHost = new FrameLayout(this);
+        int densityWidth = dp(360), densityHeight = dp(356);
+        stack.addView(webHost, new FrameLayout.LayoutParams(densityWidth, densityHeight));
+        webHost.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        stack.addView(scroll);
+        setContentView(stack);
+        cruisePage = new CruiseMapPage(webHost);
+        RideNavigation.get(this).webPage = cruisePage;
         page=root;
         TextView title=label("NinebotDashX",22);title.setGravity(Gravity.CENTER);title.setTypeface(Typeface.DEFAULT_BOLD);title.setPadding(0,dp(12),0,dp(20));
         updateBanner=new HomeUpdateBanner(this);page.addView(updateBanner);
@@ -89,7 +103,7 @@ public final class MainActivity extends Activity {
         TextView heading=new TextView(this);heading.setText("仪表实时预览");heading.setTextSize(17);heading.setTypeface(Typeface.DEFAULT_BOLD);
         header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
         demo=new Switch(this);demo.setText("5 寸 · 模拟骑行");header.addView(demo);
-        demo.setOnCheckedChangeListener((b,on)->{if(on&&(RideService.active||RideService.pairing)){b.setChecked(false);toast("请先停止实车连接");}});
+        demo.setOnCheckedChangeListener((b,on)->{demoAcceleration=new Ride.AccelerationDisplayFilter();if(on&&(RideService.active||RideService.pairing)){b.setChecked(false);toast("请先停止实车连接");}});
         preview=new Preview();preview.setBackground(rounded(0xff000000,13));preview.setClipToOutline(true);root.addView(preview);
         card();
         status=label(RideService.status,15);
@@ -99,8 +113,9 @@ public final class MainActivity extends Activity {
                 new AlertDialog.Builder(this).setTitle("选择投屏方式").setItems(new String[]{"配对自己的九号车辆","已用九号出行开启投屏，直接连仪表 Wi-Fi"},(d,i)->{if(i==0)choose();else check(false,()->launch(false,"",""));}).show();
             }else check(true,()->launch(false,address,prefs.getString("name","")));
         });start.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff43c8e9));start.setTextColor(0xff061420);
-        card();navTitle=label("高德骑行导航",17);navLine=label("",13);navAction=button("设目的地",v->openNavigation());
+        card();navTitle=label("骑行导航",17);navLine=label("",13);navAction=button("设目的地",v->openNavigation());
         endNav=button("结束导航",v->RideNavigation.get(this).stop());endNav.setTextColor(0xffff6068);updateNav();
+        carMap=new CarMapAction(this);carMap.restore(state);
         card();label("九号蓝牙连接",18);chosen=label("",14);button("连接 / 管理配对车辆",v->choose());
         button("连接仪表 Wi-Fi",v->startActivity(new Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)));
         card();label("仪表 UI 主题",17);themeButtons=new Button[Dashboard.NAMES.length];
@@ -110,7 +125,7 @@ public final class MainActivity extends Activity {
             if(i%2==0){row=new LinearLayout(this);root.addView(row);}
             final int id=i;Button b=new Button(this);themeButtons[i]=b;b.setAllCaps(false);b.setTextSize(14);
             b.setText(Dashboard.NAMES[i]+"\n"+subtitles[i]);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(56),1);lp.setMargins(dp(2),dp(3),dp(2),dp(3));row.addView(b,lp);
-            b.setOnClickListener(v->{prefs.edit().putInt("theme",id).apply();syncNavigationTheme();if(id==RideNavigation.THEME&&RideNavigation.get(this).hasKey())startNavigationLocation();});
+            b.setOnClickListener(v->{prefs.edit().putInt("theme",id).apply();syncNavigationTheme();if(id==RideNavigation.THEME&&(RideNavigation.get(this).hasKey()||RideNavigation.get(this).car()))startNavigationLocation();});
         }syncNavigationTheme();card();
         label("测速模式",16);
         Spinner speedMode=new Spinner(this);
@@ -129,6 +144,7 @@ public final class MainActivity extends Activity {
         button("为当前主题选择照片或 GIF",v->{wallTheme=prefs.getInt("theme",3);Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,8);});
         button("恢复当前主题默认壁纸",v->prefs.edit().remove("wall."+Dashboard.IDS[prefs.getInt("theme",3)]).apply());
         option("精准续航通道（按车型支持）","precise",false).setOnCheckedChangeListener((b,on)->{prefs.edit().putBoolean("precise",on).apply();synchronized(RideService.ride){RideService.ride.rangeAt=-1;}});
+        option("投屏时提亮原厂图标背景","enhanceClusterIcons",false);
         option("仪表重新上电后重投","reconnect",true);
         label("应用更新",18);
         button("检查更新",v->ReleaseUpdates.check(this,(Button)v));
@@ -137,6 +153,17 @@ public final class MainActivity extends Activity {
     private AdapterView.OnItemSelectedListener listener(Choice cb){return new AdapterView.OnItemSelectedListener(){
         public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int i,long id){cb.select(i);}
     };}
+    void connectForCarMap(Runnable ready) {
+        if (RideService.pairing) { toast("请先完成车辆配对"); return; }
+        if (RideService.active) { ready.run(); return; }
+        String address = prefs.getString("address","");
+        if (address.isEmpty()) { toast("请先在「九号蓝牙连接」配对车辆"); return; }
+        check(true, () -> { launch(false, address, prefs.getString("name","")); ready.run(); });
+    }
+
+    @Override protected void onStart() { super.onStart(); if (carMap != null) carMap.returned(); }
+    @Override protected void onStop() { if (carMap != null) carMap.stopped(); super.onStop(); }
+
     private void choose(){
         if(RideService.active||RideService.pairing){toast("请先停止当前连接");return;}
         check(true,()->{picker=new VehiclePicker(this,(d,n)->new AlertDialog.Builder(this).setTitle("配对 "+n).setMessage("保持车辆上电。看到「车机已就绪」后短按车上的 P 键，确认本机配对。")
@@ -152,14 +179,17 @@ public final class MainActivity extends Activity {
     }
     public void onRequestPermissionsResult(int request,String[] names,int[] grants){super.onRequestPermissionsResult(request,names,grants);if(request!=7)return;
         Runnable action=pending;pending=null;for(int result:grants)if(result!=PackageManager.PERMISSION_GRANTED){toast("车辆扫描需要附近设备权限，GPS 车速需要精确位置权限");return;}if(action!=null&&grants.length>0)action.run();}
-    protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(req!=8||result!=RESULT_OK||data==null||data.getData()==null)return;
+    protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(req==CarMapAction.REQUEST){carMap.result(result,data);return;}if(req!=8||result!=RESULT_OK||data==null||data.getData()==null)return;
         Uri uri=data.getData();try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);prefs.edit().putString("wall."+Dashboard.IDS[wallTheme],uri.toString()).apply();}
         catch(SecurityException e){toast("无法保存此图片的读取权限");}}
-    protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("wallTheme",wallTheme);}
+    protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("wallTheme",wallTheme);carMap.save(out);}
     void toast(String text){Toast.makeText(this,text,Toast.LENGTH_LONG).show();}
-    protected void onResume(){super.onResume();visible=true;updateBanner.check();wantsNavigationGPS|=RideNavigation.get(this).destination!=null || prefs.getInt("theme",3)==RideNavigation.THEME;startNavigationGPS();ui.post(tick);}
-    protected void onPause(){super.onPause();visible=false;getSystemService(LocationManager.class).removeUpdates(navigationGPS);ui.removeCallbacks(tick);}
-    protected void onDestroy(){preview.worker.shutdown();if(picker!=null)picker.dismiss();super.onDestroy();}
+    protected void onResume(){super.onResume();visible=true;cruisePage.active=true;updateBanner.check();wantsNavigationGPS|=RideNavigation.get(this).destination!=null || prefs.getInt("theme",3)==RideNavigation.THEME;startNavigationGPS();ui.post(tick);}
+    protected void onPause(){super.onPause();visible=false;cruisePage.active=false;RideNavigation.get(this).compass.disable(this);getSystemService(LocationManager.class).removeUpdates(navigationGPS);ui.removeCallbacks(tick);}
+    protected void onDestroy(){
+        if (RideNavigation.get(this).webPage == cruisePage) RideNavigation.get(this).webPage = null;
+        cruisePage.reset();
+        preview.worker.shutdown();if(picker!=null)picker.dismiss();super.onDestroy();}
     final class Preview extends View {
         final java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();
         final Dashboard dash=new Dashboard(MainActivity.this);
@@ -180,12 +210,12 @@ public final class MainActivity extends Activity {
             long now=SystemClock.elapsedRealtime();
             int limit=prefs.getInt("scale",80);String id=Dashboard.IDS[prefs.getInt("theme",3)];
             String wallpaper=prefs.getString("wall."+id,"");
-            Ride ride=demo.isChecked()?Ride.demo(now,limit):RideService.ride.snapshot(now,limit);
+            Ride ride=demo.isChecked()?Ride.demo(now,limit,demoAcceleration):RideService.ride.snapshot(now,limit);
             Bitmap next=spare;spare=null;busy=true;
             worker.execute(()->{
                 Bitmap frame=next!=null?next:Bitmap.createBitmap(848,480,Bitmap.Config.ARGB_8888);
                 String problem=null;
-                try{dash.draw(new Canvas(frame),ride,id,wallpaper,now);}
+                try{dash.draw(new Canvas(frame),ride,id,wallpaper,now,false);}
                 catch(Exception e){problem=e.getMessage()==null?"资源加载失败":e.getMessage();}
                 String result=problem;
                 ui.post(()->{

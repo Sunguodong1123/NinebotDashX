@@ -62,7 +62,7 @@ final class NavigationHUD {
     void draw(Canvas c,Ride r,RideNavigation nav){
         RideNavigation.Frame f=nav.frame;
         if(r.demo&&!f.active)f=RideNavigation.demo();
-        drawMap(c,f,r,nav);
+        if(nav.car()) drawCarMap(c,nav,r); else drawMap(c,f,r,nav);
         float fraction=(float)Math.max(0,Math.min(1,r.speed/Math.max(1,r.limit))),cy=236-150*fraction;
         for(int sign:new int[]{1,-1}){
             int x=424-167*sign;
@@ -78,23 +78,96 @@ final class NavigationHUD {
         text(c,"里程",24,380,98,12,DIM,0,false);number(c,Ride.fmt("%.1f",r.km),"km",24,408,121,23,0,WHITE);
         text(c,"极速",161,380,85,12,DIM,0,false);text(c,Ride.fmt("%.1f",r.peak),161,408,97,23,GOLD,0,true);
         boolean phone=!Double.isFinite(r.battery);
-        long now=SystemClock.elapsedRealtime();
-        if(phone&&now-batteryAt>=30000){batteryAt=now;BatteryManager bm=nav.context.getSystemService(BatteryManager.class);phoneBattery=bm==null?-1:bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);}
-        double percent=phone?phoneBattery:r.battery;
+        double percent=phone?phonePercent(nav):r.battery;
         text(c,phone?"手机电量":"车电",576,380,111,12,DIM,1,false);text(c,percent>=0&&percent<=100?Ride.fmt("%.0f%%",percent):"—",570,408,117,23,GREEN,1,true);
         line(c,593,437,687,437,0xff1c2530,3);if(percent>=0&&percent<=100)line(c,593,437,(float)(593+.94*percent),437,GREEN,3);
         boolean range=Double.isFinite(r.range);
         text(c,range?"续航":"均速",729,380,94,12,DIM,1,false);
         number(c,Ride.fmt("%.1f",range?r.range:r.avg()),range?"km":"km/h",703,408,120,23,1,range?WHITE:CYAN);
         text(c,r.demo?Ride.fmt("● 模拟 · 均速 %.1f",r.avg()):r.gpsTime>=0?"● 定位":"等待定位",24,449,186,11,DIM,0,false);
-        if(r.gpsTime>=0||r.demo)text(c,r.field("heading",""),610,449,213,11,DIM,1,false);
+        if(r.gpsTime>=0||r.demo)text(c,r.field("heading"),610,449,213,11,DIM,1,false);
+    }
+    static final int MAP_WIDTH=218, MAP_HEIGHT=216;
+    private final Matrix pitchMatrix = pitchMatrix();
+    private static Matrix pitchMatrix() {
+        Matrix matrix = new Matrix();
+        matrix.setValues(new float[]{1,0,0, 0,.72f,0, 0,-1f/440f,1});
+        return matrix;
+    }
+    private final Rect mapRect=new Rect(12,49,12+MAP_WIDTH,49+MAP_HEIGHT);
+    private void drawCarMap(Canvas c,RideNavigation nav,Ride ride){
+        Rect box=mapRect;
+        c.save();c.clipRect(box);c.drawColor(0xff0c151d);
+        if(!PhoneMapService.drawIfSharing(c,box)){
+            if (nav.followProvider()) {
+                CruiseMapPage page = nav.webPage;
+                android.location.Location fix = nav.rawFix;
+                boolean fresh = fix != null && SystemClock.elapsedRealtime()-fix.getElapsedRealtimeNanos()/1000000 < 30000;
+                Bitmap image = fresh && page != null ? page.image(fix, nav.provider) : null;
+                if (image != null) {
+                    p.setColorFilter(null); p.setColor(WHITE); p.setFilterBitmap(true);
+                    c.drawBitmap(image, null, box, p);
+                } else {
+                    String status = "正在加载"+nav.provider.label+"地图";
+                    if (!fresh) status = "等待手机定位";
+                    else if (page == null || !page.active) status = "请从 DashX 开始共享地图";
+                    else if (page.failed) status = nav.provider.label+"地图网页暂不可用";
+                    text(c,status,box.left+4,box.exactCenterY()-9,box.width()-8,16,DIM,.5f,false);
+                }
+                c.restore();
+                return;
+            }
+            CarCruiseMap map=nav.cruise;
+            android.location.Location fix=nav.rawFix;
+            PointF pin=map!=null&&fix!=null&&SystemClock.elapsedRealtime()-fix.getElapsedRealtimeNanos()/1000000<30000?
+                map.position(fix):null;
+            if(pin!=null&&pin.x>=0&&pin.y>=0&&pin.x<map.image.getWidth()&&pin.y<map.image.getHeight()){
+                boolean pitched=nav.mapMode()==RideNavigation.PERSPECTIVE;
+                p.setColorFilter(darkMap);p.setColor(WHITE);p.setStyle(Paint.Style.FILL);
+                float cx=box.exactCenterX(), cy=box.exactCenterY();
+                double heading=nav.travelDegrees(Double.NaN);
+                float rotation=nav.headingUp() && Double.isFinite(heading)?(float)heading:0;
+                c.save();c.translate(cx,cy);
+                if(pitched)c.concat(pitchMatrix);
+                c.rotate(-rotation);
+                c.drawBitmap(map.image,null,new RectF(-pin.x,-pin.y,map.image.getWidth()-pin.x,map.image.getHeight()-pin.y),p);
+                c.restore();p.setColorFilter(null);
+                positionMarker(c,cx,cy,heading-rotation);
+                if(nav.simple()){
+                    p.setColor(0xcc000000);c.drawRect(box.left,box.top,box.right,box.top+40,p);
+                    text(c,"自由巡航",box.left+8,box.top+7,108,23,WHITE,0,false);
+                    text(c,ride.field("heading"),box.left+116,box.top+12,92,16,CYAN,1,false);
+                }
+                p.setColor(0xdf111822);c.drawRect(box.left,box.bottom-16,box.right,box.bottom,p);
+                text(c,"© OpenStreetMap contributors",box.left+4,box.bottom-15,box.width()-8,12,WHITE,0,false);
+            }else text(c,fix==null?"等待手机定位":nav.cruiseFailed?"街道地图暂不可用":"正在加载街道地图",
+                box.left+4,box.exactCenterY()-9,box.width()-8,16,DIM,.5f,false);
+        }
+        c.restore();
+    }
+    private void positionMarker(Canvas c,float x,float y,double degrees){
+        if(!Double.isFinite(degrees)){
+            p.setStyle(Paint.Style.FILL);p.setColor(WHITE);c.drawCircle(x,y,6.5f,p);
+            p.setColor(CYAN);c.drawCircle(x,y,4.5f,p);return;
+        }
+        c.save();c.translate(x,y);c.rotate((float)degrees);
+        fill(c,polygon(0,-10,-9,10,0,6,9,10),CYAN);fill(c,polygon(0,-5,-5,6,0,3,5,6),WHITE);
+        c.restore();
+    }
+    private int phonePercent(RideNavigation nav){
+        long now=SystemClock.elapsedRealtime();
+        if(now-batteryAt>=30000){batteryAt=now;BatteryManager bm=nav.context.getSystemService(BatteryManager.class);
+            phoneBattery=bm==null?-1:bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);}
+        return phoneBattery;
     }
     private void drawMap(Canvas c,RideNavigation.Frame f,Ride r,RideNavigation nav){
-        boolean simple=nav.simple();c.save();c.clipRect(12,49,230,265);
+        boolean simple=nav.simple();c.save();c.clipRect(mapRect);
         if(!simple||!f.active){
-            c.save();c.translate(117,205);c.rotate((float)-Math.toDegrees(f.bearing));
-            double mpp=Math.max(.15,Math.cos(Math.toRadians(f.center.lat))*1.19432857);
+            double heading=r.demo?r.heading:nav.travelDegrees(Math.toDegrees(f.bearing));
+            float rotation=nav.headingUp()?(float)heading:0;
+            c.save();c.translate(117,205);if(nav.mapMode()==RideNavigation.PERSPECTIVE)c.concat(pitchMatrix);c.rotate(-rotation);
             RideNavigation.Tile tile=nav.tile;
+            double mpp=Math.max(.15,Math.cos(Math.toRadians(f.center.lat))*(tile!=null && tile.baidu ? 1 : 1.19432857));
             if(nav.streets()&&tile!=null&&tile.center.meters(f.center)<170){
                 float x=(float)(tile.center.east(f.center)/mpp),y=(float)(-tile.center.north(f.center)/mpp);
                 p.setColorFilter(darkMap);p.setColor(WHITE);p.setStyle(Paint.Style.FILL);c.drawBitmap(tile.image,null,new RectF(x-256,y-256,x+256,y+256),p);p.setColorFilter(null);
@@ -111,9 +184,10 @@ final class NavigationHUD {
             p.setStyle(Paint.Style.STROKE);p.setStrokeJoin(Paint.Join.ROUND);
             for(int width:new int[]{8,4,1}){p.setStrokeWidth(width);p.setColor(width==8?0x6622cfe8:width==4?CYAN:WHITE);c.drawPath(route,p);}
             c.restore();
-            fill(c,polygon(117,195,108,215,117,211,126,215),CYAN);
-            fill(c,polygon(117,200,112,211,117,208,122,211),WHITE);
-            text(c,"N",111-70*(float)Math.sin(f.bearing),199-70*(float)Math.cos(f.bearing),13,10,0xffff6576,.5f,false);
+            if(tile!=null && tile.baidu && tile.center.meters(f.center)<170)text(c,"© 百度地图",16,222,100,10,DIM,0,false);
+            positionMarker(c,117,205,heading-rotation);
+            double north=Math.toRadians(rotation);
+            text(c,"N",111-70*(float)Math.sin(north),199-70*(float)Math.cos(north),13,10,0xffff6576,.5f,false);
         }
         p.setStyle(Paint.Style.FILL);p.setShader(new LinearGradient(0,57,0,141,Color.BLACK,Color.TRANSPARENT,Shader.TileMode.CLAMP));c.drawRect(12,49,230,141,p);p.setShader(null);
         line(c,17,50,46,50,0xff16616a,2);line(c,189,50,218,50,0xff16616a,2);
@@ -141,7 +215,7 @@ final class NavigationHUD {
                 line(c,start,105,start,84,CYAN,4);line(c,start,84,end,84,CYAN,4);line(c,end,84,end-sign*11,74,CYAN,4);line(c,end,84,end-sign*11,94,CYAN,4);
             }else text(c,f.active?f.arrow:"↑",14,67,32,38,CYAN,.5f,false);
             text(c,title,59,60,156,27,WHITE,0,false);
-            String road=f.active?(f.road.contains(turn)?f.road:turn+" "+f.road):"航向 "+r.field("heading","");
+            String road=f.active?(f.road.contains(turn)?f.road:turn+" "+f.road):"航向 "+r.field("heading");
             text(c,road.length()>10?road.substring(0,9)+"…":road,59,97,149,16,WHITE,0,false);
         }
         text(c,f.active?Ride.fmt("余 %.1fkm",f.remaining/1000):nav.prefs.getBoolean("nav.bike",false)?"自行车模式":"电动车模式",16,248,108,12,DIM,0,false);

@@ -10,3 +10,10 @@ DerivedData/
 *.keystore
 *.jks
 *.mobileprovision
+
+# User-supplied MFi identity files are imported on the device.
+certificate.p7b
+leaf.cer
+private.x963
+CarPlayIdentity/
+BundledIdentity/

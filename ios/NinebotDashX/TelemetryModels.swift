@@ -1,22 +1,5 @@
 import Foundation
 
-/// Formatting a local clock once per wall-clock minute keeps it outside the video frame loop.
-struct DashboardClock {
-    private var minute: Double?
-    private var text = ""
-
-    mutating func label(at date: Date) -> String {
-        let newMinute = floor(date.timeIntervalSinceReferenceDate / 60)
-        if minute != newMinute {
-            text = DateFormatter.localizedString(from: date, dateStyle: .none, timeStyle: .short)
-            minute = newMinute
-        }
-        return text
-    }
-
-    mutating func invalidate() { minute = nil }
-}
-
 enum SpeedometerScale {
     static let presets = [25, 40, 60, 80, 100, 120]
     static let defaultMaximum = 80
@@ -227,7 +210,6 @@ struct TelemetrySnapshot {
     var isSimulated: Bool = false
     var timestamp: Date = Date()
     var phonePercent: Int?
-    var clockText: String?
 
     enum BatterySource: String {
         case none, antBMS, xiaoha, vehicleBLE, voltageEstimate

@@ -81,7 +81,7 @@ final class CastSession extends Thread {
                         if(encoder==null)encoder=new VideoEncoder();
                         int theme=prefs.getInt("theme",3),limit=prefs.getInt("scale",80);
                         String id=Dashboard.IDS[theme];
-                        dashboard.draw(encoder.canvas,ride.snapshot(now,limit),id,prefs.getString("wall."+id,""),now);
+                        dashboard.draw(encoder.canvas,ride.snapshot(now,limit),id,prefs.getString("wall."+id,""),now,prefs.getBoolean("enhanceClusterIcons",false));
                         encoder.frame(now,protocol,video);failures=0;
                     }catch(PortUnreachableException e){if(encoder!=null)encoder.keyframe();nextFrame=now+220;}
                     catch(IllegalStateException|IOException e){if(encoder!=null){encoder.close();encoder=null;}encoderRetry=now+Math.min(8000,1000L<<Math.min(3,failures++));listener.message("重试视频编码 · "+e.getMessage());}

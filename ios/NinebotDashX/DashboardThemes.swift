@@ -21,7 +21,26 @@ enum DashboardTheme: String, CaseIterable, Identifiable {
     var title: String { labels.0 }
     var subtitle: String { labels.1 }
 
-    func draw(on canvas: DashCanvas, snapshot: TelemetrySnapshot) {
+    // Only the physical cluster composites the dark connection and music glyphs.
+    // Lighten preserves an already bright theme or wallpaper behind those glyphs.
+    private static let iconLight: CGGradient = {
+        let tint = rgb(0x94aab6)
+        let colors = [0.69, 0.54, 0.20, 0.0].map { tint.withAlphaComponent($0).cgColor }
+        return CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray,
+                          locations: [0, 0.48, 0.78, 1])!
+    }()
+
+    private static func lightIconArea(_ ctx: CGContext, centerX: CGFloat, radiusX: CGFloat) {
+        ctx.saveGState()
+        ctx.setBlendMode(.lighten)
+        ctx.translateBy(x: centerX, y: 12)
+        ctx.scaleBy(x: radiusX, y: 24)
+        ctx.drawRadialGradient(iconLight, startCenter: .zero, startRadius: 0,
+                               endCenter: .zero, endRadius: 1, options: [])
+        ctx.restoreGState()
+    }
+
+    func draw(on canvas: DashCanvas, snapshot: TelemetrySnapshot, enhanceClusterIcons: Bool = false) {
         let p = RidePanel(c: canvas, s: snapshot)
         switch self {
         case .navHUD: p.navigationHUD(canvas.guidance)
@@ -38,10 +57,9 @@ enum DashboardTheme: String, CaseIterable, Identifiable {
         if let progress = snapshot.speedEffects.recordProgress {
             p.drawRecordSweep(for: self, progress: progress)
         }
-        if let time = snapshot.clockText {
-            // The 5-inch display places the music icon and track title just to the right of this slot.
-            p.rect(172, 8, 82, 26, UIColor.black.withAlphaComponent(0.70), 6)
-            p.type(time, 175, 12, 76, 18, .white, .center, weight: .semibold)
+        if enhanceClusterIcons {
+            Self.lightIconArea(canvas.ctx, centerX: 96, radiusX: 80)
+            Self.lightIconArea(canvas.ctx, centerX: 357, radiusX: 105)
         }
     }
 }
@@ -104,6 +122,7 @@ struct RidePanel {
         return t < 3600 ? String(format: "%02d:%02d",t/60,t%60) : String(format: "%d:%02d:%02d",t/3600,t/60%60,t%60)
     }
     var g: CGFloat { min(1,max(-1,s.longitudinalG)) }
+    var signedGText: String { g == 0 ? "0.00" : String(format: "%+.2f", g) }
     var phase: CGFloat { s.timestamp.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600) }
     /// A highlight travels through the active redline section of an existing scale.
     func redlineColor(at position: CGFloat, normal: UIColor) -> UIColor {
@@ -310,8 +329,8 @@ struct RidePanel {
         type(voltage+range,458,93,148,14,s.batteryVoltage == nil ? lime : aqua)
         gradient(path([(20,112),(604,112),(604,119),(20,119)]),CGPoint(x:0,y:112),CGPoint(x:0,y:119),[aqua.withAlphaComponent(0.7),.clear])
         let negative = g < 0, ac = negative ? rgb(0xff821f) : aqua
-        type(negative ? "减速" : "加速",24,127,45,14)
-        type(String(format:"%+.2fG",g),78,127,74,14,ac,.right)
+        type(g == 0 ? "平稳" : negative ? "减速" : "加速",24,127,45,14)
+        type(signedGText + "G",78,127,74,14,ac,.right)
         for i in 0..<9 {
             let y = 152+CGFloat(i)*12, x = 29+CGFloat(i)*8
             poly([(x,y),(116,y),(116,y+8),(x-3,y+8)], CGFloat(9-i) <= ceil(abs(g)/0.1) ? ac : rgb(0x292e38))
@@ -777,7 +796,7 @@ private extension RidePanel {
         let len=abs(g)*68
         rect(586,g<0 ? 189 : 189-len,10,len,g<0 ? magenta : green,5)
         stroke([(578,189),(603,189)],.white,1.5)
-        type(String(format:"%+.2f",g),504,181,71,14,.white,.right);type("G",535,205,40,10,muted,.right)
+        type(signedGText,504,181,71,14,.white,.right);type("G",535,205,40,10,muted,.right)
         let shape=path([(514,300),(530,284),(832,284),(832,447),(816,464),(514,464)])
         c.fillPath(shape,color:rgb(0x171025).withAlphaComponent(c.wallpaper == nil ? 0.85 : 0.6))
         c.strokePath(shape,color:purple.withAlphaComponent(0.65),width:1.7)
@@ -892,7 +911,7 @@ private extension RidePanel {
             type(reference,66,209,104,10,sub,.center)
         }
         aux(blend,"实时功率",String(format:"%.0f",s.cockpitLastWatts),"W",String(format:"%.0f W",scale))
-        aux(1-blend,"纵向加速度",String(format:"%+.2f",g),"G","±1.00 G")
+        aux(1-blend,"纵向加速度",signedGText,"G","±1.00 G")
         let dim=rgb(0xa9b2c3)
         func side(_ x:CGFloat,_ first:String,_ left:String,_ second:String,_ right:String,_ rows:[(String,String,UIColor)]) {
             type(first,x,282,90,11,dim);type(second,x+97,282,89,11,dim,.right)

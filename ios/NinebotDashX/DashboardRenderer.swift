@@ -33,7 +33,7 @@ final class DashboardRenderer: @unchecked Sendable {
 
     /// Draw one frame; returns the same pixel buffer it drew into.
     @discardableResult
-    func render(snapshot: TelemetrySnapshot, theme: DashboardTheme, into pixelBuffer: CVPixelBuffer, wallpaper: UIImage? = nil, style: ThemeStyle = ThemeStyle(), guidance: GuidanceFrame? = nil) -> Bool {
+    func render(snapshot: TelemetrySnapshot, theme: DashboardTheme, into pixelBuffer: CVPixelBuffer, wallpaper: UIImage? = nil, style: ThemeStyle = ThemeStyle(), guidance: GuidanceFrame? = nil, enhanceClusterIcons: Bool = false) -> Bool {
         guard CVPixelBufferLockBaseAddress(pixelBuffer, []) == kCVReturnSuccess else { return false }
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
         guard let base = CVPixelBufferGetBaseAddress(pixelBuffer) else { return false }
@@ -51,7 +51,7 @@ final class DashboardRenderer: @unchecked Sendable {
         let canvas = DashCanvas(ctx: ctx, size: CGSize(width: Self.width, height: Self.height), wallpaper: wallpaper)
         canvas.guidance = guidance
         canvas.themeStyle = style
-        theme.draw(on: canvas, snapshot: snapshot)
+        theme.draw(on: canvas, snapshot: snapshot, enhanceClusterIcons: enhanceClusterIcons)
         return true
     }
 

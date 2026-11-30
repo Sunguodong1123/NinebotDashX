@@ -14,6 +14,39 @@ final class Ride {
     private double phoneSpeed, wheelSpeed, previousSpeed;
     private Source source = Source.WAITING;
 
+    private final AccelerationDisplayFilter accelerationDisplay = new AccelerationDisplayFilter();
+
+    static final class AccelerationDisplayFilter {
+        private long lastSample = -1;
+        private double smoothed, displayed;
+
+        double update(double raw, long now) {
+            if (!Double.isFinite(raw)) {
+                lastSample = -1;
+                smoothed = displayed = 0;
+                return 0;
+            }
+            if (lastSample >= 0 && now <= lastSample) return displayed;
+            long dt = lastSample < 0 ? 0 : now - lastSample;
+            lastSample = now;
+            if (dt >= 2500) {
+                smoothed = displayed = 0;
+                return 0;
+            }
+            double input = Math.max(-1, Math.min(1, raw));
+            smoothed += (input - smoothed) * -Math.expm1(-dt / 250.0);
+            if (Math.abs(input - smoothed) < .0001) smoothed = input;
+            double magnitude = Math.abs(smoothed);
+            boolean entering = displayed == 0 || Math.signum(displayed) != Math.signum(smoothed);
+            if (magnitude <= .04 || (entering && magnitude < .08)) {
+                displayed = 0;
+            } else if (entering || Math.abs(smoothed - displayed) >= .035) {
+                displayed = Math.copySign(Math.round(magnitude * 20) / 20.0, smoothed);
+            }
+            return displayed;
+        }
+    }
+
     enum Source {
         WAITING("等待车速"), BLE("蓝牙车速"), MIXED("混合车速"), GPS("GPS 车速");
         final String label;
@@ -91,6 +124,8 @@ final class Ride {
     int limit=80;
     private final ArrayDeque<Double> history=new ArrayDeque<>();
 
+    synchronized boolean dashboardOnline(long now) { return fresh(now, lastBeat, 3500); }
+
     synchronized void heartbeat(long now) {
         expire(now);
         if(segment<0) segment=now;
@@ -112,7 +147,8 @@ final class Ride {
         double previous = phoneSpeed;
         moving = moving && gap < 2.5 ? kph > 1.5 : kph >= 2.2;
         phoneSpeed = moving ? kph : 0;
-        g = gap > 0 && gap < 2.5 ? Math.max(-1, Math.min(1, (phoneSpeed - previous) / 3.6 / gap / 9.80665)) : 0;
+        double rawG = gap > 0 && gap < 2.5 ? (phoneSpeed - previous) / 3.6 / gap / 9.80665 : 0;
+        g = accelerationDisplay.update(rawG, sample);
         gpsTime = sample;
         heading = course;
         altitude = meters;
@@ -153,12 +189,12 @@ final class Ride {
         r.range=rangeAt>=0&&now-rangeAt<9000?range:Double.NaN;
         r.peakPower=peakPower;r.peakRegen=peakRegen;r.history.addAll(history);return r;
     }
-    static Ride demo(long now,int max){
+    static Ride demo(long now,int max,AccelerationDisplayFilter display){
         Ride r=new Ride();r.demo=true;r.limit=max;r.gpsTime=now;
         double t=now/1000.0;
         r.speed=Math.max(0,(.48+.48*Math.sin(t*.32))*max);r.peak=max*.96;
         r.elapsed=(long)((480+t%120)*1000);r.km=r.elapsed/3600000.0*max*.41;
-        r.g=.33*Math.cos(t*.32);r.heading=(t*1.8)%360;r.altitude=32;
+        r.g=display.update(.33*Math.cos(t*.32),now);r.heading=(t*1.8)%360;r.altitude=32;
         r.power=1100+2000*Math.sin(t*.49);r.peakPower=3100;r.peakRegen=900;r.battery=86;r.range=62.5;
         for(int i=35;i>=0;i--)r.history.add((.48+.48*Math.sin((t-i)*.32))*max);
         return r;
@@ -170,7 +206,8 @@ final class Ride {
     double recovery(){return Double.isNaN(power)?0:Math.min(1,Math.max(0,-power/Math.max(600,Math.ceil(peakRegen/200)*200)));}
     static String fmt(String pattern,Object...args){return String.format(Locale.US,pattern,args);}
     static String watts(double n) {return Double.isNaN(n)?"—":Math.abs(n)>=1000?fmt("%.1f kW",n/1000):fmt("%.0f W",n);}
-    String field(String key,String clock){
+    private String signedGText() { return g == 0 ? "0.00" : fmt("%+.2f",g); }
+    String field(String key){
         boolean hasPower=Double.isFinite(power), hasBattery=Double.isFinite(battery),fix=gpsTime>=0;
         String level=!hasPower?"功率":power< -15?"回收":power<=15?"待命":output()<.30?"ECO":output()<.60?"SPORT":output()<.85?"BOOST":"MAX";
         String unit=hasPower&&Math.abs(power)>=1000?"kW":"W";
@@ -179,7 +216,6 @@ final class Ride {
             case "range":return Double.isFinite(range)?fmt("%.1f km",range):"—";
             case "heading":return compass.equals("—")?compass:compass+" "+d+"°";
             case "compass":return compass;
-            case "clock":return clock;
             case "time":long t=elapsed/1000;return t<3600?fmt("%02d:%02d",t/60,t%60):fmt("%d:%02d:%02d",t/3600,t/60%60,t%60);
             case "trip2":return fmt("%.2f",km);case "trip1":return fmt("%.1f",km);
             case "peak":return fmt("%.1f",peak);case "mean":return fmt("%.1f",avg());
@@ -189,7 +225,7 @@ final class Ride {
             case "wattsUnit":case "watts":return hasPower?fmt("%.0f",power)+(key.endsWith("Unit")?" W":""):"—";
             case "battery":case "batteryPct":return hasBattery?fmt("%.0f",battery)+(key.endsWith("Pct")?"%":""):"—";
             case "altitude":return fix&&Double.isFinite(altitude)?fmt("%.0f m",altitude):"—";
-            case "g":return fmt("%+.2f",g);case "delta":return fmt("%+.1f",speed-avg());
+            case "g":return signedGText();case "delta":return fmt("%+.1f",speed-avg());
             case "source":return demo?"模拟骑行":source.label;
             case "chargeState":return !hasBattery?"—":battery>=70?"充足":battery<=20?"偏低":"正常";
             case "powerCaption":return hasPower?level+"  "+unit:"功率";
@@ -198,8 +234,8 @@ final class Ride {
             case "powerUnit":return hasPower?unit:"";case "power":return watts(power);
             case "speedInt":return String.valueOf(Math.round(speed*10)/10);case "speedDec":return "."+Math.round(speed*10)%10;
             case "speed":return fmt("%.0f",speed);case "peakInt":return fmt("%.0f",peak);case "meanInt":return fmt("%.0f",avg());
-            case "band":return speed>=limit*.5?"S":"D";case "direction":return g<0?"减速":"加速";case "state":return speed<1?"驻车":g<-.06?"减速":g>.06?"加速":"九号运动";
-            case "auxTitle":return hasPower?"实时功率":"纵向加速度";case "aux":return hasPower?fmt("%.0f",power):fmt("%+.2f",g);
+            case "band":return speed>=limit*.5?"S":"D";case "direction":return g==0?"平稳":g<0?"减速":"加速";case "state":return speed<1?"驻车":g<-.06?"减速":g>.06?"加速":"九号运动";
+            case "auxTitle":return hasPower?"实时功率":"纵向加速度";case "aux":return hasPower?fmt("%.0f",power):signedGText();
             case "auxUnit":return hasPower?"W":"G";case "auxRef":return hasPower?fmt("%.0f W",ref()):"±1.00 G";
             default:if(key.startsWith("mark"))return new java.text.DecimalFormat("0.##",new java.text.DecimalFormatSymbols(Locale.US)).format(ref()/1000*Integer.parseInt(key.substring(4))/3);throw new IllegalArgumentException(key);
         }

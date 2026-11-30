@@ -1,0 +1,1 @@
+Local CarPlay receiver adapted from [CarWithin v1.0.6](https://github.com/xmz28/CarWithin/tree/v1.0.6), commit 59d955f499e4849d10bfd49b88d759f3fdbff78f. AGPL-3.0-only. The DashX integration uses local H.264 output and does not bundle accessory credentials.

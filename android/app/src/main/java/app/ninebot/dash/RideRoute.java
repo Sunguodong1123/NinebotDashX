@@ -8,6 +8,7 @@ final class RideRoute {
         final double lon,lat;
         Point(double lon,double lat) { this.lon=lon; this.lat=lat; }
         String query() { return String.format(Locale.US,"%.6f,%.6f",lon,lat); }
+        String latitudeFirst() { return String.format(Locale.US,"%.6f,%.6f",lat,lon); }
         static Point parse(String pair) {
             String[] p=pair.split(",");
             if (p.length!=2) return null;
@@ -51,12 +52,16 @@ final class RideRoute {
     final double total,seconds;
     static String string(JSONObject obj,String name) { return obj!=null && obj.opt(name) instanceof String ? obj.optString(name) : ""; }
     RideRoute(JSONObject path) throws JSONException {
+        this(path, NavigationProvider.AMAP);
+    }
+    RideRoute(JSONObject path, NavigationProvider provider) throws JSONException {
+        boolean baidu = provider == NavigationProvider.BAIDU;
         JSONArray raw=path.getJSONArray("steps");
         double along=0;
         for(int i=0;i<raw.length();i++) {
             JSONObject step=raw.getJSONObject(i);
             double start=along;
-            for(String pair:string(step,"polyline").split(";")) {
+            for(String pair:string(step,baidu ? "path" : "polyline").split(";")) {
                 Point p=Point.parse(pair);
                 if(p==null) continue;
                 if(!points.isEmpty()) {
@@ -67,13 +72,14 @@ final class RideRoute {
                 points.add(p);lengths.add(along);
             }
             if(along<=start) continue;
-            String action=string(step.optJSONObject("navi"),"action");
-            steps.add(new Step(along,action.isEmpty()?string(step,"instruction"):action,string(step,"road_name")));
+            String action=baidu ? string(step,"turn_type") : string(step.optJSONObject("navi"),"action");
+            String hint=string(step,baidu ? "instructions" : "instruction").replaceAll("<[^>]+>","");
+            steps.add(new Step(along,action.isEmpty()?hint:action,string(step,baidu ? "name":"road_name")));
         }
-        if(points.size()<2 || steps.isEmpty()) throw new JSONException("高德未返回可导航的路线");
+        if(points.size()<2 || steps.isEmpty()) throw new JSONException("地图服务未返回可导航的路线");
         total=along;
         JSONObject cost=path.optJSONObject("cost");
-        seconds=cost==null?0:cost.optDouble("duration",0);
+        seconds=baidu ? path.optDouble("duration",0) : cost==null?0:cost.optDouble("duration",0);
     }
     Match match(Point fix,double previous,double travel,Point from) {
         Match best=null;

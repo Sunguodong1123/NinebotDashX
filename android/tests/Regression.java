@@ -9,6 +9,26 @@ public final class Regression {
     static byte[] ascii(String s){return s.getBytes(StandardCharsets.UTF_8);}
     static void same(byte[] actual,String expected){check(Arrays.equals(actual,hex(expected)),"wire vector");}
     public static void main(String[] args)throws Exception{
+        Ride.AccelerationDisplayFilter gauge = new Ride.AccelerationDisplayFilter();
+        long sample = 0;
+        for (int i = 0; i < 60; i++) {
+            check(gauge.update(i % 2 == 0 ? .01 : -.01, sample += 500) == 0, "GPS G noise");
+        }
+        for (int i = 0; i < 10; i++) gauge.update(.20, sample += 500);
+        for (int i = 0; i < 12; i++) {
+            check(gauge.update(i % 2 == 0 ? .22 : .23, sample += 500) == .20, "G step hysteresis");
+        }
+        for (int i = 0; i < 10; i++) gauge.update(-.25, sample += 500);
+        check(gauge.update(-.25, sample += 500) == -.25, "braking");
+        for (int i = 0; i < 10; i++) gauge.update(-.055, sample += 500);
+        check(gauge.update(-.055, sample += 500) == -.05, "hold above exit threshold");
+        check(gauge.update(-.01, sample += 500) == 0, "return to neutral");
+        check(gauge.update(.23, sample += 3000) == 0, "stale G");
+        Ride coast = new Ride();
+        for (int i = 0; i < 20; i++) coast.gps(1000 + 500*i, 20 + (i % 2)*.18, 0, 0);
+        Ride dashboard = coast.snapshot(10500, 80);
+        check(dashboard.g == 0 && dashboard.field("g").equals("0.00") &&
+              dashboard.field("aux").equals("0.00") && dashboard.field("direction").equals("平稳"), "neutral dashboard");
         Ride r=new Ride();r.gps(1000,1,0,20);r.gps(2000,0.9,0,20);
         check(r.snapshot(2500,80).speed==0&&r.snapshot(2500,80).elapsed==0,"stationary before projection");
         r.heartbeat(3000);r.gps(3100,12,20,30);r.heartbeat(4000);
@@ -16,9 +36,9 @@ public final class Regression {
         r.pause(4600);check(r.snapshot(9000,80).elapsed==1600,"standby timer");
         r.heartbeat(10000);check(r.snapshot(10500,80).elapsed==2100,"resume timer");
         r.reading(0x25,82.5,10500);r.reading(0xb5,88,10500);r.reading(0xbd,-475,10500);
-        Ride fresh=r.snapshot(11000,80);check(fresh.field("range","").equals("82.5 km")&&fresh.field("watts","").equals("-475"),"vehicle readings");
-        check(r.snapshot(20000,80).field("range","").equals("—"),"stale range");
-        check(r.snapshot(11000,80).field("source","").equals("等待车速"),"demo isolated");
+        Ride fresh=r.snapshot(11000,80);check(fresh.field("range").equals("82.5 km")&&fresh.field("watts").equals("-475"),"vehicle readings");
+        check(r.snapshot(20000,80).field("range").equals("—"),"stale range");
+        check(r.snapshot(11000,80).field("source").equals("等待车速"),"demo isolated");
         Ride hybrid=new Ride();
         check(Ride.decodeWheel(hex("f500"))==24.5 && Double.isNaN(Ride.decodeWheel(hex("ffff"))) && Double.isNaN(Ride.decodeWheel(hex("01"))),"wheel decoding");
         hybrid.heartbeat(1000);
@@ -44,7 +64,7 @@ public final class Regression {
         hybrid.setHybrid(true); hybrid.reading(0x26,12,8600); hybrid.heartbeat(8700);
         hybrid.reading(0x26,14,8900);
         check(hybrid.snapshot(9000,80).speed==14,"wheel without GPS");
-        check(hybrid.snapshot(10400,80).field("source","").equals("等待车速"),"wheel expiry");
+        check(hybrid.snapshot(10400,80).field("source").equals("等待车速"),"wheel expiry");
         hybrid.gps(10400,18,0,0); hybrid.reading(0x26,10,10400); hybrid.clearVehicle();
         check(hybrid.snapshot(10500,80).speed==18,"GPS after disconnect");
         // Fixtures generated independently by iOS build 30, entirely synthetic.

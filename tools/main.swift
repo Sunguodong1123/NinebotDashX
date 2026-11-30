@@ -8,7 +8,6 @@ let renderer = DashboardRenderer()
 for theme in DashboardTheme.allCases where theme != .navHUD {
     var zero = TelemetrySnapshot()
     zero.timestamp = Date(timeIntervalSinceReferenceDate: 2)
-    zero.clockText = "19:42"
     func write(_ s:TelemetrySnapshot, _ key:String) throws {
         let image = renderer.renderPreviewImage(snapshot:s,theme:theme)!
         try image.pngData()!.write(to:dir.appendingPathComponent(theme.rawValue+"_"+key+".png"))

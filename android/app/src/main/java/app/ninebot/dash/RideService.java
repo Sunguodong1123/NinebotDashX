@@ -55,6 +55,7 @@ public final class RideService extends Service {
             ride=new Ride();ride.setHybrid(getSharedPreferences("dash",0).getBoolean("hybridSpeed",true));epoch++;
             if(!pair){
                 lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"NinebotDashX:projection");lock.acquire();
+                if(location)RideNavigation.get(this).compass.enable(this);
                 if(location&&locations.isProviderEnabled(LocationManager.GPS_PROVIDER))locations.requestLocationUpdates(LocationManager.GPS_PROVIDER,500,0,gps);
             }
             if(address!=null&&!address.isEmpty())connect(pair);else if(!pair)startVideo();else throw new IllegalStateException("请选择车辆");
@@ -73,11 +74,12 @@ public final class RideService extends Service {
                     halt();RideService.status="P 键配对已确认 · "+name;stopSelf();}
                 public void projection(boolean on){
                     if(!wants||generation!=epoch)return;
-                    if(on)startVideo();else{ride.pause(SystemClock.elapsedRealtime());if(cast!=null)cast.enable(false);
+                    if(on)startVideo();else{PhoneMapService.end(RideService.this);ride.pause(SystemClock.elapsedRealtime());if(cast!=null)cast.enable(false);
                         if(!retry)fail("仪表已退出投屏");else show("待机 · 等待原仪表重新上电");}
                 }
                 public void ended(boolean canRetry,String why){
                     if(!wants||generation!=epoch)return;
+                    PhoneMapService.end(RideService.this);
                     if(cast!=null)cast.enable(false);ride.pause(SystemClock.elapsedRealtime());
                     if(retry&&canRetry){show(why+" · 等待原车重连");main.postDelayed(()->{if(wants&&generation==epoch)connect(false);},4000);}
                     else fail(why);
@@ -93,15 +95,17 @@ public final class RideService extends Service {
                 void post(Runnable r){main.post(()->{if(generation==epoch&&wants)r.run();});}
                 public void message(String s){post(()->show(s));}
                 public void heartbeat(){post(()->show("投屏中 · 已收到五寸仪表心跳"));}
-                public void lost(){post(()->{if(!retry)fail("仪表心跳中断");else show("等待仪表心跳恢复");});}
+                public void lost(){post(()->{PhoneMapService.end(RideService.this);if(!retry)fail("仪表心跳中断");else show("等待仪表心跳恢复");});}
                 public void returned(){post(()->{if(retry&&vehicle!=null)vehicle.wake();});}
             },true);cast.start();
         }catch(Exception e){fail(e.getMessage());}
     }
     private void fail(String why){halt();status=why==null?"连接失败":why;stopSelf();}
     private void halt(){
+        PhoneMapService.end(this);
         epoch++;wants=false;main.removeCallbacksAndMessages(null);
         if(cast!=null){cast.finish();cast=null;}if(vehicle!=null){vehicle.close();vehicle=null;}
+        RideNavigation.get(this).compass.disable(this);
         if(locations!=null)locations.removeUpdates(gps);if(lock!=null&&lock.isHeld())lock.release();lock=null;
         ride.pause(SystemClock.elapsedRealtime());active=false;pairing=false;stopForeground(STOP_FOREGROUND_REMOVE);
     }

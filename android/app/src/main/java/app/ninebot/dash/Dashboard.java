@@ -7,7 +7,6 @@ import android.net.Uri;
 import android.util.LruCache;
 import org.json.*;
 import java.io.*;
-import java.text.SimpleDateFormat;
 import java.util.*;
 
 final class Dashboard {
@@ -19,20 +18,24 @@ final class Dashboard {
     private final AssetManager assets;
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final Rect glyph=new Rect();
-    private Slot navigationClock;
+    private final Paint iconLight = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final LruCache<String,Bitmap> images=new LruCache<String,Bitmap>(12*1024){
         protected int sizeOf(String k, Bitmap v){return Math.max(1,v.getAllocationByteCount()/1024);}
     };
-    private final SimpleDateFormat clock=new SimpleDateFormat("HH:mm",Locale.getDefault());
     private String id="", uri="";
     private JSONObject layouts, layers;
     private int selectedLimit;
     private List<Slot> slots=new ArrayList<>();
     private Bitmap backdrop,wall;
     private Movie movie;
-    private long lastMinute=-1;
-    private String currentTime="";
-    Dashboard(Context ctx){context=ctx.getApplicationContext();assets=context.getAssets();}
+    Dashboard(Context ctx){
+        context=ctx.getApplicationContext();
+        assets=context.getAssets();
+        iconLight.setShader(new RadialGradient(0,0,1,
+                new int[]{0xb094aab6,0x8a94aab6,0x3394aab6,0x0094aab6},
+                new float[]{0f,.48f,.78f,1f},Shader.TileMode.CLAMP));
+        iconLight.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.LIGHTEN));
+    }
     static final class Slot{
         final String value;final float x,y,w,h;final int color,align;final boolean italic,outline;final Typeface font;
         Slot(JSONArray a)throws JSONException{
@@ -40,10 +43,10 @@ final class Dashboard {
             color=(int)Long.parseLong(a.getString(5),16);align=a.getInt(6);italic=a.getBoolean(7);outline=a.getBoolean(9);
             font=Typeface.create(a.getDouble(8)>.5?"sans-serif-black":"sans-serif-medium",Typeface.NORMAL);
         }
-        String value(Ride r,String clock){
+        String value(Ride r){
             int start=value.indexOf('{');if(start<0)return value;
             StringBuilder result=new StringBuilder();int pos=0;
-            while(start>=0){int end=value.indexOf('}',start);result.append(value,pos,start).append(r.field(value.substring(start+1,end),clock));pos=end+1;start=value.indexOf('{',pos);}
+            while(start>=0){int end=value.indexOf('}',start);result.append(value,pos,start).append(r.field(value.substring(start+1,end)));pos=end+1;start=value.indexOf('{',pos);}
             return result.append(value,pos,value.length()).toString();
         }
     }
@@ -69,22 +72,6 @@ final class Dashboard {
             for(int i=0;i<rows.length();i++)slots.add(new Slot(rows.getJSONArray(i)));selectedLimit=limit;
         }
     }
-    // The bundled themes share this clock slot across speed scales. Read it once
-    // so navigation uses the same typography and alignment as the regular dials.
-    private Slot navigationClock() throws Exception {
-        if (navigationClock == null) {
-            JSONArray rows = json("sport/text.json").getJSONArray("80");
-            for (int i = 0; i < rows.length(); i++) {
-                JSONArray row = rows.getJSONArray(i);
-                if ("{clock}".equals(row.getString(0))) {
-                    navigationClock = new Slot(row);
-                    break;
-                }
-            }
-            if (navigationClock == null) throw new JSONException("Missing dashboard clock slot");
-        }
-        return navigationClock;
-    }
     private void wallpaper(String next){
         if(next.equals(uri))return;uri=next;wall=null;movie=null;if(next.isEmpty())return;
         try{
@@ -101,14 +88,12 @@ final class Dashboard {
             }
         }catch(Exception ignored){wall=null;movie=null;}
     }
-    void draw(Canvas canvas,Ride r,String theme,String wallpaper,long now)throws Exception{
+    void draw(Canvas canvas,Ride r,String theme,String wallpaper,long now,boolean enhanceClusterIcons)throws Exception{
         boolean navigating=theme.equals("navHUD");
         if(!navigating)prepare(theme,r.limit);
         ThemeResources.Style style=ThemeResources.current(context).themes.get(theme);
         if(style==null)style=ThemeResources.DEFAULT;
         wallpaper(wallpaper.isEmpty() && style.gif!=null ? Uri.fromFile(style.gif).toString() : wallpaper);
-        long wallTime=System.currentTimeMillis();
-        if(wallTime/60000!=lastMinute){lastMinute=wallTime/60000;currentTime=clock.format(new Date(wallTime));}
         if(navigating)canvas.drawColor(0xff000000);else canvas.drawBitmap(backdrop,0,0,null);
         if(wall!=null||movie!=null){
             int w=movie!=null?movie.width():wall.getWidth(), h=movie!=null?movie.height():wall.getHeight();
@@ -117,17 +102,32 @@ final class Dashboard {
         }
         if (navigating) {
             navHUD.draw(canvas,r,RideNavigation.get(context));
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(0xb3000000);
-            canvas.drawRoundRect(172,8,254,34,6,6,p);
-            drawSlot(canvas,r,style,navigationClock());
-            return;
+        } else {
+            drawThemeLayers(canvas,r,style,now);
+            for (Slot slot : slots) drawSlot(canvas,r,style,slot);
         }
+        if (enhanceClusterIcons) {
+            lightIconArea(canvas,96,80);
+            lightIconArea(canvas,357,105);
+        }
+        p.setStyle(Paint.Style.FILL);p.setTextSkewX(0);
+    }
+    private void lightIconArea(Canvas canvas,float centerX,float radiusX) {
+        canvas.save();
+        canvas.translate(centerX,12);
+        canvas.scale(radiusX,24);
+        canvas.drawCircle(0,0,1,iconLight);
+        canvas.restore();
+    }
+    private void drawThemeLayers(Canvas canvas,Ride r,ThemeResources.Style style,long now)throws Exception{
         if(id.equals("firefly"))layer(canvas,"f"+((now/205)%20));
         layer(canvas,"s"+Math.min(40,Math.max(0,Math.round(r.speed/r.limit*40))));
         if(id.equals("virtualCockpit")&&Double.isFinite(r.power)||r.output()>0||r.recovery()>0)
             layer(canvas,"p"+(r.power<0?-Math.round(r.recovery()*8):Math.round(r.output()*20)));
-        if(!id.equals("virtualCockpit")||!Double.isFinite(r.power))layer(canvas,"g"+Math.round(r.g*10));
+        if (!id.equals("virtualCockpit") || !Double.isFinite(r.power)) {
+            long level = Math.round(Math.abs(r.g) * 10);
+            layer(canvas, "g" + (r.g < 0 ? -level : level));
+        }
         if(Double.isFinite(r.battery))layer(canvas,"b"+Math.round(r.battery/5));
         float[] chart=id.equals("sport")?new float[]{630,350,188,100}:id.equals("hyperdrive")?new float[]{532,379,282,62}:id.equals("firefly")?new float[]{630,351,190,36}:null;
         if(chart!=null)drawChart(canvas,r,chart);
@@ -140,11 +140,9 @@ final class Dashboard {
             canvas.drawLine(420+x*104,247+y*104,420+x*177,247+y*177,p);
             p.clearShadowLayer();
         }
-        for (Slot slot : slots) drawSlot(canvas,r,style,slot);
-        p.setStyle(Paint.Style.FILL);p.setTextSkewX(0);
     }
     private void drawSlot(Canvas canvas,Ride r,ThemeResources.Style style,Slot s) {
-        String text=s.value(r,currentTime);if(text.isEmpty())return;
+        String text=s.value(r);if(text.isEmpty())return;
         p.setColor(s.color);p.setTypeface(s.font);p.setTextSize(100);p.setTextSkewX(s.italic?-.17f:0);
         p.setStyle(s.outline?Paint.Style.STROKE:Paint.Style.FILL);p.setStrokeWidth(2);
         if(r.power<0&&(s.value.contains("{power")||s.value.contains("{watts")))p.setColor(0xff30e694);

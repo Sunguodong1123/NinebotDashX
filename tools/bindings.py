@@ -4,7 +4,7 @@ from pathlib import Path
 
 fields = [
     ("79.4V  62.3 km", "{range}"), ("SE 128°", "{heading}"), ("62.3 km", "{range}"),
-    ("19:42", "{clock}"), ("12:12", "{time}"), ("12.34", "{trip2}"), ("12.3", "{trip1}"),
+    ("12:12", "{time}"), ("12.34", "{trip2}"), ("12.3", "{trip1}"),
     ("67.8", "{peak}"), ("31.2", "{mean}"), ("-765 W", "{regen}"), ("3.4 kW", "{peakPower}"),
     ("3500 W", "{reference}"), ("3421 W", "{peakWattsUnit}"), ("3421","{peakWatts}"),
     ("1456 W","{wattsUnit}"), ("1456","{watts}"), ("87%","{batteryPct}"),

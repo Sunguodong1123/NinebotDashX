@@ -6,7 +6,6 @@ var snap = TelemetrySnapshot()
 snap.timestamp = Date(timeIntervalSinceReferenceDate: 88.1)
 snap.speedKph = 53
 snap.longitudinalG = 0.26
-snap.clockText = nil
 snap.peakPowerWatts = 3400
 snap.peakRegenWatts = 1100
 snap.cockpitPowerMix = 1

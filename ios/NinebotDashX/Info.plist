@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.7.2</string>
+	<string>2.9.4</string>
 	<key>CFBundleVersion</key>
-	<string>35</string>
+	<string>58</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>LSRequiresIPhoneOS</key>
@@ -28,12 +28,21 @@
 	<string>16.0</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>蓝牙用于连接九号车辆认证唤醒仪表投屏、读取原车车速、电量、剩余续航和功率、读取蚂蚁 ANT BMS 实时电池数据，以及扫描小哈锂电广播电量。连接严格只读，绝不修改车辆或电池设置。</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_airplay._tcp</string>
+	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>本地网络用于通过 UDP 5012/5013 向九号 5 寸仪表推送 H.264 画面。</string>
+	<string>本地网络用于启动本机 CarPlay、接收导航画面，以及向九号 5 寸仪表投屏。</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>投屏期间后台持续骑行时，GPS 用于测量车速；未开启投屏时退入后台即自动暂停。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>GPS 用于骑行导航、车速与里程。搜索地点和规划路线时会向高德发送相关位置。</string>
+	<string>GPS 用于车速、里程和地图。汽车自由巡航通过系统地图显示当前位置。骑行地点搜索、路线规划和底图请求会向选定的高德或百度地图发送相关位置。</string>
 	<key>NSMotionUsageDescription</key>
 	<string>50Hz 六轴惯导用于与 GPS 融合测速、计算加减速 G 值与压弯倾角。</string>
 	<key>UIApplicationSceneManifest</key>

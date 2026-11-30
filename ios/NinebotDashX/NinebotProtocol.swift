@@ -198,6 +198,32 @@ enum H264AnnexB {
         return false
     }
 
+    static func units(in data: Data) throws -> [Data] {
+        guard data.count >= 4, data.count <= 8 * 1024 * 1024 else { throw NinebotProtocolError.unknownH264Framing }
+        let bytes = [UInt8](data)
+        var units = [Data]()
+        var begin: Int?
+        var index = 0
+        while index + 2 < bytes.count {
+            let length = startCodeLength(in: bytes, at: index)
+            if length == 0 {
+                index += 1
+                continue
+            }
+            if let begin {
+                guard index > begin, units.count < 1024 else { throw NinebotProtocolError.unknownH264Framing }
+                units.append(Data(bytes[begin..<index]))
+            } else if !bytes[..<index].allSatisfy({ $0 == 0 }) {
+                throw NinebotProtocolError.unknownH264Framing
+            }
+            index += length
+            begin = index
+        }
+        guard let begin, begin < bytes.count, units.count < 1024 else { throw NinebotProtocolError.unknownH264Framing }
+        units.append(Data(bytes[begin...]))
+        return units
+    }
+
     private static func startCodeLength(in bytes: [UInt8], at index: Int) -> Int {
         guard index + 2 < bytes.count, bytes[index] == 0, bytes[index + 1] == 0 else { return 0 }
         if bytes[index + 2] == 1 { return 3 }
