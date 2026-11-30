@@ -1,6 +1,6 @@
 # NinebotDashX
 
-把骑行仪表投到九号电动自行车的五寸车机。iOS 版为 **2.9.4（构建 67）**，安卓测试版为 **0.4.9**。
+把骑行仪表投到九号电动自行车的五寸车机。iOS 版为 **2.9.4（构建 69）**，安卓测试版为 **0.4.10**。
 
 [下载最新版 IPA 和 APK](https://github.com/huajiaoshu520/NinebotDashX/releases/latest)
 

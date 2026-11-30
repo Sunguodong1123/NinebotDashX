@@ -220,9 +220,9 @@ struct RidePanel {
             let x = frame.minX + CGFloat(index) * halfWidth + (halfWidth - groupWidth) / 2
             let pressureText = pressure.map { String(format: "%.1f bar", $0) } ?? "— bar"
             let temperatureText = temperature.map { String(format: "%.0f°C", $0) } ?? "—°C"
-            type(label, x, frame.midY - 5, 12, 11, pressureInk, .center, weight: .bold)
-            type(pressureText, x + 16, frame.minY + 4, groupWidth - 16, 10.5, pressureInk, weight: .semibold)
-            type(temperatureText, x + 16, frame.minY + 17, groupWidth - 16, 9.5, temperatureInk, weight: .medium)
+            type(label, x, frame.midY - 5, 12, 11, pressureInk, .center, weight: .black)
+            type(pressureText, x + 16, frame.minY + 4, groupWidth - 16, 10.5, pressureInk, weight: .black)
+            type(temperatureText, x + 16, frame.minY + 17, groupWidth - 16, 9.5, temperatureInk, weight: .heavy)
         }
     }
 

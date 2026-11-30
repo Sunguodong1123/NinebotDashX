@@ -4,6 +4,7 @@ import android.content.*;
 import android.content.res.AssetManager;
 import android.graphics.*;
 import android.net.Uri;
+import android.os.Build;
 import android.util.LruCache;
 import org.json.*;
 import java.io.*;
@@ -13,14 +14,15 @@ final class Dashboard {
     static final String[] IDS={"sport","trackpro","daylight","bmwSport","hyperdrive","firefly","blade","kinetik","virtualCockpit","navHUD"};
     static final String[] NAMES={"运动霓虹","赛道遥测","极简高亮","宝马运动","超维引擎","流萤·萨姆","锋线竞速","动能竞速","超跑座舱","战机导航"};
     static final int[] LIMITS={25,40,60,80,100,120};
+    private static final Typeface TIRE_PRESSURE_FONT = Typeface.create("sans-serif-black", Typeface.NORMAL);
+    private static final Typeface TIRE_TEMPERATURE_FONT = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+            ? Typeface.create(Typeface.DEFAULT, 800, false) : Typeface.DEFAULT_BOLD;
     private final NavigationHUD navHUD=new NavigationHUD();
     private final Context context;
     private final AssetManager assets;
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final Rect glyph=new Rect();
     private final Paint tireText = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Typeface tirePressureFont=Typeface.create("sans-serif-medium",Typeface.BOLD);
-    private final Typeface tireTemperatureFont=Typeface.create("sans-serif-medium",Typeface.NORMAL);
     private final LruCache<String,Bitmap> images=new LruCache<String,Bitmap>(12*1024){
         protected int sizeOf(String k, Bitmap v){return Math.max(1,v.getAllocationByteCount()/1024);}
     };
@@ -132,11 +134,11 @@ final class Dashboard {
                                String temperature,boolean light,int shadow) {
         float innerWidth=Math.min(64,column-4);
         float left=x+(column-innerWidth)/2;
-        tireText.setTypeface(tirePressureFont);
+        tireText.setTypeface(TIRE_PRESSURE_FONT);
         tireText.setColor(light?0xff17283e:0xffe8f0fa);
         drawTireInk(canvas,wheel,left,y+9.5f,12,12,true,shadow);
         drawTireInk(canvas,pressure,left+16,y+4,innerWidth-16,10.5f,false,shadow);
-        tireText.setTypeface(tireTemperatureFont);
+        tireText.setTypeface(TIRE_TEMPERATURE_FONT);
         tireText.setColor(light?0xff465767:0xffa7b4cb);
         drawTireInk(canvas,temperature,left+16,y+17,innerWidth-16,9.5f,false,shadow);
     }
