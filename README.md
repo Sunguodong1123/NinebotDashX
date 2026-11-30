@@ -1,6 +1,6 @@
 # NinebotDashX
 
-把骑行仪表投到九号电动自行车的五寸车机。手机端可以先用模拟骑行预览主题。iOS 版为 **2.9.4（构建 58）**，安卓测试版为 **0.4.6**。
+把骑行仪表投到九号电动自行车的五寸车机。手机端可以先用模拟骑行预览主题。iOS 版为 **2.9.4（构建 60）**，安卓测试版为 **0.4.7**。
 
 [下载最新版 IPA 和 APK](https://github.com/huajiaoshu520/NinebotDashX/releases/latest)
 
@@ -28,7 +28,7 @@ iPhone 未启动 CarPlay 时，汽车导航使用苹果地图显示当前位置�
 
 ## Android
 
-原生 Android 客户端支持十款表盘实时预览、五寸 H.264 投屏、P 键配对、原厂电量/续航/功率读取和会话内自动重投。APK 已通过构建与签名校验，遥测解析、计时规则与传输代码已有离线测试。MMAX2 110P 的安卓端实车兼容性待验证。详见 [Android 使用与构建说明](android/README.md)。
+原生 Android 客户端支持十款表盘实时预览、五寸 H.264 投屏、P 键配对、原厂电量/续航/功率读取和会话内自动重投。在「仪表网络」可选择 Wi-Fi Direct 仪表或普通 Wi-Fi。APK 已通过构建与签名校验，MMAX2 110P 的 Wi-Fi Direct 投屏待实车验证。详见 [Android 使用与构建说明](android/README.md)。
 
 ## 测速与应用更新
 

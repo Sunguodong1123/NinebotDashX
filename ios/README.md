@@ -116,10 +116,12 @@ swiftc NinebotDashX/{NinebotH264Encoder,NinebotProtocol,Localization}.swift Test
 
 本仓库不包含签名证书，构建产物为**未签名 IPA**，用 TrollStore / Sideloadly / AltStore / 爱思助手 签名安装（iOS 16+）。
 
+覆盖安装时请保留旧版，并沿用旧版签名后的完整 Bundle ID 和相同 App ID 前缀。易签用户可沿用上一版的证书和描述文件，签名后核对完整 Bundle ID，再安装新版。
+
 ### 方式 A：GitHub Actions（推荐，无需 Mac）
 
 1. Fork 本仓库，进入 Actions 页启用 workflow。
-2. 手动触发 **Build unsigned IPA**，等待完成后在 Artifacts 下载 `NinebotDashX-2.6.12-build32-unsigned.ipa`。
+2. 手动触发 **Build unsigned IPA**，等待完成后在 Artifacts 下载对应构建的 IPA。
 
 ### 方式 B：本地 Xcode
 

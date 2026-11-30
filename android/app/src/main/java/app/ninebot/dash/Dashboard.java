@@ -19,6 +19,7 @@ final class Dashboard {
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final Rect glyph=new Rect();
     private final Paint iconLight = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint statusShade = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final LruCache<String,Bitmap> images=new LruCache<String,Bitmap>(12*1024){
         protected int sizeOf(String k, Bitmap v){return Math.max(1,v.getAllocationByteCount()/1024);}
     };
@@ -35,6 +36,9 @@ final class Dashboard {
                 new int[]{0xb094aab6,0x8a94aab6,0x3394aab6,0x0094aab6},
                 new float[]{0f,.48f,.78f,1f},Shader.TileMode.CLAMP));
         iconLight.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.LIGHTEN));
+        statusShade.setShader(new LinearGradient(0,0,0,48,
+                new int[]{0xff343a42,0xff343a42,0x00343a42},new float[]{0f,.66f,1f},Shader.TileMode.CLAMP));
+        statusShade.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DARKEN));
     }
     static final class Slot{
         final String value;final float x,y,w,h;final int color,align;final boolean italic,outline;final Typeface font;
@@ -88,7 +92,7 @@ final class Dashboard {
             }
         }catch(Exception ignored){wall=null;movie=null;}
     }
-    void draw(Canvas canvas,Ride r,String theme,String wallpaper,long now,boolean enhanceClusterIcons)throws Exception{
+    void draw(Canvas canvas,Ride r,String theme,String wallpaper,long now,boolean projecting,boolean enhanceClusterIcons)throws Exception{
         boolean navigating=theme.equals("navHUD");
         if(!navigating)prepare(theme,r.limit);
         ThemeResources.Style style=ThemeResources.current(context).themes.get(theme);
@@ -106,9 +110,14 @@ final class Dashboard {
             drawThemeLayers(canvas,r,style,now);
             for (Slot slot : slots) drawSlot(canvas,r,style,slot);
         }
-        if (enhanceClusterIcons) {
-            lightIconArea(canvas,96,80);
-            lightIconArea(canvas,357,105);
+        // The physical instrument draws its own icons and time over the video.
+        if (projecting) {
+            if (enhanceClusterIcons) {
+                lightIconArea(canvas,96,80);
+                lightIconArea(canvas,357,105);
+            } else {
+                canvas.drawRoundRect(-9,-9,276,48,9,9,statusShade);
+            }
         }
         p.setStyle(Paint.Style.FILL);p.setTextSkewX(0);
     }

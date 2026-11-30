@@ -69,7 +69,12 @@ public final class MainActivity extends Activity {
         }
         selectedTheme=wanted;
     }
-    private VehiclePicker picker;private Runnable pending;private boolean visible;private int wallTheme;
+    private VehiclePicker picker;
+    private P2pPicker p2pPicker;
+    private Button wifiMode;
+    private Runnable pending;
+    private boolean visible;
+    private int wallTheme;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final Runnable tick=new Runnable(){public void run(){if(!visible)return;
         String label=RideService.status;if(!label.contentEquals(status.getText()))status.setText(label);
@@ -110,14 +115,16 @@ public final class MainActivity extends Activity {
         start=button("开始投屏到九号 5 寸仪表",v->{if(RideService.active||RideService.pairing){startService(new Intent(this,RideService.class).setAction(RideService.STOP));return;}
             String address=prefs.getString("address","");
             if(address.isEmpty()){
-                new AlertDialog.Builder(this).setTitle("选择投屏方式").setItems(new String[]{"配对自己的九号车辆","已用九号出行开启投屏，直接连仪表 Wi-Fi"},(d,i)->{if(i==0)choose();else check(false,()->launch(false,"",""));}).show();
-            }else check(true,()->launch(false,address,prefs.getString("name","")));
+                new AlertDialog.Builder(this).setTitle("选择投屏方式").setItems(new String[]{"配对自己的九号车辆","已用九号出行开启投屏，直接连仪表 Wi-Fi"},(d,i)->{if(i==0)choose();else checkProjection(false,()->launch(false,"",""));}).show();
+            }else checkProjection(true,()->launch(false,address,prefs.getString("name","")));
         });start.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff43c8e9));start.setTextColor(0xff061420);
         card();navTitle=label("骑行导航",17);navLine=label("",13);navAction=button("设目的地",v->openNavigation());
         endNav=button("结束导航",v->RideNavigation.get(this).stop());endNav.setTextColor(0xffff6068);updateNav();
         carMap=new CarMapAction(this);carMap.restore(state);
         card();label("九号蓝牙连接",18);chosen=label("",14);button("连接 / 管理配对车辆",v->choose());
         button("连接仪表 Wi-Fi",v->startActivity(new Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)));
+        wifiMode=button("",v->chooseInstrumentWiFi());
+        updateInstrumentWiFi();
         card();label("仪表 UI 主题",17);themeButtons=new Button[Dashboard.NAMES.length];
         String[] subtitles={"霓虹圆弧","赛道转速条","强光白底","宝马 TFT 运动","曲速反应堆","Live2D 萨姆","折线功率条","中置功率环","金属红针表盘","路线地图 · 大箭头"};
         LinearLayout row=null;
@@ -158,11 +165,39 @@ public final class MainActivity extends Activity {
         if (RideService.active) { ready.run(); return; }
         String address = prefs.getString("address","");
         if (address.isEmpty()) { toast("请先在「九号蓝牙连接」配对车辆"); return; }
-        check(true, () -> { launch(false, address, prefs.getString("name","")); ready.run(); });
+        checkProjection(true, () -> { launch(false, address, prefs.getString("name","")); ready.run(); });
     }
 
     @Override protected void onStart() { super.onStart(); if (carMap != null) carMap.returned(); }
-    @Override protected void onStop() { if (carMap != null) carMap.stopped(); super.onStop(); }
+    @Override protected void onStop() {
+        if (p2pPicker != null) p2pPicker.dismiss();
+        if (carMap != null) carMap.stopped();
+        super.onStop();
+    }
+
+    private void updateInstrumentWiFi() {
+        String selected = prefs.getString("p2pPeer", "");
+        wifiMode.setText(selected.isEmpty() ? "仪表网络 · 普通 Wi-Fi"
+            : "Wi-Fi Direct · " + prefs.getString("p2pPeerName", selected));
+    }
+
+    private void chooseInstrumentWiFi() {
+        new AlertDialog.Builder(this).setTitle("仪表网络")
+            .setItems(new String[]{"选择 Wi-Fi Direct 仪表", "使用普通 Wi-Fi"}, (dialog, index) -> {
+                if (index == 1) {
+                    prefs.edit().remove("p2pPeer").remove("p2pPeerName").apply();
+                    updateInstrumentWiFi();
+                    return;
+                }
+                check(false, true, Build.VERSION.SDK_INT < 33, () -> {
+                    p2pPicker = new P2pPicker(this, (address, name) -> {
+                        prefs.edit().putString("p2pPeer", address).putString("p2pPeerName", name).apply();
+                        updateInstrumentWiFi();
+                    });
+                    p2pPicker.show();
+                });
+            }).show();
+    }
 
     private void choose(){
         if(RideService.active||RideService.pairing){toast("请先停止当前连接");return;}
@@ -171,14 +206,47 @@ public final class MainActivity extends Activity {
     }
     private void launch(boolean pairing,String addr,String name){demo.setChecked(false);startForegroundService(new Intent(this,RideService.class)
         .setAction(pairing?RideService.PAIR:RideService.START).putExtra("address",addr).putExtra("name",name));}
-    private void check(boolean bluetooth,Runnable next){
-        ArrayList<String> missing=new ArrayList<>();
-        if(bluetooth&&Build.VERSION.SDK_INT>=31)for(String p:new String[]{Manifest.permission.BLUETOOTH_SCAN,Manifest.permission.BLUETOOTH_CONNECT})if(checkSelfPermission(p)!=PackageManager.PERMISSION_GRANTED)missing.add(p);
-        if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){missing.add(Manifest.permission.ACCESS_FINE_LOCATION);missing.add(Manifest.permission.ACCESS_COARSE_LOCATION);}
-        if(missing.isEmpty()){next.run();return;}pending=next;requestPermissions(missing.toArray(new String[0]),7);
+    private void check(boolean bluetooth, Runnable next) {
+        check(bluetooth, false, true, next);
     }
-    public void onRequestPermissionsResult(int request,String[] names,int[] grants){super.onRequestPermissionsResult(request,names,grants);if(request!=7)return;
-        Runnable action=pending;pending=null;for(int result:grants)if(result!=PackageManager.PERMISSION_GRANTED){toast("车辆扫描需要附近设备权限，GPS 车速需要精确位置权限");return;}if(action!=null&&grants.length>0)action.run();}
+
+    private void checkProjection(boolean bluetooth, Runnable next) {
+        check(bluetooth, !prefs.getString("p2pPeer", "").isEmpty(), true, next);
+    }
+
+    private void check(boolean bluetooth, boolean nearbyWifi, boolean location, Runnable next) {
+        ArrayList<String> missing = new ArrayList<>();
+        if (bluetooth && Build.VERSION.SDK_INT >= 31) {
+            for (String permission : new String[]{Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT}) {
+                if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) missing.add(permission);
+            }
+        }
+        if (nearbyWifi && Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES) != PackageManager.PERMISSION_GRANTED) {
+            missing.add(Manifest.permission.NEARBY_WIFI_DEVICES);
+        }
+        if (location && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            missing.add(Manifest.permission.ACCESS_FINE_LOCATION);
+            missing.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+        }
+        if (missing.isEmpty()) { next.run(); return; }
+        pending = next;
+        requestPermissions(missing.toArray(new String[0]), 7);
+    }
+
+    public void onRequestPermissionsResult(int request, String[] names, int[] grants) {
+        super.onRequestPermissionsResult(request, names, grants);
+        if (request != 7) return;
+        Runnable action = pending;
+        pending = null;
+        for (int i = 0; i < grants.length; i++) {
+            if (grants[i] == PackageManager.PERMISSION_GRANTED) continue;
+            toast(Manifest.permission.NEARBY_WIFI_DEVICES.equals(names[i])
+                ? "Wi-Fi Direct 投屏需要附近设备权限" : "车辆扫描需要附近设备权限，GPS 车速需要精确位置权限");
+            return;
+        }
+        if (action != null && grants.length > 0) action.run();
+    }
     protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(req==CarMapAction.REQUEST){carMap.result(result,data);return;}if(req!=8||result!=RESULT_OK||data==null||data.getData()==null)return;
         Uri uri=data.getData();try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);prefs.edit().putString("wall."+Dashboard.IDS[wallTheme],uri.toString()).apply();}
         catch(SecurityException e){toast("无法保存此图片的读取权限");}}
@@ -215,7 +283,7 @@ public final class MainActivity extends Activity {
             worker.execute(()->{
                 Bitmap frame=next!=null?next:Bitmap.createBitmap(848,480,Bitmap.Config.ARGB_8888);
                 String problem=null;
-                try{dash.draw(new Canvas(frame),ride,id,wallpaper,now,false);}
+                try{dash.draw(new Canvas(frame),ride,id,wallpaper,now,false,false);}
                 catch(Exception e){problem=e.getMessage()==null?"资源加载失败":e.getMessage();}
                 String result=problem;
                 ui.post(()->{

@@ -40,7 +40,7 @@ if (info["CFBundleIdentifier"] != "com.ninebotdash.app" or android["name"] != "a
         or args.apk.name != f"NinebotDashX-android-{android_version}.apk"):
     parser.error("Package identifiers or filenames do not match the release")
 date = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-entry = dict(version=version, date=date, downloadURL=f"{base}/{args.ipa.name}",
+entry = dict(version=version, buildVersion=str(build), date=date, downloadURL=f"{base}/{args.ipa.name}",
              size=args.ipa.stat().st_size, minOSVersion=info["MinimumOSVersion"])
 app = dict(name="NinebotDashX", bundleIdentifier=info["CFBundleIdentifier"], developerName="huajiaoshu520",
            localizedDescription="九号五寸仪表投屏，支持十款表盘、高德与百度骑行导航、蓝牙与 GPS 混合测速。", iconURL=icon,

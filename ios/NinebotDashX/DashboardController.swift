@@ -721,10 +721,11 @@ final class DashboardController: ObservableObject {
             autoreleasepool {
                 var buffer: CVPixelBuffer?
                 var image: UIImage?
+                let capture: ((UIImage?) -> Void)? = wantsPreview ? { image = $0 } : nil
                 if video, let next = renderer.makePixelBuffer(),
-                   renderer.render(snapshot: s, theme: theme, into: next, wallpaper: wallpaper, style: style, guidance: guidance, enhanceClusterIcons: enhanceIcons) {
+                   renderer.render(snapshot: s, theme: theme, into: next, wallpaper: wallpaper, style: style,
+                                   guidance: guidance, enhanceClusterIcons: enhanceIcons, capturePreview: capture) {
                     buffer = next
-                    if wantsPreview { image = renderer.previewFrame(from: next) }
                 } else if wantsPreview {
                     image = renderer.renderPreviewImage(snapshot: s, theme: theme, wallpaper: wallpaper, style: style, guidance: guidance)
                 }

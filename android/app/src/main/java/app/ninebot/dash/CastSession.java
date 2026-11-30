@@ -17,6 +17,22 @@ final class CastSession extends Thread {
     private final SharedPreferences prefs;
     private volatile boolean running=true,videoEnabled;
     private final InetAddress peer;
+    private static final class Route {
+        final Network network;
+        final InetAddress peer;
+        final InetAddress local;
+
+        Route(Network network, InetAddress peer, InetAddress local) {
+            this.network = network;
+            this.peer = peer;
+            this.local = local;
+        }
+
+        boolean sameAs(Route other) {
+            return Objects.equals(network, other.network) && peer.equals(other.peer)
+                && Objects.equals(local, other.local);
+        }
+    }
     private int counter;
     private volatile long standbyAt=-1;
     CastSession(Context c,Ride ride,Listener events,boolean enabled)throws UnknownHostException{
@@ -24,39 +40,51 @@ final class CastSession extends Thread {
     }
     void enable(boolean on){if(!on&&videoEnabled)standbyAt=SystemClock.elapsedRealtime();videoEnabled=on;}
     void finish(){running=false;interrupt();}
-    private Network route()throws IOException{
+    private Route route(P2pLink p2p)throws IOException,InterruptedException{
+        String selection=prefs.getString("p2pPeer","");
+        if(!selection.isEmpty()){
+            P2pLink.Route direct=p2p.route(selection);
+            return new Route(null,direct.peer,direct.local);
+        }
+        p2p.close();
         ConnectivityManager cm=(ConnectivityManager)context.getSystemService(Context.CONNECTIVITY_SERVICE);
         for(Network network:cm.getAllNetworks()){
             NetworkCapabilities caps=cm.getNetworkCapabilities(network);LinkProperties props=cm.getLinkProperties(network);
             if(caps==null||!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)||props==null)continue;
             for(LinkAddress addr:props.getLinkAddresses()){
                 if(addr.getAddress() instanceof Inet4Address && addr.getPrefixLength()>0 && !addr.getAddress().equals(peer)
-                    &&new IpPrefix(addr.getAddress(),addr.getPrefixLength()).contains(peer))return network;
+                    &&new IpPrefix(addr.getAddress(),addr.getPrefixLength()).contains(peer))return new Route(network,peer,null);
             }
         }
         throw new IOException("等待手机连接仪表 Wi-Fi");
     }
-    private DatagramSocket socket(Network network,int port)throws IOException{
+    private DatagramSocket socket(Route route,int port)throws IOException{
         DatagramSocket s=new DatagramSocket(null);
-        try{s.bind(new InetSocketAddress(port));network.bindSocket(s);s.connect(peer,port);s.setSoTimeout(3);return s;}
+        try{s.bind(new InetSocketAddress(route.local,port));if(route.network!=null)route.network.bindSocket(s);s.connect(route.peer,port);s.setSoTimeout(3);return s;}
         catch(IOException|RuntimeException e){s.close();throw e;}
     }
     @Override public void run(){
-        while(running){
-            try{Network n=route();try(DatagramSocket control=socket(n,5013);DatagramSocket video=socket(n,5012)){stream(n,control,video);}}
-            catch(Exception e){if(running){ride.pause(SystemClock.elapsedRealtime());listener.message(e.getMessage()==null?"等待仪表网络":e.getMessage());}}
-            if(running)try{Thread.sleep(1600);}catch(InterruptedException ignored){}
+        try(P2pLink p2p=new P2pLink(context)){
+            while(running){
+                try{
+                    Route current=route(p2p);
+                    try(DatagramSocket control=socket(current,5013);DatagramSocket video=socket(current,5012)){
+                        stream(current,p2p,control,video);
+                    }
+                }catch(Exception e){if(running){ride.pause(SystemClock.elapsedRealtime());listener.message(e.getMessage()==null?"等待仪表网络":e.getMessage());}}
+                if(running)try{Thread.sleep(1600);}catch(InterruptedException ignored){}
+            }
         }
     }
-    private void stream(Network network,DatagramSocket control,DatagramSocket video)throws Exception{
+    private void stream(Route current,P2pLink p2p,DatagramSocket control,DatagramSocket video)throws Exception{
         Dashboard dashboard=new Dashboard(context);NinebotProtocol protocol=new NinebotProtocol();
         Map<Integer,Long> probes=new HashMap<>();long nextBeat=0,lastReply=-1;
-        boolean online=false,standbySilent=false;int standbyReplies=0;long nextRouteCheck=0;
+        boolean online=false,standbySilent=false;int standbyReplies=0;long nextRouteCheck=SystemClock.elapsedRealtime()+3000;
         VideoEncoder encoder=null;long nextFrame=0,encoderRetry=0;int failures=0;
         try{
             while(running){
                 long now=SystemClock.elapsedRealtime();
-                if(now>=nextRouteCheck){nextRouteCheck=now+3000;if(!network.equals(route()))throw new IOException("仪表 Wi-Fi 已变化，重新绑定");}
+                if(now>=nextRouteCheck){nextRouteCheck=now+3000;if(!current.sameAs(route(p2p)))throw new IOException("仪表 Wi-Fi 已变化，重新绑定");}
                 if(videoEnabled){standbySilent=false;standbyReplies=0;}
                 else if(now-Math.max(standbyAt,lastReply)>3200){standbySilent=true;standbyReplies=0;}
                 if(now>=nextBeat){
@@ -81,7 +109,7 @@ final class CastSession extends Thread {
                         if(encoder==null)encoder=new VideoEncoder();
                         int theme=prefs.getInt("theme",3),limit=prefs.getInt("scale",80);
                         String id=Dashboard.IDS[theme];
-                        dashboard.draw(encoder.canvas,ride.snapshot(now,limit),id,prefs.getString("wall."+id,""),now,prefs.getBoolean("enhanceClusterIcons",false));
+                        dashboard.draw(encoder.canvas,ride.snapshot(now,limit),id,prefs.getString("wall."+id,""),now,true,prefs.getBoolean("enhanceClusterIcons",false));
                         encoder.frame(now,protocol,video);failures=0;
                     }catch(PortUnreachableException e){if(encoder!=null)encoder.keyframe();nextFrame=now+220;}
                     catch(IllegalStateException|IOException e){if(encoder!=null){encoder.close();encoder=null;}encoderRetry=now+Math.min(8000,1000L<<Math.min(3,failures++));listener.message("重试视频编码 · "+e.getMessage());}

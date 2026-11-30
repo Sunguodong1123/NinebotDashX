@@ -21,26 +21,7 @@ enum DashboardTheme: String, CaseIterable, Identifiable {
     var title: String { labels.0 }
     var subtitle: String { labels.1 }
 
-    // Only the physical cluster composites the dark connection and music glyphs.
-    // Lighten preserves an already bright theme or wallpaper behind those glyphs.
-    private static let iconLight: CGGradient = {
-        let tint = rgb(0x94aab6)
-        let colors = [0.69, 0.54, 0.20, 0.0].map { tint.withAlphaComponent($0).cgColor }
-        return CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray,
-                          locations: [0, 0.48, 0.78, 1])!
-    }()
-
-    private static func lightIconArea(_ ctx: CGContext, centerX: CGFloat, radiusX: CGFloat) {
-        ctx.saveGState()
-        ctx.setBlendMode(.lighten)
-        ctx.translateBy(x: centerX, y: 12)
-        ctx.scaleBy(x: radiusX, y: 24)
-        ctx.drawRadialGradient(iconLight, startCenter: .zero, startRadius: 0,
-                               endCenter: .zero, endRadius: 1, options: [])
-        ctx.restoreGState()
-    }
-
-    func draw(on canvas: DashCanvas, snapshot: TelemetrySnapshot, enhanceClusterIcons: Bool = false) {
+    func draw(on canvas: DashCanvas, snapshot: TelemetrySnapshot) {
         let p = RidePanel(c: canvas, s: snapshot)
         switch self {
         case .navHUD: p.navigationHUD(canvas.guidance)
@@ -56,10 +37,6 @@ enum DashboardTheme: String, CaseIterable, Identifiable {
         }
         if let progress = snapshot.speedEffects.recordProgress {
             p.drawRecordSweep(for: self, progress: progress)
-        }
-        if enhanceClusterIcons {
-            Self.lightIconArea(canvas.ctx, centerX: 96, radiusX: 80)
-            Self.lightIconArea(canvas.ctx, centerX: 357, radiusX: 105)
         }
     }
 }
