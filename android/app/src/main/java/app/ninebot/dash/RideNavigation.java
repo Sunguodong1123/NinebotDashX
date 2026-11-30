@@ -14,6 +14,7 @@ import java.util.concurrent.*;
 
 final class RideNavigation {
     static final int THEME=9;
+    static final String ENABLED_KEY="nav.enabled";
     private static RideNavigation instance;
     static synchronized RideNavigation get(Context ctx) {
         if(instance==null)instance=new RideNavigation(ctx.getApplicationContext());
@@ -63,6 +64,7 @@ final class RideNavigation {
     JSONArray results=new JSONArray(),recent;
     RideNavigation(Context c) {
         context=c;compass=new MapCompass(c);prefs=c.getSharedPreferences("dash",0);secret=new OwnerKeys(c);
+        compass.setEnabled(enabled());
         provider = "baidu".equals(prefs.getString("nav.provider","")) ? NavigationProvider.BAIDU : NavigationProvider.AMAP;
         loadProfile();
     }
@@ -81,6 +83,16 @@ final class RideNavigation {
         tileID++;loadingMap=false;tile=null;resetCruise();
         if(latest!=null){frame.center=latest;updateMap();}
         say("");
+    }
+    boolean enabled(){ return prefs.getBoolean(ENABLED_KEY,true); }
+    void setEnabled(boolean value) {
+        if (enabled()==value) return;
+        prefs.edit().putBoolean(ENABLED_KEY,value).apply();
+        compass.setEnabled(value);
+        if (value) return;
+        searchID++; results=new JSONArray();
+        stop(false);
+        resetCruise();
     }
     boolean car(){ return prefs.getBoolean("nav.car",false); }
     boolean followProvider() { return prefs.getBoolean("nav.followProvider",true); }
@@ -134,7 +146,7 @@ final class RideNavigation {
     private void updateCruise() {
         Location fix = rawFix;
         long now = SystemClock.elapsedRealtime();
-        if (!car() || prefs.getInt("theme",3)!=THEME || fix==null || now-fix.getElapsedRealtimeNanos()/1000000>30000
+        if (!enabled() || !car() || prefs.getInt("theme",3)!=THEME || fix==null || now-fix.getElapsedRealtimeNanos()/1000000>30000
             || PhoneMapService.transmitting()) return;
         if (followProvider()) {
             if (webPage != null) webPage.locate(fix, provider);
@@ -227,6 +239,7 @@ final class RideNavigation {
     private static String error(Exception e){return e instanceof NavigationProvider.Error ? e.getMessage() : "无法读取地图数据，请检查网络与路线";}
     void search(String query) { search(query,""); }
     void search(String query, String city) {
+        if(!enabled())return;
         final int id=++searchID;results=new JSONArray();
         if(query.trim().isEmpty()){say("");return;}
         final RideRoute.Point near=SystemClock.elapsedRealtime()-lastFix<20000 ? latest : null;
@@ -252,7 +265,7 @@ final class RideNavigation {
                 +" · "+(f.arrived?"已到达终点":f.off?"偏航重算":Math.round(f.next)+" 米后"+turn(f.arrow));
     }
     void start(JSONObject place) {
-        if(car())return;
+        if(!enabled()||car())return;
         if(latest==null || SystemClock.elapsedRealtime()-lastFix>15000){say("正在等待精确定位，请到开阔处重试");return;}
         plan(place,latest,prefs.getBoolean("nav.bike",false),false);
     }
@@ -280,11 +293,15 @@ final class RideNavigation {
         });
     }
     void stop() {
+        stop(true);
+    }
+    private void stop(boolean restoreTheme) {
         planID++;tileID++;planning=loadingMap=false;route=null;destination=null;tile=null;frame=new Frame();previous=null;
-        if(previousTheme>=0&&prefs.getInt("theme",3)==THEME)prefs.edit().putInt("theme",previousTheme).apply();
+        if(restoreTheme&&previousTheme>=0&&prefs.getInt("theme",3)==THEME)prefs.edit().putInt("theme",previousTheme).apply();
         previousTheme=-1;say("");
     }
     void locate(Location fix) {
+        if(!enabled())return;
         long stamp=fix.getElapsedRealtimeNanos()/1000000,age=SystemClock.elapsedRealtime()-stamp;
         if(age<0||age>12000||!fix.hasAccuracy()||fix.getAccuracy()>40||stamp<=lastFix)return;
         rawFix=new Location(fix);
@@ -324,7 +341,7 @@ final class RideNavigation {
     }
     private void updateMap() {
         long now=SystemClock.elapsedRealtime();
-        if(car()||!hasKey()||latest==null||(!frame.active&&prefs.getInt("theme",3)!=THEME)||!streets()||frame.arrived||(simple()&&frame.active)||loadingMap||now-lastMap<12000)return;
+        if(!enabled()||car()||!hasKey()||latest==null||(!frame.active&&prefs.getInt("theme",3)!=THEME)||!streets()||frame.arrived||(simple()&&frame.active)||loadingMap||now-lastMap<12000)return;
         RideRoute.Point center=frame.center;
         if(tile!=null&&tile.center.meters(center)<115)return;
         loadingMap=true;lastMap=now;int id=++tileID;

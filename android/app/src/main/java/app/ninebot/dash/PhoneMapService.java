@@ -79,6 +79,7 @@ public final class PhoneMapService extends Service {
                 .addAction(new Notification.Action.Builder(null, "结束共享", stop).build()).build();
             if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
             else startForeground(NOTIFICATION, notice);
+            if (!RideNavigation.get(this).enabled()) throw new IllegalStateException("导航已关闭");
             if (projection != null || !RideService.active) throw new IllegalStateException("请先连接车辆");
             Intent grant = intent.getParcelableExtra("grant");
             if (grant == null) throw new IllegalStateException("需要系统屏幕共享确认");

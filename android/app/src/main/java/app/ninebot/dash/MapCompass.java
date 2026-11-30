@@ -20,6 +20,7 @@ final class MapCompass implements SensorEventListener {
     private final float[] matrix = new float[9], oriented = new float[9], angles = new float[3];
     private Location fieldOrigin;
     private float declination;
+    private boolean enabled=true;
     private volatile float heading = Float.NaN;
     private volatile long measuredAt;
 
@@ -27,16 +28,27 @@ final class MapCompass implements SensorEventListener {
         sensors = context.getSystemService(SensorManager.class);
         windows = context.getSystemService(WindowManager.class);
     }
+    void setEnabled(boolean enabled) {
+        if (this.enabled==enabled) return;
+        this.enabled=enabled;
+        if (owners.isEmpty()) return;
+        if (enabled) start(); else stop();
+    }
     void enable(Context owner) {
-        if (!owners.add(owner) || owners.size() != 1 || sensors == null) return;
-        Sensor sensor = sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
-        if (sensor != null) sensors.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI);
+        if (owners.add(owner) && owners.size()==1 && enabled) start();
     }
     void disable(Context owner) {
-        if (owners.remove(owner) && owners.isEmpty() && sensors != null) {
-            sensors.unregisterListener(this);
-            heading = Float.NaN;
+        if (owners.remove(owner) && owners.isEmpty() && enabled) stop();
+    }
+    private void start() {
+        if (sensors!=null) {
+            Sensor sensor=sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
+            if (sensor!=null) sensors.registerListener(this,sensor,SensorManager.SENSOR_DELAY_UI);
         }
+    }
+    private void stop() {
+        if (sensors!=null) sensors.unregisterListener(this);
+        heading=Float.NaN;
     }
     void location(Location fix) {
         if (fieldOrigin != null && fieldOrigin.distanceTo(fix) < 5000

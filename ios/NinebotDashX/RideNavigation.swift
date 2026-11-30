@@ -6,6 +6,7 @@ import Security
 import SwiftUI
 
 @MainActor final class RideNavigation: ObservableObject {
+    @Published private(set) var enabled = UserDefaults.standard.object(forKey: "nav.enabled") as? Bool ?? true
     @Published var message = ""
     @Published var places = [RidePlace]()
     @Published private(set) var recent = [RidePlace]()
@@ -33,7 +34,7 @@ import SwiftUI
     func updateCompass(_ degrees: Double) {
         compass = degrees
         compassAt = Date()
-        if car && headingUp && cruiseMapVisible, let fix = rawFix { updateCruise(fix) }
+        if enabled && car && headingUp && cruiseMapVisible, let fix = rawFix { updateCruise(fix) }
     }
     private var cameraHeading: Double { headingUp ? travelHeading ?? 0 : 0 }
     private var snapshotHeading: Double = 0
@@ -61,8 +62,21 @@ import SwiftUI
     private var cruiseRequestTime = Date.distantPast
     private(set) var cruiseFailed = false
 
+    func setEnabled(_ value: Bool) {
+        guard enabled != value else { return }
+        enabled = value
+        UserDefaults.standard.set(value, forKey: "nav.enabled")
+        if !value {
+            cruiseMapVisible = false
+            resetSearch()
+            stop()
+            frame.accuracy = rawFix?.horizontalAccuracy
+            resetCruiseMap()
+        }
+    }
+
     func setMode(_ value: Int) {
-        guard value != mode else { return }
+        guard enabled, value != mode else { return }
         resetSearch()
         if destination != nil || routeTask != nil || car { stop() }
         car = value == 2
@@ -85,7 +99,7 @@ import SwiftUI
     }
 
     private func updateCruise(_ fix: CLLocation) {
-        guard abs(fix.timestamp.timeIntervalSinceNow) < 30 else { return }
+        guard enabled, abs(fix.timestamp.timeIntervalSinceNow) < 30 else { return }
         guard cruiser == nil,
               Date().timeIntervalSince(cruiseRequestTime) >= (cruiseFailed ? 30 : 4) else { return }
         if let origin = cruiseOrigin, origin.distance(from: fix) < 55 {
@@ -166,7 +180,7 @@ import SwiftUI
         if let d = UserDefaults.standard.data(forKey:provider.history) { recent = (try? JSONDecoder().decode([RidePlace].self,from:d)) ?? [] }
     }
     func select(_ value: NavigationProvider) {
-        guard provider != value, !verifying else { return }
+        guard enabled, provider != value, !verifying else { return }
         resetSearch(); if !car { stop() }
         provider = value; UserDefaults.standard.set(value.rawValue,forKey:"nav.provider")
         keyStatus = ""; loadProfile(); lastReroute = .distantPast
@@ -183,19 +197,20 @@ import SwiftUI
         recent = []; UserDefaults.standard.removeObject(forKey: provider.history)
     }
     func resetSearch() {
-        searchTask?.cancel(); places = []; message = ""
+        searchTask?.cancel(); searchTask = nil; places = []; message = ""
     }
     @Published private(set) var verifying = false
     @Published private(set) var keyStatus = ""
     func verifyAndSave(_ value: String) async -> Bool {
         let trimmed = value.trimmingCharacters(in:.whitespacesAndNewlines)
-        guard !car, !trimmed.isEmpty, !verifying else { return false }
+        guard enabled, !car, !trimmed.isEmpty, !verifying else { return false }
         verifying = true; keyStatus = "正在验证 Key…"
         defer { verifying = false }
         do {
             _ = try await json(provider.search("地铁站", near:nil, city:"北京"), using:trimmed)
             try Task.checkCancellation()
         } catch { keyStatus = Self.failure(error); return false }
+        guard enabled else { return false }
         let data = Data(trimmed.utf8)
         var q: [String:Any] = keyItem
         var result = SecItemUpdate(q as CFDictionary,[kSecValueData:data] as CFDictionary)
@@ -238,6 +253,7 @@ import SwiftUI
         return try source.json(bytes)
     }
     func search(_ keyword: String, city: String = "") {
+        guard enabled else { return }
         searchTask?.cancel(); places = []
         let text = keyword.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !text.isEmpty else { return }
@@ -253,6 +269,7 @@ import SwiftUI
     }
     private static func failure(_ e: Error) -> String { (e as? RideNavigationError)?.errorDescription ?? "无法连接地图服务，请检查手机互联网连接" }
     func start(_ place: RidePlace) {
+        guard enabled else { return }
         guard !car, let origin = latest, Date().timeIntervalSince(lastFix)<15 else { message = "正在等待手机的精确定位，请到开阔处重试"; return }
         plan(to:place,from:origin,bicycle:bike,recalculating:false)
     }
@@ -285,8 +302,10 @@ import SwiftUI
         latest = p; lastFix = fix.timestamp
         rawFix = fix
         if fix.speed >= 1.2 && fix.course >= 0 && (0..<45).contains(fix.courseAccuracy) { lastCourse = fix.course }
+        frame.accuracy = fix.horizontalAccuracy
+        guard enabled else { return }
         if car && cruiseMapVisible { updateCruise(fix) }
-        frame.accuracy = fix.horizontalAccuracy; frame.bicycle = bike
+        frame.bicycle = bike
         if route == nil {
             frame.center = p
             if fix.course >= 0 { frame.bearing = fix.course * .pi / 180 }
@@ -339,7 +358,7 @@ import SwiftUI
         return mapContext.createCGImage(dark,from:image.extent).map { UIImage(cgImage:$0) }
     }
     private func updateMap() {
-        guard !car, hasKey, latest != nil, frame.active || cruiseMapVisible,
+        guard enabled, !car, hasKey, latest != nil, frame.active || cruiseMapVisible,
               streets && !(simple && frame.active), !frame.arrived, mapTask == nil,
               Date().timeIntervalSince(lastMap) > (tileUnavailable ? 30 : 12) else { return }
         let center = frame.center

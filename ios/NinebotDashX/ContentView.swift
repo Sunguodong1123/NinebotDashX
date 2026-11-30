@@ -22,7 +22,8 @@ struct ContentView: View {
                     streamControlCard
                     NavigationHomeCard(nav: controller.rideNavigation,
                                        nativeCar: controller.rideNavigation.car && controller.localCarPlayActive,
-                                       sharedStatus: controller.localCarPlayActive ? controller.localCarPlayStatus : nil) { showNavigation = true }
+                                       sharedStatus: controller.localCarPlayActive ? controller.localCarPlayStatus : nil,
+                                       setEnabled: controller.setNavigationEnabled) { showNavigation = true }
                     vehicleCard
                     themeCard
                     StockReadout(state: controller.stockUI) { batteryCard(stock: $0) }
@@ -33,6 +34,9 @@ struct ContentView: View {
             .onChange(of: showSettings || showPairing || showBMS || showNavigation) { covered in
                 controller.previewCovered = covered
                 if !covered { controller.renderPreviewNow() }
+            }
+            .onReceive(controller.rideNavigation.$enabled) { enabled in
+                if !enabled { showNavigation = false }
             }
             .task(id: scene) { if scene == .active { await updateNotice.check() } }
             .toolbar(.hidden,for:.navigationBar)
@@ -341,10 +345,19 @@ private struct NavigationHomeCard: View {
     @ObservedObject var nav: RideNavigation
     let nativeCar: Bool
     let sharedStatus: String?
+    let setEnabled: (Bool) -> Void
     let open: () -> Void
+
     var body: some View {
-        let active = nav.destination != nil
         VStack(alignment:.leading,spacing:9) {
+            Toggle("启用导航", isOn: Binding(get: { nav.enabled }, set: setEnabled))
+            if nav.enabled { details }
+        }.homeTile()
+    }
+
+    private var details: some View {
+        let active = nav.destination != nil
+        return VStack(alignment:.leading,spacing:9) {
             HStack(spacing:9) {
                 Circle().fill(active ? homeCyan : nav.car || nav.hasKey ? .green : .gray).frame(width:10,height:10)
                 VStack(alignment:.leading,spacing:2) {
@@ -363,6 +376,6 @@ private struct NavigationHomeCard: View {
                         .background(Capsule().fill(.red.opacity(0.18)))
                 }.buttonStyle(.plain)
             }
-        }.homeTile()
+        }
     }
 }

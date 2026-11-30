@@ -44,12 +44,13 @@ struct GuidanceFrame {
 }
 
 extension RidePanel {
-    func navigationHUD(_ guidance: GuidanceFrame?) {
+    func navigationHUD(_ guidance: GuidanceFrame?, showsNavigation: Bool) {
         let f = guidance ?? GuidanceFrame()
         c.background(.black,tintOpacity:0.78)
-        if f.car {
-            drawCarMap(f)
-        } else { navMap(f) }
+        if showsNavigation {
+            if f.car { drawCarMap(f) }
+            else { navMap(f) }
+        }
         for (x,sign): (CGFloat,CGFloat) in [(257,1),(591,-1)] {
             let y = 236 - 150*fraction
             stroke([(x,84),(x,236)],rgb(0x26303c),3)

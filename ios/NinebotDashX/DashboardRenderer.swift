@@ -50,6 +50,7 @@ final class DashboardRenderer: @unchecked Sendable {
     @discardableResult
     func render(snapshot: TelemetrySnapshot, theme: DashboardTheme, into pixelBuffer: CVPixelBuffer,
                 wallpaper: UIImage? = nil, style: ThemeStyle = ThemeStyle(), guidance: GuidanceFrame? = nil,
+                showsNavigation: Bool = true,
                 enhanceClusterIcons: Bool = false, capturePreview: ((UIImage?) -> Void)? = nil) -> Bool {
         guard CVPixelBufferLockBaseAddress(pixelBuffer, []) == kCVReturnSuccess else { return false }
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
@@ -68,7 +69,7 @@ final class DashboardRenderer: @unchecked Sendable {
         let canvas = DashCanvas(ctx: ctx, size: CGSize(width: Self.width, height: Self.height), wallpaper: wallpaper)
         canvas.guidance = guidance
         canvas.themeStyle = style
-        theme.draw(on: canvas, snapshot: snapshot)
+        theme.draw(on: canvas, snapshot: snapshot, showsNavigation: showsNavigation)
         capturePreview?(image(from: pixelBuffer, base: base))
         if enhanceClusterIcons {
             lightIconArea(ctx, centerX: 96, radiusX: 80)
@@ -114,7 +115,9 @@ final class DashboardRenderer: @unchecked Sendable {
     }
 
     /// Preview image for the phone UI (rendered independently at lower cadence).
-    func renderPreviewImage(snapshot: TelemetrySnapshot, theme: DashboardTheme, wallpaper: UIImage? = nil, style: ThemeStyle = ThemeStyle(), guidance: GuidanceFrame? = nil) -> UIImage? {
+    func renderPreviewImage(snapshot: TelemetrySnapshot, theme: DashboardTheme, wallpaper: UIImage? = nil,
+                            style: ThemeStyle = ThemeStyle(), guidance: GuidanceFrame? = nil,
+                            showsNavigation: Bool = true) -> UIImage? {
         let size = CGSize(width: Self.width, height: Self.height)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -123,7 +126,7 @@ final class DashboardRenderer: @unchecked Sendable {
             let canvas = DashCanvas(ctx: ctx.cgContext, size: size, wallpaper: wallpaper)
             canvas.guidance = guidance
             canvas.themeStyle = style
-            theme.draw(on: canvas, snapshot: snapshot)
+            theme.draw(on: canvas, snapshot: snapshot, showsNavigation: showsNavigation)
         }
         return image
     }

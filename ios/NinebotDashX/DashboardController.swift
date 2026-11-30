@@ -203,7 +203,7 @@ final class DashboardController: ObservableObject {
         fusion.onHeading = { [weak self] degrees in self?.rideNavigation.updateCompass(degrees) }
         fusion.onLocation = { [weak self] fix in
             guard let self else { return }
-            self.rideNavigation.cruiseMapVisible = self.theme == .navHUD && !self.localCarPlayActive && (self.rideNavigation.car || !self.demoMode)
+            self.rideNavigation.cruiseMapVisible = self.rideNavigation.enabled && self.theme == .navHUD && !self.localCarPlayActive && (self.rideNavigation.car || !self.demoMode)
             self.rideNavigation.locate(fix)
         }
         rideNavigation.onActive = { [weak self] active in
@@ -212,7 +212,7 @@ final class DashboardController: ObservableObject {
                 if self.beforeNavigation == nil { self.beforeNavigation = self.theme }
                 self.theme = .navHUD
             } else {
-                if self.theme == .navHUD, let previous = self.beforeNavigation { self.theme = previous }
+                if self.rideNavigation.enabled, self.theme == .navHUD, let previous = self.beforeNavigation { self.theme = previous }
                 self.beforeNavigation = nil
             }
             self.renderPreviewNow()
@@ -301,14 +301,14 @@ final class DashboardController: ObservableObject {
     // MARK: streaming control — carwithin-style: BLE first, navi on, then stream
 
     func openCarDestination(_ url: URL, completion: @escaping (Bool) -> Void) {
-        guard localCarPlayActive else { completion(false); return }
+        guard rideNavigation.enabled, localCarPlayActive else { completion(false); return }
         UIApplication.shared.open(url, options: [:]) { opened in
             completion(opened)
         }
     }
 
     func startLocalCarPlay(ssid: String, password: String) {
-        guard rideNavigation.car, !localCarPlayActive else { return }
+        guard rideNavigation.enabled, rideNavigation.car, !localCarPlayActive else { return }
         guard !ssid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               (try? AccessoryMessages.WiFi(ssid: ssid, password: password)) != nil else {
             localCarPlayStatus = "请输入有效的 Wi-Fi 名称。密码需要 8–63 字节，开放网络可留空。"
@@ -422,16 +422,23 @@ final class DashboardController: ObservableObject {
         localCarPlayActive = false
         nativeMapFrames?.stop()
         nativeMapFrames = nil
-        rideNavigation.cruiseMapVisible = theme == .navHUD && (rideNavigation.car || !demoMode)
+        rideNavigation.cruiseMapVisible = rideNavigation.enabled && theme == .navHUD && (rideNavigation.car || !demoMode)
         localCarPlayStatus = ""
         previewEpoch &+= 1
         renderPreviewNow()
     }
 
     func selectNavigationMode(_ mode: Int) {
-        guard mode != rideNavigation.mode else { return }
+        guard rideNavigation.enabled, mode != rideNavigation.mode else { return }
         stopLocalCarPlay()
         rideNavigation.setMode(mode)
+    }
+
+    func setNavigationEnabled(_ enabled: Bool) {
+        guard rideNavigation.enabled != enabled else { return }
+        rideNavigation.setEnabled(enabled)
+        if !enabled && localCarPlayActive { stopLocalCarPlay() }
+        renderPreviewNow()
     }
 
     func startStreaming() {
@@ -693,10 +700,9 @@ final class DashboardController: ObservableObject {
         if wantsPreview { lastPreviewAt = uptime }
         let theme = self.theme, s = snapshot, session = udpSession, epoch = previewEpoch
         let wallpaper = wallpaperFrame(at: uptime), style = styles[theme.rawValue] ?? ThemeStyle()
-        var guidance: GuidanceFrame
-        if theme != .navHUD {
-            guidance = GuidanceFrame()
-        } else if rideNavigation.car {
+        let showsNavigation = rideNavigation.enabled
+        var guidance = theme == .navHUD ? rideNavigation.frame : GuidanceFrame()
+        if theme == .navHUD && showsNavigation && rideNavigation.car {
             if let nativeMapFrames {
                 let video = nativeMapFrames.displayFrame()
                 guidance = rideNavigation.carFrame(liveVideo: true, image: video.image)
@@ -709,10 +715,8 @@ final class DashboardController: ObservableObject {
             } else {
                 guidance = rideNavigation.carFrame(liveVideo: false, image: nil)
             }
-        } else if rideNavigation.destination == nil && s.isSimulated {
+        } else if theme == .navHUD && showsNavigation && rideNavigation.destination == nil && s.isSimulated {
             guidance = .preview(mode: rideNavigation.mapMode, elapsed: s.tripDurationSec)
-        } else {
-            guidance = rideNavigation.frame
         }
         guidance.headingUp = rideNavigation.headingUp
         guidance.travelHeading = s.isSimulated && !rideNavigation.car ? s.headingDegrees : rideNavigation.travelHeading
@@ -724,10 +728,12 @@ final class DashboardController: ObservableObject {
                 let capture: ((UIImage?) -> Void)? = wantsPreview ? { image = $0 } : nil
                 if video, let next = renderer.makePixelBuffer(),
                    renderer.render(snapshot: s, theme: theme, into: next, wallpaper: wallpaper, style: style,
-                                   guidance: guidance, enhanceClusterIcons: enhanceIcons, capturePreview: capture) {
+                                   guidance: guidance, showsNavigation: showsNavigation,
+                                   enhanceClusterIcons: enhanceIcons, capturePreview: capture) {
                     buffer = next
                 } else if wantsPreview {
-                    image = renderer.renderPreviewImage(snapshot: s, theme: theme, wallpaper: wallpaper, style: style, guidance: guidance)
+                    image = renderer.renderPreviewImage(snapshot: s, theme: theme, wallpaper: wallpaper, style: style,
+                                                        guidance: guidance, showsNavigation: showsNavigation)
                 }
                 let completed = (buffer, image)
                 DispatchQueue.main.async { [weak self] in

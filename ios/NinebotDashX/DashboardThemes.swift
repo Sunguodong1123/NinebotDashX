@@ -21,10 +21,10 @@ enum DashboardTheme: String, CaseIterable, Identifiable {
     var title: String { labels.0 }
     var subtitle: String { labels.1 }
 
-    func draw(on canvas: DashCanvas, snapshot: TelemetrySnapshot) {
+    func draw(on canvas: DashCanvas, snapshot: TelemetrySnapshot, showsNavigation: Bool = true) {
         let p = RidePanel(c: canvas, s: snapshot)
         switch self {
-        case .navHUD: p.navigationHUD(canvas.guidance)
+        case .navHUD: p.navigationHUD(canvas.guidance, showsNavigation: showsNavigation)
         case .sport: p.neon()
         case .trackpro: p.track()
         case .daylight: p.daylight()

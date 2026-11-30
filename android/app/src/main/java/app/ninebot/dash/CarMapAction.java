@@ -14,6 +14,7 @@ final class CarMapAction {
     private String routeUri;
     String draft = "";
     private boolean requesting, launching, startingService;
+    private int sharingGeneration;
     private long deadline;
 
     CarMapAction(MainActivity host) {
@@ -23,6 +24,7 @@ final class CarMapAction {
     void restore(Bundle state) {
         if (state == null) return;
         draft = state.getString("carDestinationDraft", "");
+        if (!RideNavigation.get(host).enabled()) return;
         routeUri = state.getString("carRouteUri");
         target = state.getString("carMapTarget");
         requesting = state.getBoolean("carMapConsent");
@@ -40,15 +42,12 @@ final class CarMapAction {
     void choose() { choose("", false); }
 
     void choose(String destination, boolean phoneOnly) {
+        RideNavigation nav = RideNavigation.get(host);
+        if (!nav.enabled()) return;
         if (busy()) {
-            target = null;
-            startingService = false;
-            requesting = false;
-            launching = false;
-            PhoneMapService.end(host);
+            cancel();
             return;
         }
-        RideNavigation nav = RideNavigation.get(host);
         if (!nav.car()) return;
         String selected = PACKAGES[nav.provider==NavigationProvider.BAIDU?1:0];
         String link = null;
@@ -69,8 +68,9 @@ final class CarMapAction {
             catch (RuntimeException e) { host.toast("无法打开地图"); }
             return;
         }
+        final int generation = ++sharingGeneration;
         host.connectForCarMap(() -> {
-            if (!nav.car()) return;
+            if (generation != sharingGeneration || !nav.enabled() || !nav.car()) return;
             nav.prefs.edit().putInt("theme",RideNavigation.THEME).apply();
             target = selected;
             routeUri = selectedUri;
@@ -78,12 +78,23 @@ final class CarMapAction {
             update();
         });
     }
+    void cancel() {
+        sharingGeneration++;
+        target = null;
+        routeUri = null;
+        startingService = false;
+        requesting = false;
+        launching = false;
+        status = "";
+        PhoneMapService.end(host);
+    }
     private Intent mapIntent(String app, String link) {
         return link == null ? host.getPackageManager().getLaunchIntentForPackage(app) :
                 new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link)).setPackage(app);
     }
 
     void update() {
+        if (!RideNavigation.get(host).enabled()) return;
         String label = "自由巡航";
         if (target != null && !requesting && !launching) {
             if (SystemClock.elapsedRealtime() > deadline) {
@@ -104,21 +115,24 @@ final class CarMapAction {
 
     void result(int code, Intent grant) {
         final String selected = target, link = routeUri;
+        boolean wasRequesting = requesting;
         routeUri = null;
         target = null;
         requesting = false;
-        if (code != Activity.RESULT_OK || grant == null || selected == null) return;
+        if (!wasRequesting || !RideNavigation.get(host).enabled() ||
+                code != Activity.RESULT_OK || grant == null || selected == null) return;
+        final int generation = sharingGeneration;
         startingService = true;
         ResultReceiver reply = new ResultReceiver(new Handler(Looper.getMainLooper())) {
             @Override protected void onReceiveResult(int result, Bundle details) {
-                if (!startingService) return;
+                if (generation != sharingGeneration || !startingService) return;
                 startingService = false;
                 if (result != Activity.RESULT_OK) {
                     if (!host.isDestroyed()) host.toast(details == null ? "共享启动失败" : details.getString("error", "共享启动失败"));
                     return;
                 }
                 RideNavigation nav=RideNavigation.get(host);
-                Intent map = nav.car()?mapIntent(selected,link):null;
+                Intent map = nav.enabled()&&nav.car()?mapIntent(selected,link):null;
                 if (host.isFinishing() || host.isDestroyed() || map == null || !PhoneMapService.sharing() || !RideService.active) {
                     PhoneMapService.end(host); return;
                 }

@@ -23,8 +23,29 @@ public final class MainActivity extends Activity {
     private Button navAction,endNav;
     private Button[] themeButtons;
     private int selectedTheme=-1;
-    void startNavigationLocation(){check(false,()->{wantsNavigationGPS=true;startNavigationGPS();});}
-    private void openNavigation(){new NavigationDialog(this);if((RideNavigation.get(this).hasKey()||RideNavigation.get(this).car()))startNavigationLocation();}
+    void startNavigationLocation(){
+        RideNavigation nav=RideNavigation.get(this);
+        if(!nav.enabled())return;
+        check(false,()->{if(nav.enabled()){wantsNavigationGPS=true;startNavigationGPS();}});
+    }
+    private void openNavigation(){
+        RideNavigation nav=RideNavigation.get(this);
+        if(!nav.enabled())return;
+        new NavigationDialog(this);
+        if(nav.hasKey()||nav.car())startNavigationLocation();
+    }
+    private void setNavigationEnabled(boolean enabled){
+        RideNavigation nav=RideNavigation.get(this);
+        nav.setEnabled(enabled);
+        cruisePage.active=enabled&&visible;
+        if(!enabled)carMap.cancel();
+        else if(prefs.getInt("theme",3)==RideNavigation.THEME){
+            wantsNavigationGPS=true;
+            startNavigationGPS();
+        }
+        updateNav();
+        preview.requestFrame();
+    }
     private android.graphics.drawable.GradientDrawable rounded(int color,int radius){
         android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;
     }
@@ -33,7 +54,16 @@ public final class MainActivity extends Activity {
         root.setBackground(rounded(0xff161b25,18));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(16);page.addView(root,lp);
     }
     private void updateNav(){
-        RideNavigation nav=RideNavigation.get(this);boolean active=nav.destination!=null;
+        RideNavigation nav=RideNavigation.get(this);
+        boolean enabled=nav.enabled();
+        navTitle.setVisibility(enabled?View.VISIBLE:View.GONE);
+        navLine.setVisibility(enabled?View.VISIBLE:View.GONE);
+        navAction.setVisibility(enabled?View.VISIBLE:View.GONE);
+        if(!enabled){
+            endNav.setVisibility(View.GONE);
+            return;
+        }
+        boolean active=nav.destination!=null;
         String summary=nav.car()?"自由巡航 · "+nav.basemapDescription():active?"目的地："+nav.destination.optString("name")+"\n"+nav.summary():nav.hasKey()?"已就绪 · 点击搜索目的地开始骑行导航":"未配置"+nav.provider.label+" "+nav.provider.credential+" · 点击配置";
         String title=nav.car()?nav.provider.label+"汽车导航　汽车":nav.provider.label+"骑行导航　"+(nav.prefs.getBoolean("nav.bike",false)?"自行车":"电动车");
         if(nav.car() && carMap!=null && carMap.busy()) summary=carMap.status();
@@ -118,9 +148,12 @@ public final class MainActivity extends Activity {
                 new AlertDialog.Builder(this).setTitle("选择投屏方式").setItems(new String[]{"配对自己的九号车辆","已用九号出行开启投屏，直接连仪表 Wi-Fi"},(d,i)->{if(i==0)choose();else checkProjection(false,()->launch(false,"",""));}).show();
             }else checkProjection(true,()->launch(false,address,prefs.getString("name","")));
         });start.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff43c8e9));start.setTextColor(0xff061420);
-        card();navTitle=label("骑行导航",17);navLine=label("",13);navAction=button("设目的地",v->openNavigation());
-        endNav=button("结束导航",v->RideNavigation.get(this).stop());endNav.setTextColor(0xffff6068);updateNav();
+        card();navTitle=label("导航",17);
+        option("启用导航",RideNavigation.ENABLED_KEY,true).setOnCheckedChangeListener((b,on)->setNavigationEnabled(on));
+        navLine=label("",13);navAction=button("设目的地",v->openNavigation());
+        endNav=button("结束导航",v->RideNavigation.get(this).stop());endNav.setTextColor(0xffff6068);
         carMap=new CarMapAction(this);carMap.restore(state);
+        updateNav();
         card();label("九号蓝牙连接",18);chosen=label("",14);button("连接 / 管理配对车辆",v->choose());
         button("连接仪表 Wi-Fi",v->startActivity(new Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)));
         wifiMode=button("",v->chooseInstrumentWiFi());
@@ -161,11 +194,17 @@ public final class MainActivity extends Activity {
         public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int i,long id){cb.select(i);}
     };}
     void connectForCarMap(Runnable ready) {
+        RideNavigation nav=RideNavigation.get(this);
+        if (!nav.enabled()) return;
         if (RideService.pairing) { toast("请先完成车辆配对"); return; }
         if (RideService.active) { ready.run(); return; }
         String address = prefs.getString("address","");
         if (address.isEmpty()) { toast("请先在「九号蓝牙连接」配对车辆"); return; }
-        checkProjection(true, () -> { launch(false, address, prefs.getString("name","")); ready.run(); });
+        checkProjection(true, () -> {
+            if(!nav.enabled())return;
+            launch(false, address, prefs.getString("name",""));
+            ready.run();
+        });
     }
 
     @Override protected void onStart() { super.onStart(); if (carMap != null) carMap.returned(); }
@@ -252,7 +291,7 @@ public final class MainActivity extends Activity {
         catch(SecurityException e){toast("无法保存此图片的读取权限");}}
     protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("wallTheme",wallTheme);carMap.save(out);}
     void toast(String text){Toast.makeText(this,text,Toast.LENGTH_LONG).show();}
-    protected void onResume(){super.onResume();visible=true;cruisePage.active=true;updateBanner.check();wantsNavigationGPS|=RideNavigation.get(this).destination!=null || prefs.getInt("theme",3)==RideNavigation.THEME;startNavigationGPS();ui.post(tick);}
+    protected void onResume(){super.onResume();visible=true;RideNavigation nav=RideNavigation.get(this);cruisePage.active=nav.enabled();updateBanner.check();wantsNavigationGPS|=nav.destination!=null || prefs.getInt("theme",3)==RideNavigation.THEME;startNavigationGPS();ui.post(tick);}
     protected void onPause(){super.onPause();visible=false;cruisePage.active=false;RideNavigation.get(this).compass.disable(this);getSystemService(LocationManager.class).removeUpdates(navigationGPS);ui.removeCallbacks(tick);}
     protected void onDestroy(){
         if (RideNavigation.get(this).webPage == cruisePage) RideNavigation.get(this).webPage = null;

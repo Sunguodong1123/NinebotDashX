@@ -60,9 +60,11 @@ final class NavigationHUD {
         text(c,unit,left+(nw+gap)*scale,y+.55f*h,uw*scale,.43f*h,DIM,0,true);
     }
     void draw(Canvas c,Ride r,RideNavigation nav){
-        RideNavigation.Frame f=nav.frame;
-        if(r.demo&&!f.active)f=RideNavigation.demo();
-        if(nav.car()) drawCarMap(c,nav,r); else drawMap(c,f,r,nav);
+        if(nav.enabled()){
+            RideNavigation.Frame f=nav.frame;
+            if(r.demo&&!f.active)f=RideNavigation.demo();
+            if(nav.car()) drawCarMap(c,nav,r); else drawMap(c,f,r,nav);
+        }
         float fraction=(float)Math.max(0,Math.min(1,r.speed/Math.max(1,r.limit))),cy=236-150*fraction;
         for(int sign:new int[]{1,-1}){
             int x=424-167*sign;

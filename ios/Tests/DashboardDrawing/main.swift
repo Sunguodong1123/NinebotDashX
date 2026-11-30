@@ -47,8 +47,9 @@ DispatchQueue.global(qos: .userInitiated).async {
     precondition(viewport == CGRect(x: 12, y: 49, width: 218, height: 216))
     var car = GuidanceFrame()
     car.car = true
-    func preview(_ frame: GuidanceFrame) -> CGImage {
-        renderer.renderPreviewImage(snapshot: snapshot, theme: .navHUD, guidance: frame)!.cgImage!
+    func preview(_ frame: GuidanceFrame, showsNavigation: Bool = true) -> CGImage {
+        renderer.renderPreviewImage(snapshot: snapshot, theme: .navHUD,
+                                    guidance: frame, showsNavigation: showsNavigation)!.cgImage!
     }
     let ordinary = preview(GuidanceFrame())
     let modes = NavigationMapMode.allCases.map { preview(.preview(mode: $0, elapsed: 10)) }
@@ -171,6 +172,23 @@ DispatchQueue.global(qos: .userInitiated).async {
     for area in outside {
         precondition(pixels(phone.cropping(to: area)!) == pixels(ordinary.cropping(to: area)!))
     }
+    for frame in [GuidanceFrame(), .preview(mode: .simple), live] {
+        let enabledPreview = preview(frame)
+        let disabledPreview = preview(frame, showsNavigation: false)
+        let hidden = pixels(disabledPreview.cropping(to: viewport)!)
+        precondition(pixels(enabledPreview.cropping(to: viewport)!) != hidden)
+        precondition(stride(from: 0, to: hidden.count, by: 4).allSatisfy { index in
+            hidden[index..<(index + 3)].allSatisfy { $0 == 0 }
+        })
+        precondition(renderer.render(snapshot: snapshot, theme: .navHUD, into: composed!,
+                                     guidance: frame, showsNavigation: false))
+        let disabledProjection = renderer.previewFrame(from: composed!)!.cgImage!
+        precondition(pixels(disabledProjection.cropping(to: viewport)!) == hidden)
+        for area in outside {
+            precondition(pixels(disabledPreview.cropping(to: area)!) == pixels(enabledPreview.cropping(to: area)!))
+        }
+    }
+    print("PASS turning navigation off clears the map panel in preview and projection")
     for theme in DashboardTheme.allCases where theme != .navHUD {
         let baseline = renderer.renderPreviewImage(snapshot: snapshot, theme: theme)!.cgImage!
         let withCarPlay = renderer.renderPreviewImage(snapshot: snapshot, theme: theme, guidance: live)!.cgImage!
