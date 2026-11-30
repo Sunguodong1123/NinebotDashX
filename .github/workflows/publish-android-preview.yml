@@ -21,7 +21,7 @@ jobs:
         run: |
           classes=$(mktemp -d)
           src=app/src/main/java/app/ninebot/dash
-          javac -encoding UTF-8 -d "$classes" "$src"/{Ride,OwnerSession,Avc,NinebotProtocol}.java tests/Regression.java
+          javac -encoding UTF-8 -d "$classes" "$src"/{Ride,DashboardStatusTheme,OwnerSession,Avc,NinebotProtocol}.java tests/Regression.java
           java -cp "$classes" app.ninebot.dash.Regression
       - name: Build Android preview
         working-directory: android

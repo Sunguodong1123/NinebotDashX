@@ -21,6 +21,23 @@ enum DashboardTheme: String, CaseIterable, Identifiable {
     var title: String { labels.0 }
     var subtitle: String { labels.1 }
 
+    var tireReadingsFrame: CGRect {
+        let slot: (x: CGFloat, y: CGFloat, width: CGFloat)
+        switch self {
+        case .sport: slot = (338, 432, 156)
+        case .navHUD: slot = (346, 432, 156)
+        case .trackpro: slot = (437, 287, 156)
+        case .daylight: slot = (635, 419, 156)
+        case .bmwSport: slot = (240, 248, 156)
+        case .hyperdrive: slot = (180, 431, 156)
+        case .firefly: slot = (34, 379, 156)
+        case .blade: slot = (641, 427, 156)
+        case .kinetik: slot = (245, 420, 156)
+        case .virtualCockpit: slot = (150, 437, 126)
+        }
+        return CGRect(x: slot.x, y: slot.y, width: slot.width, height: 30)
+    }
+
     func draw(on canvas: DashCanvas, snapshot: TelemetrySnapshot, showsNavigation: Bool = true) {
         let p = RidePanel(c: canvas, s: snapshot)
         switch self {
@@ -37,6 +54,9 @@ enum DashboardTheme: String, CaseIterable, Identifiable {
         }
         if let progress = snapshot.speedEffects.recordProgress {
             p.drawRecordSweep(for: self, progress: progress)
+        }
+        if snapshot.stockVehicle.tires.hasSamples {
+            p.drawTireReadings(in: tireReadingsFrame, light: self == .daylight)
         }
     }
 }
@@ -178,6 +198,32 @@ struct RidePanel {
     func formatPower(_ p: Double) -> String {
         let text = MotorPowerGauge.display(p)
         return text.number+" "+text.unit
+    }
+
+    fileprivate func drawTireReadings(in frame: CGRect, light: Bool) {
+        let tires = s.stockVehicle.tires
+        let pressureInk = light ? rgb(0x101521) : rgb(0xe8f0fa)
+        let temperatureInk = light ? rgb(0x435065) : muted
+        let ctx = c.ctx
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.clip(to: frame)
+        if c.wallpaper != nil {
+            let shadow = (light ? UIColor.white : .black).withAlphaComponent(0.85)
+            ctx.setShadow(offset: .zero, blur: 2, color: shadow.cgColor)
+        }
+        let wheels = [("F", tires.frontPressureBar, tires.frontTemperatureC),
+                      ("R", tires.rearPressureBar, tires.rearTemperatureC)]
+        let halfWidth = frame.width / 2
+        let groupWidth = min(64, halfWidth - 4)
+        for (index, (label, pressure, temperature)) in wheels.enumerated() {
+            let x = frame.minX + CGFloat(index) * halfWidth + (halfWidth - groupWidth) / 2
+            let pressureText = pressure.map { String(format: "%.1f bar", $0) } ?? "— bar"
+            let temperatureText = temperature.map { String(format: "%.0f°C", $0) } ?? "—°C"
+            type(label, x, frame.midY - 5, 12, 11, pressureInk, .center, weight: .bold)
+            type(pressureText, x + 16, frame.minY + 4, groupWidth - 16, 10.5, pressureInk, weight: .semibold)
+            type(temperatureText, x + 16, frame.minY + 17, groupWidth - 16, 9.5, temperatureInk, weight: .medium)
+        }
     }
 
     // Place glyph ink within the design-space rectangle. This keeps the km/h unit

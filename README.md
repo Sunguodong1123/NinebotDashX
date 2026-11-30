@@ -1,10 +1,12 @@
 # NinebotDashX
 
-把骑行仪表投到九号电动自行车的五寸车机。手机端可以先用模拟骑行预览主题。iOS 版为 **2.9.4（构建 62）**，安卓测试版为 **0.4.8**。
+把骑行仪表投到九号电动自行车的五寸车机。iOS 版为 **2.9.4（构建 67）**，安卓测试版为 **0.4.9**。
 
 [下载最新版 IPA 和 APK](https://github.com/huajiaoshu520/NinebotDashX/releases/latest)
 
 首页会检查 GitHub 新版本。更新卡片显示已安装版本和可下载版本，点「前往下载」打开对应 Release。点 × 只隐藏当前这次发布，设置里仍可手动检查。
+
+支持原厂胎压遥测的车辆会在仪表上显示前后轮胎压和胎温。手机普通预览可直接查看标注「胎压示例」的 F／R 数值，读到实测值时优先显示实测。实车投屏时，支持的仪表会根据画面亮度切换原厂状态栏配色。
 
 ## 骑行导航（高德或百度）
 
@@ -59,7 +61,7 @@ python3 tools/make-update-source.py "$ipa" "$apk" --aapt "$ANDROID_HOME/build-to
 | [xmz28/CarWithin](https://github.com/xmz28/CarWithin) | iOS 本机 CarPlay 接收模块改编自 v1.0.6，来源与许可证见 `ios/CarWithinReceiver`。地图视频解码器改编自 v1.0.6 的 `App/TailingH264Decoder.swift`（源自 xmz28/ninebot_pro）。双端工程组织参考；Android 版复用提交 `2ae5355` 的 Five-inch UDP 协议、AVC 封装和 EGL 编码器输入实现（NinebotProtocol、Avc、GpuEncoderSurface）。 |
 | [ZaNgVVB/carwithin](https://github.com/ZaNgVVB/carwithin) | iOS 上游注明的车辆 BLE 配对、认证及 ANT BMS 读取来源。 |
 | [xmz28/ninebot_pro](https://github.com/xmz28/ninebot_pro) | 五寸仪表 UDP 视频分片与心跳协议。 |
-| [shj56166/OpenNinebot](https://github.com/shj56166/OpenNinebot) | 原厂电池和 V2 仪表车速（0x26）只读遥测字段的参考。 |
+| [shj56166/OpenNinebot](https://github.com/shj56166/OpenNinebot) | 原厂电池、胎压胎温和 V2 仪表车速（0x26）的遥测字段参考。 |
 | [lswlc33/maibms](https://github.com/lswlc33/maibms) | ANT BMS 帧结构、校验和字段解析。MIT 声明保留在源文件及 LICENSES 目录。 |
 
 代码采用 [GNU AGPL-3.0-only](COPYING)。第三方角色图层、标识等素材的权利归其各自权利人所有。

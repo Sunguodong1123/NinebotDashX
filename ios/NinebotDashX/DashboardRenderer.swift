@@ -12,21 +12,6 @@ final class DashboardRenderer: @unchecked Sendable {
     private let pixelBufferPool: CVPixelBufferPool?
     private let colorSpace = CGColorSpaceCreateDeviceRGB()
 
-    // The five-inch instrument overlays its own status icons and time after decoding video.
-    private static let statusShade: CGGradient = {
-        let tint = rgb(0x343a42)
-        return CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                          colors: [tint.cgColor, tint.cgColor, tint.withAlphaComponent(0).cgColor] as CFArray,
-                          locations: [0, 0.66, 1])!
-    }()
-
-    private static let iconLight: CGGradient = {
-        let tint = rgb(0x94aab6)
-        let colors = [0.69, 0.54, 0.20, 0.0].map { tint.withAlphaComponent($0).cgColor }
-        return CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray,
-                          locations: [0, 0.48, 0.78, 1])!
-    }()
-
     init() {
         let attrs: [String: Any] = [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
@@ -46,12 +31,12 @@ final class DashboardRenderer: @unchecked Sendable {
         return status == kCVReturnSuccess ? buffer : nil
     }
 
-    /// Draw into the supplied video frame. Capture the phone preview before shading the cluster status area.
+    /// Draw into the supplied video frame and optionally copy the phone preview.
     @discardableResult
     func render(snapshot: TelemetrySnapshot, theme: DashboardTheme, into pixelBuffer: CVPixelBuffer,
                 wallpaper: UIImage? = nil, style: ThemeStyle = ThemeStyle(), guidance: GuidanceFrame? = nil,
-                showsNavigation: Bool = true,
-                enhanceClusterIcons: Bool = false, capturePreview: ((UIImage?) -> Void)? = nil) -> Bool {
+                showsNavigation: Bool = true, capturePreview: ((UIImage?) -> Void)? = nil,
+                captureStatusLuminance: ((Int) -> Void)? = nil) -> Bool {
         guard CVPixelBufferLockBaseAddress(pixelBuffer, []) == kCVReturnSuccess else { return false }
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
         guard let base = CVPixelBufferGetBaseAddress(pixelBuffer) else { return false }
@@ -71,29 +56,26 @@ final class DashboardRenderer: @unchecked Sendable {
         canvas.themeStyle = style
         theme.draw(on: canvas, snapshot: snapshot, showsNavigation: showsNavigation)
         capturePreview?(image(from: pixelBuffer, base: base))
-        if enhanceClusterIcons {
-            lightIconArea(ctx, centerX: 96, radiusX: 80)
-            lightIconArea(ctx, centerX: 357, radiusX: 105)
-        } else {
-            ctx.saveGState()
-            ctx.setBlendMode(.darken)
-            ctx.addPath(CGPath(roundedRect: CGRect(x: -9, y: -9, width: 285, height: 57),
-                               cornerWidth: 9, cornerHeight: 9, transform: nil))
-            ctx.clip()
-            ctx.drawLinearGradient(Self.statusShade, start: .zero, end: CGPoint(x: 0, y: 48), options: [])
-            ctx.restoreGState()
-        }
+        captureStatusLuminance?(statusLuminance(base: base, bytesPerRow: bytesPerRow))
         return true
     }
 
-    private func lightIconArea(_ ctx: CGContext, centerX: CGFloat, radiusX: CGFloat) {
-        ctx.saveGState()
-        ctx.setBlendMode(.lighten)
-        ctx.translateBy(x: centerX, y: 12)
-        ctx.scaleBy(x: radiusX, y: 24)
-        ctx.drawRadialGradient(Self.iconLight, startCenter: .zero, startRadius: 0,
-                               endCenter: .zero, endRadius: 1, options: [])
-        ctx.restoreGState()
+    // Sample the video under the physical instrument's status row, using BGRA pixel order.
+    private func statusLuminance(base: UnsafeRawPointer, bytesPerRow: Int) -> Int {
+        var sum = 0
+        var count = 0
+        for y in stride(from: 8, through: 32, by: 8) {
+            let row = base.advanced(by: y * bytesPerRow)
+            for x in stride(from: 20, through: 252, by: 16) {
+                let pixel = row.advanced(by: x * 4)
+                let b = Int(pixel.load(fromByteOffset: 0, as: UInt8.self))
+                let g = Int(pixel.load(fromByteOffset: 1, as: UInt8.self))
+                let r = Int(pixel.load(fromByteOffset: 2, as: UInt8.self))
+                sum += (54 * r + 183 * g + 19 * b) >> 8
+                count += 1
+            }
+        }
+        return sum / count
     }
 
     func previewFrame(from buffer: CVPixelBuffer) -> UIImage? {

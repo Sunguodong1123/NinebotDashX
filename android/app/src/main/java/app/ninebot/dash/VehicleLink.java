@@ -9,8 +9,10 @@ import java.nio.charset.StandardCharsets;
 /** One selected vehicle, one serialized GATT connection and one outstanding telemetry read. */
 final class VehicleLink {
     static final UUID SERVICE=uart(1),WRITE=uart(2),NOTIFY=uart(3),CCCD=UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
+    private static final int TIRE_BOARD=0x04, TIRE_REGISTER=0x8a, TIRE_TIMEOUT=1250;
+    private static final long TIRE_INTERVAL=30_000;
     static UUID uart(int i){return UUID.fromString("6e40000"+i+"-b5a3-f393-e0a9-e50e24dcca9e");}
-    interface Events {void status(String s);void projection(boolean active);void paired();void ended(boolean retry,String why);}
+    interface Events {void status(String s);CastSession.StatusSample statusSample();void projection(boolean active);void paired();void ended(boolean retry,String why);}
     enum Phase {DISCOVER,PREPARE,PAIR,AUTH,OPEN,ACTIVE,STANDBY,CLOSED}
     final Handler h=new Handler(Looper.getMainLooper());
     final Context context;final Ride ride;final Events events;final BluetoothDevice device;final OwnerKeys keys;final boolean pair;
@@ -19,6 +21,9 @@ final class VehicleLink {
     final ArrayDeque<byte[]> queue=new ArrayDeque<>();
     long deadline,nextCommand,writeAt,readAt;int mtu=23,reading=-1,slot;boolean busy,readyForP;
     final long[] next=new long[256];
+    private final DashboardStatusTheme statusTheme=new DashboardStatusTheme();
+    private boolean statusWrite;
+    private int tireMisses;
     static long now(){return SystemClock.elapsedRealtime();}
     VehicleLink(Context c,BluetoothDevice d,String vehicleName,boolean pairing,Ride r,Events e){
         context=c;device=d;events=e;ride=r;pair=pairing;keys=new OwnerKeys(c);
@@ -49,7 +54,11 @@ final class VehicleLink {
             catch(Exception e){end(false,e.getMessage());}
         }
         @Override public void onCharacteristicWrite(BluetoothGatt g,BluetoothGattCharacteristic c,int status){
-            if(g!=gatt)return;busy=false;if(status!=0){end(true,"蓝牙写入失败 "+status);return;}pump();
+            if(g!=gatt)return;
+            boolean optional=statusWrite;
+            statusWrite=false;busy=false;
+            if(status!=0&&!optional){end(true,"蓝牙写入失败 "+status);return;}
+            pump();
         }
         @Override public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c){if(g==gatt&&NOTIFY.equals(c.getUuid()))received(c.getValue());}
         @Override public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] data){if(g==gatt&&NOTIFY.equals(c.getUuid()))received(data);}
@@ -68,9 +77,20 @@ final class VehicleLink {
     }
     private void pump(){
         if(gatt==null||busy||queue.isEmpty())return;
+        if(!writeFrame(queue.remove(),false))end(true,"蓝牙发送队列不可用");
+    }
+    private boolean writeFrame(byte[] bytes,boolean optional){
         write.setWriteType((write.getProperties()&BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE)!=0?BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE:BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
-        write.setValue(queue.remove());busy=true;writeAt=now();
-        if(!gatt.writeCharacteristic(write))end(true,"蓝牙发送队列不可用");
+        write.setValue(bytes);busy=true;statusWrite=optional;writeAt=now();
+        if(gatt.writeCharacteristic(write))return true;
+        busy=false;statusWrite=false;
+        return false;
+    }
+    private void sendStatusTheme(DashboardStatusTheme.Mode mode)throws Exception{
+        // The four-byte payload fits a single ATT write even at the minimum MTU.
+        byte[] frame=crypto.send(DashboardStatusTheme.BOARD,DashboardStatusTheme.COMMAND,DashboardStatusTheme.REGISTER,mode.payload());
+        statusTheme.sent(mode);
+        writeFrame(frame,true);
     }
     private void received(byte[] bytes){
         if(bytes==null||phase==Phase.CLOSED)return;
@@ -85,7 +105,7 @@ final class VehicleLink {
         catch(Exception e){end(false,e.getMessage());}
     }
     private void auth()throws Exception{crypto.setKey(candidate,nonce);phase(Phase.AUTH,8000);send(4,0x5d,0,sn);}
-    private void open()throws Exception{phase(Phase.OPEN,12000);events.status("已认证，等待仪表开启投屏");send(0x23,0x71,0,(byte)1);}
+    private void open()throws Exception{statusTheme.reset();phase(Phase.OPEN,12000);events.status("已认证，等待仪表开启投屏");send(0x23,0x71,0,(byte)1);}
     void wake(){if(phase==Phase.STANDBY){try{open();}catch(Exception e){end(true,e.getMessage());}}}
     private void handle(byte[] b)throws Exception{
         if(b.length<4||(b[1]&255)!=0x3e)return;
@@ -109,11 +129,29 @@ final class VehicleLink {
         }
         if(src==0x23&&cmd==0x71){
             if(phase==Phase.OPEN&&index==0){phase=Phase.ACTIVE;events.projection(true);}
-            else if((phase==Phase.ACTIVE||phase==Phase.OPEN)&&index==255&&data.length==1&&data[0]==0){phase=Phase.STANDBY;events.projection(false);}
+            else if((phase==Phase.ACTIVE||phase==Phase.OPEN)&&index==255&&data.length==1&&data[0]==0){
+                phase=Phase.STANDBY;
+                statusTheme.reset();
+                if(reading==TIRE_REGISTER)reading=-1;
+                ride.clearTires();
+                events.projection(false);
+            }
             else if((phase==Phase.ACTIVE||phase==Phase.OPEN)&&index==0x30)send(0x23,0x71,0x30,(byte)1);
             return;
         }
-        if(phase==Phase.ACTIVE&&src==1&&cmd==4&&index==reading&&now()-readAt<900){
+        long time=now();
+        if(phase==Phase.ACTIVE&&cmd==4&&index==reading&&time-readAt<readTimeout(index)){
+            if(index==TIRE_REGISTER){
+                // rTirePressureRealTimeInfo belongs to the BLE board, not the display's 0x8A field.
+                Ride.TireReadings tires=src==TIRE_BOARD?Ride.TireReadings.decode(data):null;
+                if(tires!=null){
+                    reading=-1;
+                    tireMisses=0;
+                    ride.tireReading(tires,time);
+                }
+                return;
+            }
+            if(src!=1)return;
             boolean precise=context.getSharedPreferences("dash",0).getBoolean("precise",false);
             if((index==0xaf&&!precise)||(index==0x25&&precise)){reading=-1;return;}
             reading=-1;
@@ -126,27 +164,47 @@ final class VehicleLink {
                 if(index==0xbd)ride.reading(index,(short)word,now());else if(word!=65535)ride.reading(index,word*.1,now());}
         }
     }
+    private static int readTimeout(int register){return register==TIRE_REGISTER?TIRE_TIMEOUT:900;}
     private final Runnable tick=new Runnable(){public void run(){
         if(phase==Phase.CLOSED)return;
         long t=now();
         try{
             if(busy&&t-writeAt>4000){end(true,"蓝牙写入超时");return;}
             if(phase!=Phase.ACTIVE&&phase!=Phase.STANDBY&&t>=deadline){end(!pair,"车辆响应超时");return;}
+            CastSession.StatusSample sample=phase==Phase.ACTIVE?events.statusSample():null;
+            if(sample!=null)statusTheme.observe(sample.luminance,sample.sampledAt);
             if(!busy&&queue.isEmpty()){
                 if(phase==Phase.PAIR&&t>=nextCommand){nextCommand=t+2000;send(4,0x5c,0,candidate);}
                 if(phase==Phase.OPEN&&t>=nextCommand){nextCommand=t+2000;send(0x23,0x71,0,(byte)1);}
                 if(phase==Phase.ACTIVE){
-                    if(reading>=0&&t-readAt>=900){next[reading]=t+4000;reading=-1;}
+                    if(reading>=0&&t-readAt>=readTimeout(reading)){
+                        if(reading==TIRE_REGISTER){
+                            tireMisses=Math.min(2,tireMisses+1);
+                            next[reading]=t+(tireMisses==1?60_000:300_000);
+                        }else next[reading]=t+4000;
+                        reading=-1;
+                    }
                     boolean precise=context.getSharedPreferences("dash",0).getBoolean("precise",false);
-                    int[] fields={0xb5,precise?0xaf:0x25,0xbd,0x26};
-                    if(reading<0)for(int n=0;n<fields.length;n++){int f=fields[(slot+n)%fields.length];if(t<next[f] || (f==0x26 && !ride.usesWheel()))continue;
-                        reading=f;readAt=t;slot=(slot+n+1)%fields.length;next[f]=t+(f==0xbd?250:f==0x26?500:2500);send(1,1,f,(byte)2);break;}
+                    int[] fields={0xb5,precise?0xaf:0x25,0xbd,0x26,TIRE_REGISTER};
+                    DashboardStatusTheme.Mode mode=sample!=null&&reading<0?statusTheme.pending(t):null;
+                    if(mode!=null)sendStatusTheme(mode);
+                    else if(reading<0)for(int n=0;n<fields.length;n++){int f=fields[(slot+n)%fields.length];if(t<next[f] || (f==0x26 && !ride.usesWheel()))continue;
+                        reading=f;readAt=t;slot=(slot+n+1)%fields.length;
+                        if(f==TIRE_REGISTER){
+                            next[f]=t+TIRE_INTERVAL;
+                            send(TIRE_BOARD,1,f,(byte)Ride.TireReadings.LENGTH);
+                        }else{
+                            next[f]=t+(f==0xbd?250:f==0x26?500:2500);
+                            send(1,1,f,(byte)2);
+                        }
+                        break;
+                    }
                 }
             }
         }catch(Exception e){end(false,e.getMessage());return;}
         if(phase!=Phase.CLOSED)h.postDelayed(this,125);
     }};
-    void close(){phase=Phase.CLOSED;h.removeCallbacks(tick);queue.clear();ride.clearVehicle();
+    void close(){phase=Phase.CLOSED;statusTheme.reset();h.removeCallbacks(tick);queue.clear();ride.clearVehicle();
         BluetoothGatt g=gatt;gatt=null;if(g!=null){try{g.disconnect();}finally{g.close();}}}
     private void end(boolean retry,String why){if(phase==Phase.CLOSED)return;close();events.ended(retry,why==null?"车辆连接失败":why);}
 }

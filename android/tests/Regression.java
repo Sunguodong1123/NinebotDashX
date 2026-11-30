@@ -39,6 +39,71 @@ public final class Regression {
         Ride fresh=r.snapshot(11000,80);check(fresh.field("range").equals("82.5 km")&&fresh.field("watts").equals("-475"),"vehicle readings");
         check(r.snapshot(20000,80).field("range").equals("—"),"stale range");
         check(r.snapshot(11000,80).field("source").equals("等待车速"),"demo isolated");
+        // Official BLE frame layout observed on M5 P, with synthetic sensor values.
+        Ride.TireReadings tires=Ride.TireReadings.decode(hex("00008278464100000000"));
+        check(tires!=null&&Math.abs(tires.frontPressure-2.4)<.0001&&Math.abs(tires.rearPressure-2.6)<.0001
+            &&tires.frontTemperature==25&&tires.rearTemperature==30,"tire payload wheel order and units");
+        check(tires.frontPressureText.equals("2.4 bar")&&tires.rearPressureText.equals("2.6 bar")
+            &&tires.frontTemperatureText.equals("25°C")&&tires.rearTemperatureText.equals("30°C"),"two wheel groups and display precision");
+        Ride.TireReadings front=Ride.TireReadings.decode(hex("00000078002800000000"));
+        check(front!=null&&front.frontTemperature==0&&Double.isNaN(front.rearPressure)
+            &&Double.isNaN(front.rearTemperature)&&front.frontTemperatureText.equals("0°C")
+            &&front.rearPressureText.equals("— bar")&&front.rearTemperatureText.equals("—°C"),"missing tire field keeps its placeholder");
+        Ride.TireReadings missing=Ride.TireReadings.EMPTY;
+        check(missing.frontPressureText.equals("— bar")&&missing.rearPressureText.equals("— bar")
+            &&missing.frontTemperatureText.equals("—°C")&&missing.rearTemperatureText.equals("—°C"),"stable empty tire groups");
+        check(Ride.TireReadings.decode(null)==null&&Ride.TireReadings.decode(new byte[6])==null
+            &&Ride.TireReadings.decode(new byte[11])==null,"exact ten-byte tire payload");
+        Ride tireRide=new Ride();
+        tireRide.authenticated=true;
+        tireRide.tireReading(tires,1000);
+        check(tireRide.snapshot(60999,80).tires==tires&&tireRide.snapshot(61000,80).tires==null,"tire expiry");
+        tireRide.tireReading(front,63000);
+        check(tireRide.snapshot(63000,80).tires==front,"partial update replaces stale wheel");
+        Ride livePreview=tireRide.previewSnapshot(63000,80,true);
+        check(livePreview.tires==front&&!livePreview.showsTireExample(),"preview never fills missing live fields with examples");
+        tireRide.tireReading(Ride.TireReadings.decode(new byte[10]),64000);
+        check(tireRide.snapshot(64000,80).tires==null,"empty reply clears displayed data");
+        tireRide.tireReading(tires,65000);
+        tireRide.clearVehicle();
+        check(tireRide.snapshot(65000,80).tires==null,"tire data cleared on disconnect");
+        Ride demo=Ride.demo(65000,80,new Ride.AccelerationDisplayFilter());
+        check(demo.demo&&!demo.authenticated&&demo.tires.frontPressureText.equals(tires.frontPressureText)
+            &&demo.tires.rearPressureText.equals(tires.rearPressureText)
+            &&demo.tires.frontTemperatureText.equals(tires.frontTemperatureText)
+            &&demo.tires.rearTemperatureText.equals(tires.rearTemperatureText),"simulated front and rear tire readings");
+        check(tireRide.snapshot(65001,80).tires==null&&new Ride().snapshot(65001,80).tires==null,"demo tires isolated from live snapshots");
+        Ride phonePreview=tireRide.previewSnapshot(65001,80,true);
+        check(phonePreview.showsTireExample()&&!phonePreview.demo&&!phonePreview.authenticated&&phonePreview.tires==demo.tires
+            &&phonePreview.speed==tireRide.snapshot(65001,80).speed,"ordinary preview shows tire examples without simulating the ride");
+        check(tireRide.previewSnapshot(65001,80,false).tires==null&&tireRide.snapshot(65001,80).tires==null,
+            "preview examples isolated from connected preview and cast");
+        check(DashboardStatusTheme.luminance(0xff000000)==0&&DashboardStatusTheme.luminance(0xffffffff)==255
+            &&DashboardStatusTheme.luminance(0xffff0000)==53&&DashboardStatusTheme.luminance(0xff00ff00)==182
+            &&DashboardStatusTheme.luminance(0xff0000ff)==18,"integer frame luminance");
+        DashboardStatusTheme color=new DashboardStatusTheme();
+        DashboardStatusTheme.Mode day=DashboardStatusTheme.Mode.DAY, night=DashboardStatusTheme.Mode.NIGHT;
+        check(DashboardStatusTheme.BOARD==0x23&&DashboardStatusTheme.COMMAND==6&&DashboardStatusTheme.REGISTER==0xf7,"native color command");
+        same(night.payload(),"01000100");same(day.payload(),"01000000");
+        check(color.pending(0)==null,"no initial color before a frame");
+        color.observe(131,1000);
+        check(color.pending(1000)==night,"initial night below center threshold");
+        color.sent(night);
+        color.observe(152,2000);color.observe(151,3000);
+        check(color.pending(3000)==null,"bright spike does not change native palette");
+        color.observe(152,4000);color.observe(153,5000);
+        check(color.pending(6000)==null,"only new frames can complete debounce");
+        color.observe(160,6000);
+        check(color.pending(6000)==day&&color.pending(8001)==null,"stable light and stale candidate");
+        color.sent(day);
+        color.observe(113,7000);color.observe(112,8000);color.observe(110,11000);
+        check(color.pending(11000)==null,"a frame gap breaks dark debounce");
+        color.observe(112,12000);color.observe(105,13000);
+        check(color.pending(13000)==night,"stable dark has own threshold");
+        color.reset();
+        check(color.pending(13000)==null,"standby cancels outstanding color decision");
+        color.observe(132,14000);
+        check(color.pending(14000)==day,"new session chooses initial day at threshold");
         Ride hybrid=new Ride();
         check(Ride.decodeWheel(hex("f500"))==24.5 && Double.isNaN(Ride.decodeWheel(hex("ffff"))) && Double.isNaN(Ride.decodeWheel(hex("01"))),"wheel decoding");
         hybrid.heartbeat(1000);
@@ -86,6 +151,6 @@ public final class Regression {
         check(packets.size()==3&&(packets.get(0)[17]&16)!=0&&(packets.get(2)[17]&8)!=0,"video boundaries");
         java.io.ByteArrayOutputStream copy=new java.io.ByteArrayOutputStream();
         for(byte[] p:packets)copy.write(p,20,p.length-20);check(Arrays.equals(copy.toByteArray(),large),"packet payloads");
-        System.out.println("PASS · ride timing, stationary speed, sample freshness, iOS crypto fixtures, heartbeat, AVC and UDP.");
+        System.out.println("PASS · ride timing, sample freshness, OEM tires and status colors, iOS crypto fixtures, heartbeat, AVC and UDP.");
     }
 }

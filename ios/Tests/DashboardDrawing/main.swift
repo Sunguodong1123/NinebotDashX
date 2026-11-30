@@ -1,8 +1,7 @@
 import UIKit
 import CoreVideo
 
-func pixels(_ image: CGImage) -> [UInt8] {
-    let w = 106, h = 60
+func pixels(_ image: CGImage, width w: Int = 106, height h: Int = 60) -> [UInt8] {
     var rgba = [UInt8](repeating: 0, count: w*h*4)
     rgba.withUnsafeMutableBytes { bytes in
         let context = CGContext(data: bytes.baseAddress, width: w, height: h, bitsPerComponent: 8,
@@ -19,6 +18,9 @@ DispatchQueue.global(qos: .userInitiated).async {
     snapshot.speedKph = 24.5
     snapshot.vehiclePowerWatts = 538
     snapshot.timestamp = Date(timeIntervalSinceReferenceDate: 10)
+    var tireSnapshot = snapshot
+    tireSnapshot.stockVehicle.tires.frontPressureBar = 2.44
+    tireSnapshot.stockVehicle.tires.rearTemperatureC = 29.7
     let raw = Data(#"{"schema":1,"revision":1,"themes":{"virtualCockpit":{"slots":{"329,218":{"dx":18,"color":"FF2244"}},"needleGlow":20}}}"#.utf8)
     let style = try! ThemeResources.parse(raw).themes["virtualCockpit"]!
     for theme in DashboardTheme.allCases {
@@ -35,6 +37,34 @@ DispatchQueue.global(qos: .userInitiated).async {
             let ref = pixels(preview), shared = pixels(image)
             let error = zip(ref,shared).reduce(0.0) { $0 + Double(abs(Int($1.0)-Int($1.1))) } / Double(ref.count)
             precondition(error < 8, "\(theme): frame mismatch \(error)")
+            let withTires = renderer.renderPreviewImage(snapshot: tireSnapshot, theme: theme, style: active)!.cgImage!
+            precondition(withTires.width == preview.width && withTires.height == preview.height)
+            let frame = theme.tireReadingsFrame
+            let dashboard = CGRect(x: 0, y: 0, width: preview.width, height: preview.height)
+            precondition(dashboard.contains(frame))
+            let tirePixels = pixels(withTires.cropping(to: frame)!)
+            precondition(tirePixels != pixels(preview.cropping(to: frame)!), "\(theme): missing tire readings")
+            let unpaintedTireAreas = [
+                CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: 2),
+                CGRect(x: frame.midX - 1, y: frame.minY, width: 2, height: frame.height)
+            ]
+            let outsideTires = [
+                CGRect(x: 0, y: 0, width: dashboard.width, height: frame.minY),
+                CGRect(x: 0, y: frame.minY, width: frame.minX, height: frame.height),
+                CGRect(x: frame.maxX, y: frame.minY, width: dashboard.maxX - frame.maxX, height: frame.height),
+                CGRect(x: 0, y: frame.maxY, width: dashboard.width, height: dashboard.maxY - frame.maxY)
+            ]
+            for area in outsideTires + unpaintedTireAreas {
+                let oldArea = preview.cropping(to: area)!
+                let newArea = withTires.cropping(to: area)!
+                precondition(pixels(newArea, width: newArea.width, height: newArea.height) ==
+                             pixels(oldArea, width: oldArea.width, height: oldArea.height),
+                             "\(theme): tire readings changed existing instrument pixels")
+            }
+            precondition(renderer.render(snapshot: tireSnapshot, theme: theme, into: target, style: active))
+            let tiresProjected = renderer.previewFrame(from: target)!.cgImage!
+            precondition(pixels(tiresProjected.cropping(to: frame)!) == tirePixels,
+                         "\(theme): different tire readings in projection")
             if theme == .virtualCockpit {
                 let base = renderer.renderPreviewImage(snapshot:snapshot,theme:theme)!.cgImage!
                 precondition(pixels(base) != ref, "Style did not change the rendered dashboard")
@@ -42,6 +72,7 @@ DispatchQueue.global(qos: .userInitiated).async {
             print("\(theme.rawValue): mean pixel difference \(error)")
         }
     }
+    print("PASS live tire readings in preview and projection for every dashboard theme")
     // Both navigation modes must leave the same instrument pixels outside the map.
     let viewport = GuidanceFrame.mapRect
     precondition(viewport == CGRect(x: 12, y: 49, width: 218, height: 216))
@@ -160,6 +191,9 @@ DispatchQueue.global(qos: .userInitiated).async {
     live.car = true
     live.carImage = UIImage(cgImage: mapVideo.latestImage()!)
     let phone = preview(live)
+    let phoneWithTires = renderer.renderPreviewImage(snapshot: tireSnapshot, theme: .navHUD, guidance: live)!.cgImage!
+    precondition(pixels(phoneWithTires.cropping(to: viewport)!) == pixels(phone.cropping(to: viewport)!),
+                 "Tire readings changed the map's size or placement")
     var composed: CVPixelBuffer?
     precondition(CVPixelBufferCreate(nil, 848, 480, kCVPixelFormatType_32BGRA, nil, &composed) == kCVReturnSuccess)
     precondition(renderer.render(snapshot: snapshot, theme: .navHUD, into: composed!, guidance: live))

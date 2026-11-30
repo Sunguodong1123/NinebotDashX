@@ -9,7 +9,6 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section("仪表盘") {
-                    Toggle("投屏时提亮原厂图标背景", isOn: $controller.enhanceClusterIcons)
                     SpeedScaleControl(maximum: $controller.dialLimit)
                     Toggle("极速动态", isOn: $controller.speedEffectsEnabled)
                     NavigationLink {
@@ -64,7 +63,7 @@ struct SettingsView: View {
                 }
 
                 Section("安全提示") {
-                    Text("蓝牙连接严格只读，绝不发送任何修改车辆设置或控车指令；车辆配对密钥仅加密保存在本机钥匙串。")
+                    Text("车辆蓝牙用于读取遥测和切换仪表投屏显示。车辆配对密钥加密保存在本机钥匙串。")
                         .font(.caption).foregroundStyle(.secondary)
                     Text("避免与官方「九号出行」App 后台并发连接车辆，以免触发断线或投屏延迟。")
                         .font(.caption).foregroundStyle(.secondary)

@@ -20,6 +20,7 @@ public final class MainActivity extends Activity {
     private Ride.AccelerationDisplayFilter demoAcceleration = new Ride.AccelerationDisplayFilter();
     private LinearLayout page;
     private TextView navLine,navTitle;
+    private TextView tireExampleLabel;
     private Button navAction,endNav;
     private Button[] themeButtons;
     private int selectedTheme=-1;
@@ -140,6 +141,10 @@ public final class MainActivity extends Activity {
         demo=new Switch(this);demo.setText("5 寸 · 模拟骑行");header.addView(demo);
         demo.setOnCheckedChangeListener((b,on)->{demoAcceleration=new Ride.AccelerationDisplayFilter();if(on&&(RideService.active||RideService.pairing)){b.setChecked(false);toast("请先停止实车连接");}});
         preview=new Preview();preview.setBackground(rounded(0xff000000,13));preview.setClipToOutline(true);root.addView(preview);
+        tireExampleLabel=label("胎压示例",12);
+        tireExampleLabel.setTextColor(0xffa7b4cb);
+        tireExampleLabel.setPadding(0,dp(5),0,0);
+        tireExampleLabel.setVisibility(View.GONE);
         card();
         status=label(RideService.status,15);
         start=button("开始投屏到九号 5 寸仪表",v->{if(RideService.active||RideService.pairing){startService(new Intent(this,RideService.class).setAction(RideService.STOP));return;}
@@ -184,7 +189,6 @@ public final class MainActivity extends Activity {
         button("为当前主题选择照片或 GIF",v->{wallTheme=prefs.getInt("theme",3);Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,8);});
         button("恢复当前主题默认壁纸",v->prefs.edit().remove("wall."+Dashboard.IDS[prefs.getInt("theme",3)]).apply());
         option("精准续航通道（按车型支持）","precise",false).setOnCheckedChangeListener((b,on)->{prefs.edit().putBoolean("precise",on).apply();synchronized(RideService.ride){RideService.ride.rangeAt=-1;}});
-        option("投屏时提亮原厂图标背景","enhanceClusterIcons",false);
         option("仪表重新上电后重投","reconnect",true);
         label("应用更新",18);
         button("检查更新",v->ReleaseUpdates.check(this,(Button)v));
@@ -317,18 +321,24 @@ public final class MainActivity extends Activity {
             long now=SystemClock.elapsedRealtime();
             int limit=prefs.getInt("scale",80);String id=Dashboard.IDS[prefs.getInt("theme",3)];
             String wallpaper=prefs.getString("wall."+id,"");
-            Ride ride=demo.isChecked()?Ride.demo(now,limit,demoAcceleration):RideService.ride.snapshot(now,limit);
+            Ride ride=demo.isChecked()?Ride.demo(now,limit,demoAcceleration)
+                :RideService.ride.previewSnapshot(now,limit,!RideService.active&&!RideService.pairing);
             Bitmap next=spare;spare=null;busy=true;
             worker.execute(()->{
                 Bitmap frame=next!=null?next:Bitmap.createBitmap(848,480,Bitmap.Config.ARGB_8888);
                 String problem=null;
-                try{dash.draw(new Canvas(frame),ride,id,wallpaper,now,false,false);}
+                try{dash.draw(new Canvas(frame),ride,id,wallpaper,now);}
                 catch(Exception e){problem=e.getMessage()==null?"资源加载失败":e.getMessage();}
                 String result=problem;
                 ui.post(()->{
                     busy=false;
                     if(isDestroyed())return;
-                    if(result==null){spare=front;front=frame;}else spare=frame;
+                    if(result==null){
+                        boolean example=ride.showsTireExample();
+                        if(example&&(RideService.active||RideService.pairing||demo.isChecked())){spare=frame;return;}
+                        spare=front;front=frame;
+                        tireExampleLabel.setVisibility(example?View.VISIBLE:View.GONE);
+                    }else spare=frame;
                     error=result;invalidate();
                 });
             });

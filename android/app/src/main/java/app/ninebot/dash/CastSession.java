@@ -16,7 +16,19 @@ final class CastSession extends Thread {
     private final Context context;private final Listener listener;private final Ride ride;
     private final SharedPreferences prefs;
     private volatile boolean running=true,videoEnabled;
+    private volatile int videoGeneration;
+    private volatile StatusSample statusSample;
     private final InetAddress peer;
+    static final class StatusSample {
+        final int generation, luminance;
+        final long sampledAt;
+
+        StatusSample(int generation,int luminance,long sampledAt) {
+            this.generation=generation;
+            this.luminance=luminance;
+            this.sampledAt=sampledAt;
+        }
+    }
     private static final class Route {
         final Network network;
         final InetAddress peer;
@@ -38,8 +50,18 @@ final class CastSession extends Thread {
     CastSession(Context c,Ride ride,Listener events,boolean enabled)throws UnknownHostException{
         super("Five-inch dashboard");context=c;this.ride=ride;listener=events;videoEnabled=enabled;prefs=c.getSharedPreferences("dash",0);peer=InetAddress.getByName("192.168.1.1");
     }
-    void enable(boolean on){if(!on&&videoEnabled)standbyAt=SystemClock.elapsedRealtime();videoEnabled=on;}
+    void enable(boolean on){
+        if(videoEnabled==on)return;
+        if(!on)standbyAt=SystemClock.elapsedRealtime();
+        videoGeneration++;
+        statusSample=null;
+        videoEnabled=on;
+    }
     void finish(){running=false;interrupt();}
+    StatusSample statusSample(){
+        StatusSample sample=statusSample;
+        return running&&videoEnabled&&sample!=null&&sample.generation==videoGeneration?sample:null;
+    }
     private Route route(P2pLink p2p)throws IOException,InterruptedException{
         String selection=prefs.getString("p2pPeer","");
         if(!selection.isEmpty()){
@@ -80,7 +102,7 @@ final class CastSession extends Thread {
         Dashboard dashboard=new Dashboard(context);NinebotProtocol protocol=new NinebotProtocol();
         Map<Integer,Long> probes=new HashMap<>();long nextBeat=0,lastReply=-1;
         boolean online=false,standbySilent=false;int standbyReplies=0;long nextRouteCheck=SystemClock.elapsedRealtime()+3000;
-        VideoEncoder encoder=null;long nextFrame=0,encoderRetry=0;int failures=0;
+        VideoEncoder encoder=null;long nextFrame=0,encoderRetry=0,nextSample=0;int failures=0;
         try{
             while(running){
                 long now=SystemClock.elapsedRealtime();
@@ -102,21 +124,36 @@ final class CastSession extends Thread {
                     if(videoEnabled){ride.heartbeat(now);if(!online){online=true;listener.heartbeat();}standbyReplies=0;}
                     else if(standbySilent&&++standbyReplies==2){listener.returned();}
                 }
-                if(online && (now-lastReply>3500||!videoEnabled)){online=false;ride.pause(now);standbyReplies=0;if(videoEnabled)listener.lost();}
+                if(online && (now-lastReply>3500||!videoEnabled)){online=false;statusSample=null;ride.pause(now);standbyReplies=0;if(videoEnabled)listener.lost();}
                 if(videoEnabled && now>=nextFrame && now>=encoderRetry){
                     nextFrame=now+66;
                     try{
                         if(encoder==null)encoder=new VideoEncoder();
                         int theme=prefs.getInt("theme",3),limit=prefs.getInt("scale",80);
                         String id=Dashboard.IDS[theme];
-                        dashboard.draw(encoder.canvas,ride.snapshot(now,limit),id,prefs.getString("wall."+id,""),now,true,prefs.getBoolean("enhanceClusterIcons",false));
+                        int generation=videoGeneration;
+                        Ride frame=ride.snapshot(now,limit);
+                        dashboard.draw(encoder.canvas,frame,id,prefs.getString("wall."+id,""),now);
                         encoder.frame(now,protocol,video);failures=0;
+                        long renderedAt=SystemClock.elapsedRealtime();
+                        if(online&&frame.authenticated&&videoEnabled&&generation==videoGeneration&&renderedAt>=nextSample){
+                            statusSample=new StatusSample(generation,statusLuminance(encoder.pixels),renderedAt);
+                            nextSample=renderedAt+DashboardStatusTheme.SAMPLE_INTERVAL;
+                        }
                     }catch(PortUnreachableException e){if(encoder!=null)encoder.keyframe();nextFrame=now+220;}
                     catch(IllegalStateException|IOException e){if(encoder!=null){encoder.close();encoder=null;}encoderRetry=now+Math.min(8000,1000L<<Math.min(3,failures++));listener.message("重试视频编码 · "+e.getMessage());}
                 }else if(!videoEnabled&&encoder!=null){encoder.close();encoder=null;}
                 Thread.sleep(15);
             }
-        }finally{if(encoder!=null)encoder.close();if(!running){byte[] bye=NinebotProtocol.bye();try{control.send(new DatagramPacket(bye,bye.length));}catch(Exception ignored){}}}
+        }finally{statusSample=null;if(encoder!=null)encoder.close();if(!running){byte[] bye=NinebotProtocol.bye();try{control.send(new DatagramPacket(bye,bye.length));}catch(Exception ignored){}}}
+    }
+    private static int statusLuminance(Bitmap frame) {
+        int sum=0,count=0;
+        for(int y=8;y<=32;y+=8)for(int x=20;x<=252;x+=16){
+            sum+=DashboardStatusTheme.luminance(frame.getPixel(x,y));
+            count++;
+        }
+        return sum/count;
     }
     private static final class VideoEncoder implements AutoCloseable{
         MediaCodec codec;GpuEncoderSurface surface;byte[] config={};

@@ -244,6 +244,7 @@ final class DemoRideSimulator {
         s.batteryTempMax = 31
         s.batteryCellDeltaV = 0.012
         s.vehicleRangeKm = Double(s.batteryPercent ?? 0) * 0.72
+        s.stockVehicle.tires = .example
         s.isSimulated = true
         s.hasGPSFix = true
     }

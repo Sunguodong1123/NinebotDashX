@@ -1,23 +1,49 @@
 import Foundation
 
-/// Read-only display-board fields used by the dashboard in an authenticated V2 session.
+/// Read-only fields used by the dashboard in an authenticated V2 session.
 enum StockVehicleField: UInt8, CaseIterable {
     case battery = 0xb5
     case range = 0x25
     case power = 0xbd
     case preciseRange = 0xaf
     case speed = 0x26
+    case tires = 0x8a
 
     static let display: UInt8 = 0x01
+    static let bluetooth: UInt8 = 0x04
     static let phone: UInt8 = 0x3e
     static let read: UInt8 = 0x01
     static let reply: UInt8 = 0x04
 
+    private var board: UInt8 { self == .tires ? Self.bluetooth : Self.display }
+
     var request: VehicleBLEFrame {
-        VehicleBLEFrame(src: Self.phone, dst: Self.display, command: Self.read, index: rawValue, payload: Data([2]))
+        // rTirePressureRealTimeInfo is on the Bluetooth board.
+        VehicleBLEFrame(src: Self.phone, dst: board, command: Self.read, index: rawValue,
+                        payload: Data([self == .tires ? UInt8(StockTires.payloadLength) : 2]))
     }
-    var interval: TimeInterval { self == .speed ? 0.5 : (self == .power ? 0.25 : 2.5) }
-    var lifetime: TimeInterval { self == .speed ? 1.5 : (self == .power ? 2.5 : 9) }
+
+    func matchesReply(_ frame: VehicleBLEFrame) -> Bool {
+        frame.src == board && frame.dst == Self.phone && frame.command == Self.reply && frame.index == rawValue
+    }
+
+    var interval: TimeInterval {
+        switch self {
+        case .tires: return 30
+        case .speed: return 0.5
+        case .power: return 0.25
+        default: return 2.5
+        }
+    }
+    var lifetime: TimeInterval {
+        switch self {
+        case .tires: return 60
+        case .speed: return 1.5
+        case .power: return 2.5
+        default: return 9
+        }
+    }
+    var timeout: TimeInterval { self == .tires ? 1.25 : 0.8 }
     var label: String {
         switch self {
         case .battery: return "原厂电量"
@@ -25,6 +51,7 @@ enum StockVehicleField: UInt8, CaseIterable {
         case .preciseRange: return "精准续航 0xAF"
         case .power: return "车辆功率"
         case .speed: return "车辆速度 0x26"
+        case .tires: return "原厂胎压与胎温"
         }
     }
 
@@ -39,8 +66,35 @@ enum StockVehicleField: UInt8, CaseIterable {
         case .range, .preciseRange: return word == .max ? nil : Double(word) / 10
         case .power: return Double(Int16(bitPattern: word))
         case .speed: return word <= 3000 ? Double(word) / 10 : nil
-        case .battery: return nil
+        case .battery, .tires: return nil
         }
+    }
+}
+
+struct StockTires: Equatable {
+    static let payloadLength = 10
+    static let example = Self(frontPressureBar: 2.4, frontTemperatureC: 25,
+                              rearPressureBar: 2.6, rearTemperatureC: 30)
+    var frontPressureBar: Double?
+    var frontTemperatureC: Double?
+    var rearPressureBar: Double?
+    var rearTemperatureC: Double?
+
+    var hasSamples: Bool {
+        frontPressureBar != nil || frontTemperatureC != nil || rearPressureBar != nil || rearTemperatureC != nil
+    }
+
+    static func decode(_ data: Data) -> Self? {
+        guard data.count == payloadLength else { return nil }
+        let bytes = Array(data.prefix(6))
+        func sample(_ offset: Int) -> Double? {
+            bytes[offset] == 0 ? nil : Double(bytes[offset])
+        }
+        // M5 P tire_pressure layout. Each word stores rear in the low byte and front in the high byte.
+        return Self(frontPressureBar: sample(3).map { $0 / 50 },
+                    frontTemperatureC: sample(5).map { $0 - 40 },
+                    rearPressureBar: sample(2).map { $0 / 50 },
+                    rearTemperatureC: sample(4).map { $0 - 40 })
     }
 }
 
@@ -50,6 +104,7 @@ struct StockVehicleReadings {
     var watts: Double?
     var speedKph: Double?
     var rangeMode: VehicleRangeMode = .standard
+    var tires = StockTires()
 
     static func rangeText(_ km: Double?) -> String {
         km.map { String(format: "%.1f km", $0) } ?? "—"
@@ -80,6 +135,7 @@ struct StockVehicleTelemetry {
     }
 
     private var samples: [StockVehicleField: Sample] = [:]
+    private var tireSample: (value: StockTires, time: TimeInterval)?
     private var due: [StockVehicleField: TimeInterval] = [:]
     private var failed: Set<StockVehicleField> = []
     private var cursor = 0
@@ -92,6 +148,10 @@ struct StockVehicleTelemetry {
         self.rangeMode = rangeMode
     }
 
+    func hasReadInFlight(at now: TimeInterval) -> Bool {
+        pending.map { now < $0.deadline } ?? false
+    }
+
     mutating func selectRange(_ mode: VehicleRangeMode) {
         guard mode != rangeMode else { return }
         if pending?.field == rangeMode.field { pendingRangeObsolete = true }
@@ -102,7 +162,8 @@ struct StockVehicleTelemetry {
     }
 
     // One outstanding read. Each missing field backs off independently so the other fields still progress.
-    mutating func next(at now: TimeInterval, canSend: Bool, includeSpeed: Bool = true, report: (String) -> Void) -> StockVehicleField? {
+    mutating func next(at now: TimeInterval, canSend: Bool, includeSpeed: Bool = true,
+                       includeTires: Bool = true, report: (String) -> Void) -> StockVehicleField? {
         if let request = pending {
             guard now >= request.deadline else { return nil }
             if pendingRangeObsolete {
@@ -113,13 +174,14 @@ struct StockVehicleTelemetry {
             }
         }
         guard canSend else { return nil }
-        let fields: [StockVehicleField] = [.battery, rangeMode.field, .power, .speed]
+        let fields: [StockVehicleField] = [.battery, rangeMode.field, .power, .speed, .tires]
         for offset in fields.indices {
             let index = (cursor + offset) % fields.count
             let field = fields[index]
-            guard (field != .speed || includeSpeed), now >= due[field, default: 0] else { continue }
+            guard (field != .speed || includeSpeed), (field != .tires || includeTires),
+                  now >= due[field, default: 0] else { continue }
             cursor = (index + 1) % fields.count
-            pending = (field, now + 0.8)
+            pending = (field, now + field.timeout)
             due[field] = now + field.interval
             return field
         }
@@ -133,15 +195,23 @@ struct StockVehicleTelemetry {
     }
 
     mutating func accept(_ frame: VehicleBLEFrame, at now: TimeInterval, report: (String) -> Void) {
-        guard frame.src == StockVehicleField.display, frame.dst == StockVehicleField.phone,
-              frame.command == StockVehicleField.reply, let request = pending,
-              now < request.deadline, frame.index == request.field.rawValue else { return }
+        guard let request = pending, now < request.deadline, request.field.matchesReply(frame) else { return }
         if pendingRangeObsolete {
             pending = nil
             pendingRangeObsolete = false
             return
         }
         let field = request.field
+        if field == .tires {
+            guard let reading = StockTires.decode(frame.payload) else { return }
+            pending = nil
+            let recovered = failed.remove(field) != nil
+            if reading.hasSamples && (tireSample?.value.hasSamples != true || recovered) {
+                report("原厂胎压与胎温已收到有效回包")
+            }
+            tireSample = (reading, now)
+            return
+        }
         guard let value = field.decode(frame.payload) else {
             samples[field] = nil
             deferField(field, at: now, reason: "车辆返回的数值无效", report: report)
@@ -164,7 +234,7 @@ struct StockVehicleTelemetry {
                                      reason: String, report: (String) -> Void) {
         pending = nil
         let first = failed.insert(field).inserted
-        due[field] = now + (first ? 4 : 15)
+        due[field] = now + (field == .tires ? (first ? 60 : 300) : (first ? 4 : 15))
         if first { report("\(field.label)：\(reason)，稍后再试") }
     }
 
@@ -173,6 +243,13 @@ struct StockVehicleTelemetry {
             guard let sample = samples[field], now >= sample.time, now - sample.time < field.lifetime else { return nil }
             return sample.value
         }
-        return StockVehicleReadings(batteryPercent: value(.battery).map(Int.init), rangeKm: value(rangeMode.field), watts: value(.power), speedKph: value(.speed), rangeMode: rangeMode)
+        let tires: StockTires
+        if let tireSample, now >= tireSample.time, now - tireSample.time < StockVehicleField.tires.lifetime {
+            tires = tireSample.value
+        } else {
+            tires = StockTires()
+        }
+        return StockVehicleReadings(batteryPercent: value(.battery).map(Int.init), rangeKm: value(rangeMode.field),
+                                    watts: value(.power), speedKph: value(.speed), rangeMode: rangeMode, tires: tires)
     }
 }

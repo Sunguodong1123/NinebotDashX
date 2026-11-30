@@ -18,8 +18,9 @@ final class Dashboard {
     private final AssetManager assets;
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final Rect glyph=new Rect();
-    private final Paint iconLight = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint statusShade = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint tireText = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Typeface tirePressureFont=Typeface.create("sans-serif-medium",Typeface.BOLD);
+    private final Typeface tireTemperatureFont=Typeface.create("sans-serif-medium",Typeface.NORMAL);
     private final LruCache<String,Bitmap> images=new LruCache<String,Bitmap>(12*1024){
         protected int sizeOf(String k, Bitmap v){return Math.max(1,v.getAllocationByteCount()/1024);}
     };
@@ -32,13 +33,7 @@ final class Dashboard {
     Dashboard(Context ctx){
         context=ctx.getApplicationContext();
         assets=context.getAssets();
-        iconLight.setShader(new RadialGradient(0,0,1,
-                new int[]{0xb094aab6,0x8a94aab6,0x3394aab6,0x0094aab6},
-                new float[]{0f,.48f,.78f,1f},Shader.TileMode.CLAMP));
-        iconLight.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.LIGHTEN));
-        statusShade.setShader(new LinearGradient(0,0,0,48,
-                new int[]{0xff343a42,0xff343a42,0x00343a42},new float[]{0f,.66f,1f},Shader.TileMode.CLAMP));
-        statusShade.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DARKEN));
+        tireText.setTextSize(100);
     }
     static final class Slot{
         final String value;final float x,y,w,h;final int color,align;final boolean italic,outline;final Typeface font;
@@ -92,7 +87,7 @@ final class Dashboard {
             }
         }catch(Exception ignored){wall=null;movie=null;}
     }
-    void draw(Canvas canvas,Ride r,String theme,String wallpaper,long now,boolean projecting,boolean enhanceClusterIcons)throws Exception{
+    void draw(Canvas canvas,Ride r,String theme,String wallpaper,long now)throws Exception{
         boolean navigating=theme.equals("navHUD");
         if(!navigating)prepare(theme,r.limit);
         ThemeResources.Style style=ThemeResources.current(context).themes.get(theme);
@@ -104,28 +99,59 @@ final class Dashboard {
             if(w>0&&h>0){float scale=Math.max(848f/w,480f/h);canvas.save();canvas.translate((848-w*scale)/2,(480-h*scale)/2);canvas.scale(scale,scale);
                 p.setColor(0x55ffffff);p.setStyle(Paint.Style.FILL);if(movie!=null){movie.setTime((int)(now%Math.max(1,movie.duration())));movie.draw(canvas,0,0,p);}else canvas.drawBitmap(wall,null,new Rect(0,0,w,h),p);canvas.restore();}
         }
-        if (navigating) {
+        if(navigating){
             navHUD.draw(canvas,r,RideNavigation.get(context));
-        } else {
+        }else{
             drawThemeLayers(canvas,r,style,now);
-            for (Slot slot : slots) drawSlot(canvas,r,style,slot);
+            for(Slot slot:slots)drawSlot(canvas,r,style,slot);
         }
-        // The physical instrument draws its own icons and time over the video.
-        if (projecting) {
-            if (enhanceClusterIcons) {
-                lightIconArea(canvas,96,80);
-                lightIconArea(canvas,357,105);
-            } else {
-                canvas.drawRoundRect(-9,-9,276,48,9,9,statusShade);
-            }
-        }
+        drawTires(canvas,theme,r.tires==null?Ride.TireReadings.EMPTY:r.tires);
         p.setStyle(Paint.Style.FILL);p.setTextSkewX(0);
     }
-    private void lightIconArea(Canvas canvas,float centerX,float radiusX) {
+    private void drawTires(Canvas canvas,String theme,Ride.TireReadings tires) {
+        int x,y,width=156;
+        switch(theme){
+            case "sport": x=338;y=432;break;
+            case "trackpro": x=437;y=287;break;
+            case "daylight": x=635;y=419;break;
+            case "bmwSport": x=240;y=248;break;
+            case "hyperdrive": x=180;y=431;break;
+            case "firefly": x=34;y=379;break;
+            case "blade": x=641;y=427;break;
+            case "kinetik": x=245;y=420;break;
+            case "virtualCockpit": x=150;y=437;width=126;break;
+            default: x=346;y=432;break;
+        }
+        boolean light="daylight".equals(theme);
+        int shadow=wall==null&&movie==null?0:light?0x80ffffff:0xa0000000;
+        float column=width/2f;
+        drawTireGroup(canvas,x,y,column,"F",tires.frontPressureText,tires.frontTemperatureText,light,shadow);
+        drawTireGroup(canvas,x+column,y,column,"R",tires.rearPressureText,tires.rearTemperatureText,light,shadow);
+    }
+    private void drawTireGroup(Canvas canvas,float x,float y,float column,String wheel,String pressure,
+                               String temperature,boolean light,int shadow) {
+        float innerWidth=Math.min(64,column-4);
+        float left=x+(column-innerWidth)/2;
+        tireText.setTypeface(tirePressureFont);
+        tireText.setColor(light?0xff17283e:0xffe8f0fa);
+        drawTireInk(canvas,wheel,left,y+9.5f,12,12,true,shadow);
+        drawTireInk(canvas,pressure,left+16,y+4,innerWidth-16,10.5f,false,shadow);
+        tireText.setTypeface(tireTemperatureFont);
+        tireText.setColor(light?0xff465767:0xffa7b4cb);
+        drawTireInk(canvas,temperature,left+16,y+17,innerWidth-16,9.5f,false,shadow);
+    }
+    private void drawTireInk(Canvas canvas,String value,float x,float y,float width,float height,
+                             boolean center,int shadow) {
+        tireText.getTextBounds(value,0,value.length(),glyph);
+        if(glyph.isEmpty())return;
+        float scale=Math.min(width/glyph.width(),height/glyph.height());
+        float offset=center?(width-glyph.width()*scale)/2:0;
         canvas.save();
-        canvas.translate(centerX,12);
-        canvas.scale(radiusX,24);
-        canvas.drawCircle(0,0,1,iconLight);
+        canvas.translate(x+offset,y+(height-glyph.height()*scale)/2);
+        canvas.scale(scale,scale);
+        if(shadow!=0)tireText.setShadowLayer(2/scale,0,1/scale,shadow);
+        canvas.drawText(value,-glyph.left,-glyph.top,tireText);
+        tireText.clearShadowLayer();
         canvas.restore();
     }
     private void drawThemeLayers(Canvas canvas,Ride r,ThemeResources.Style style,long now)throws Exception{

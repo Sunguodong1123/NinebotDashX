@@ -3,8 +3,8 @@ import Foundation
 // Run with the production models, frame and policy. See README for the swiftc command.
 var polls = StockVehicleTelemetry()
 var messages: [String] = []
-func request(_ time: Double, _ writable: Bool = true) -> StockVehicleField? {
-    polls.next(at: time, canSend: writable) { messages.append($0) }
+func request(_ time: Double, _ writable: Bool = true, includeTires: Bool = false) -> StockVehicleField? {
+    polls.next(at: time, canSend: writable, includeTires: includeTires) { messages.append($0) }
 }
 func reply(_ field: StockVehicleField, _ bytes: [UInt8], at time: Double,
            source: UInt8 = 1, destination: UInt8 = 0x3e, command: UInt8 = 4) {
@@ -45,11 +45,14 @@ for field in StockVehicleField.allCases {
 }
 precondition(StockVehicleField.allCases.map { Array(try! $0.request.encode()) } == [
     [0x5a,0xa5,1,0x3e,1,1,0xb5,2], [0x5a,0xa5,1,0x3e,1,1,0x25,2],
-    [0x5a,0xa5,1,0x3e,1,1,0xbd,2], [0x5a,0xa5,1,0x3e,1,1,0xaf,2], [0x5a,0xa5,1,0x3e,1,1,0x26,2]
+    [0x5a,0xa5,1,0x3e,1,1,0xbd,2], [0x5a,0xa5,1,0x3e,1,1,0xaf,2], [0x5a,0xa5,1,0x3e,1,1,0x26,2],
+    [0x5a,0xa5,1,0x3e,4,1,0x8a,10]
 ])
+precondition(!allowed(VehicleBLEFrame(src: 0x3e, dst: 1, command: 1, index: 0x8a, payload: Data([10]))))
+precondition(!allowed(VehicleBLEFrame(src: 0x3e, dst: 4, command: 1, index: 0xb5, payload: Data([2]))))
 precondition(allowed(VehicleBLEFrame(src: 0x3e, dst: 0x23, command: 0x71, index: 0, payload: Data([1])), active: false))
 precondition(allowed(VehicleBLEFrame(src: 0x3e, dst: 0x23, command: 0x71, index: 0, payload: Data([0])), projection: false))
-print("Five exact read frames permitted in the active authenticated session; navigation unaffected.")
+print("Six exact read frames permitted in the active authenticated session; navigation unaffected.")
 
 precondition(request(0, false) == nil && request(0) == .battery)
 reply(.battery, [89, 0], at: 0.01, source: 4)
@@ -200,10 +203,83 @@ precondition(estimate(nil, nil, nil) == (0, .waiting))
 var gpsOnlyPoller = StockVehicleTelemetry()
 for tick in 0..<100 {
     let now = Double(tick) / 10
-    if let field = gpsOnlyPoller.next(at: now, canSend: true, includeSpeed: false, report: { _ in }) {
+    if let field = gpsOnlyPoller.next(at: now, canSend: true, includeSpeed: false, includeTires: false, report: { _ in }) {
         precondition(field != .speed)
         gpsOnlyPoller.accept(VehicleBLEFrame(src: 1,dst: 0x3e,command: 4,index: field.rawValue,payload: Data([0,0])), at: now+0.01) { _ in }
     }
 }
 precondition(polls.readings(at: 100).speedKph == nil)
 print("PASS hybrid crossover, distinct GPS fixes, stationary zero, fallback and GPS-only polling")
+
+let packet: [UInt8] = [1, 0, 130, 120, 70, 65, 0, 0, 0, 0]
+let expected = StockTires(frontPressureBar: 2.4, frontTemperatureC: 25, rearPressureBar: 2.6, rearTemperatureC: 30)
+precondition(StockTires.decode(Data(packet)) == expected)
+precondition(StockTires.decode(Data(packet.dropLast())) == nil)
+precondition(StockTires.decode(Data(repeating: 0, count: 10))?.hasSamples == false)
+precondition(StockTires.decode(Data([0, 0, 0, 122, 0, 35, 0, 0, 0, 0])) ==
+             StockTires(frontPressureBar: 2.44, frontTemperatureC: -5))
+polls = StockVehicleTelemetry()
+reply(.tires, packet, at: 0, source: 4)
+precondition(!polls.readings(at: 0).tires.hasSamples)
+for (offset, field) in [StockVehicleField.battery, .range, .power, .speed].enumerated() {
+    let now = Double(offset) / 50
+    precondition(request(now, includeTires: true) == field)
+    reply(field, [55, 0], at: now + 0.01)
+}
+precondition(request(0.1, includeTires: true) == .tires)
+reply(.tires, packet, at: 0.11)
+reply(.tires, packet, at: 0.12, source: 4, destination: 1)
+reply(.tires, packet, at: 0.13, source: 4, command: 2)
+reply(.tires, [1, 2], at: 0.14, source: 4)
+precondition(!polls.readings(at: 0.15).tires.hasSamples)
+reply(.tires, packet, at: 1.2, source: 4)
+precondition(polls.readings(at: 61.19).tires == expected)
+precondition(!polls.readings(at: 61.21).tires.hasSamples)
+
+polls = StockVehicleTelemetry()
+var tireAttempts: [Double] = []
+for tick in 0..<3800 {
+    let now = Double(tick) / 10
+    guard let field = polls.next(at: now, canSend: true, includeSpeed: false, report: { _ in }) else { continue }
+    if field == .tires {
+        tireAttempts.append(now)
+    } else {
+        precondition(field != .speed)
+        reply(field, [55, 0], at: now + 0.01)
+    }
+}
+precondition(tireAttempts.count == 3 && tireAttempts[1] - tireAttempts[0] >= 60 &&
+             tireAttempts[2] - tireAttempts[1] >= 300)
+print("PASS OEM tire payload, strict matching, missing samples, expiry and unsupported-board backoff")
+
+let statusRequests: [(DashboardStatusTheme, [UInt8])] = [(.day, [1, 0, 0, 0]), (.night, [1, 0, 1, 0])]
+for (mode, payload) in statusRequests {
+    let frame = mode.request
+    precondition(frame.src == 0x3e && frame.dst == 0x23 && frame.command == 6 && frame.index == 0xf7)
+    precondition(frame.payload == Data(payload) && allowed(frame))
+    precondition(!allowed(frame, signedIn: false) && !allowed(frame, projection: false) &&
+                 !allowed(frame, active: false) && !allowed(frame, pairing: true))
+}
+precondition(!allowed(VehicleBLEFrame(src: 0x3e, dst: 0x23, command: 6, index: 0xf7, payload: Data([3, 0, 1, 0]))))
+var status = DashboardStatusThemeSync()
+status.observe(luminance: 0, at: 0)
+precondition(status.pending(at: 0) == .night)
+status.attempted(.night)
+status.observe(luminance: 255, at: 1)
+status.observe(luminance: 130, at: 2)
+precondition(status.pending(at: 2) == nil)
+status.observe(luminance: 170, at: 3)
+status.observe(luminance: 152, at: 4)
+precondition(status.pending(at: 4) == nil)
+status.observe(luminance: 210, at: 5)
+precondition(status.pending(at: 5) == .day && status.pending(at: 7.01) == nil)
+status.attempted(.day)
+status.observe(luminance: 113, at: 6)
+precondition(status.pending(at: 6) == nil)
+status.observe(luminance: 112, at: 7)
+status.observe(luminance: 70, at: 10)
+precondition(status.pending(at: 10) == nil)
+status.observe(luminance: 0, at: 11)
+status.observe(luminance: 0, at: 12)
+precondition(status.pending(at: 12) == .night)
+print("PASS exact active-session color payload, hysteresis, stale samples and switch dwell")

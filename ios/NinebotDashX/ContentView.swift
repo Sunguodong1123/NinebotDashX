@@ -297,8 +297,8 @@ private struct DashboardPreviewCard: View {
                     Text(demo ? "模拟骑行" : live.contains("蓝牙") ? "车辆测速" : "手机定位").badgePill(demo ? .purple:.green)
                 }.buttonStyle(.plain).accessibilityLabel("切换模拟骑行")
             }
-            Group { if let image = preview.image {
-                Image(uiImage: image)
+            Group { if let frame = preview.frame {
+                Image(uiImage: frame.image)
                     .resizable()
                     .aspectRatio(848.0 / 480.0, contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -309,6 +309,12 @@ private struct DashboardPreviewCard: View {
                     .overlay(Text("正在渲染仪表画面…").foregroundStyle(.white).font(.footnote))
             }
             }.overlay(RoundedRectangle(cornerRadius:12).stroke(homeCyan.opacity(0.28),lineWidth:1))
+            if preview.frame?.showsTireExample == true {
+                Text("胎压示例")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
         }.homeTile()
     }
 }

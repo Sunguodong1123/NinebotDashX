@@ -39,16 +39,23 @@ for theme in DashboardTheme.allCases {
     print("PASS", theme.title, "no wall-clock overlay in preview or projection")
 }
 
-let daylight = renderer.renderPreviewImage(snapshot: snapshot, theme: .daylight)!
 let frame = renderer.makePixelBuffer()!
-var previewWhileProjecting: UIImage?
-precondition(renderer.render(snapshot: snapshot, theme: .daylight, into: frame,
-                             capturePreview: { previewWhileProjecting = $0 }))
-let projection = renderer.previewFrame(from: frame)!
-let statusPixel = CGRect(x: 200, y: 20, width: 1, height: 1)
-precondition(pixels(daylight, in: statusPixel).prefix(3).allSatisfy { $0 > 220 })
-precondition(pixels(daylight, in: statusPixel) == pixels(previewWhileProjecting!, in: statusPixel))
-precondition(pixels(projection, in: statusPixel).prefix(3).allSatisfy { $0 < 100 })
-let belowStatus = CGRect(x: 200, y: 50, width: 1, height: 1)
-precondition(pixels(daylight, in: belowStatus) == pixels(projection, in: belowStatus))
-print("PASS daylight status background only darkens the top of projection")
+let statusArea = CGRect(x: 12, y: 0, width: 262, height: 38)
+for (color, expected) in [(UIColor.black, DashboardStatusTheme.night), (.white, .day)] {
+    let wallpaper = UIGraphicsImageRenderer(size: CGSize(width: 848, height: 480)).image { context in
+        color.setFill()
+        context.fill(CGRect(x: 0, y: 0, width: 848, height: 480))
+    }
+    let phone = renderer.renderPreviewImage(snapshot: snapshot, theme: .daylight, wallpaper: wallpaper)!
+    var sharedPreview: UIImage?
+    var luminance: Int?
+    precondition(renderer.render(snapshot: snapshot, theme: .daylight, into: frame, wallpaper: wallpaper,
+                                 capturePreview: { sharedPreview = $0 }, captureStatusLuminance: { luminance = $0 }))
+    let projection = renderer.previewFrame(from: frame)!
+    precondition(pixels(phone, in: statusArea) == pixels(projection, in: statusArea))
+    precondition(pixels(sharedPreview!, in: statusArea) == pixels(projection, in: statusArea))
+    var sync = DashboardStatusThemeSync()
+    sync.observe(luminance: luminance!, at: 0)
+    precondition(sync.pending(at: 0) == expected)
+}
+print("PASS black and white wallpapers select the original instrument theme without modifying frame pixels")

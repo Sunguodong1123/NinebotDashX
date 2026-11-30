@@ -69,6 +69,7 @@ public final class RideService extends Service {
             BluetoothDevice device=getSystemService(BluetoothManager.class).getAdapter().getRemoteDevice(address);
             vehicle=new VehicleLink(this,device,name,pair,ride,new VehicleLink.Events(){
                 public void status(String s){if(wants&&generation==epoch)show(s);}
+                public CastSession.StatusSample statusSample(){return wants&&generation==epoch&&cast!=null?cast.statusSample():null;}
                 public void paired(){if(generation!=epoch)return;
                     getSharedPreferences("dash",0).edit().putString("address",address).putString("name",name).apply();
                     halt();RideService.status="P 键配对已确认 · "+name;stopSelf();}

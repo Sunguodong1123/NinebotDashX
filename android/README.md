@@ -9,6 +9,8 @@
 
 原厂 V2 轮询支持电量、带符号瓦数及一位小数的续航。默认读取常规续航，开启「精准续航通道」后使用该车型返回的对应字段。无回复或数据过期时显示「—」。手机不会用常规续航乘系数替代精准续航。
 
+支持原厂胎压数据的车辆会在仪表上显示前后轮压力与温度。离车时手机预览标注「胎压示例」。已配对车辆投屏期间，DashX 会按画面亮度自动切换原厂状态栏配色。
+
 首页的「测速模式」可选仅 GPS 或蓝牙＋GPS。骑行计时从车机对当前投屏心跳的有效回复开始。
 
 每款主题可保存独立照片或 GIF 壁纸。安卓使用 iOS 构建 30 导出的仪表图层，按实时数值选择刻度，并用安卓字体绘制读数。两端文字字形和部分动画会有差异。iOS 版还支持视频与实况照片壁纸、ANT BMS、小哈电池以及七寸投屏路径。
@@ -17,12 +19,12 @@
 
 使用 JDK 17 和 Android SDK 34，在本目录执行 `./gradlew :app:assembleDebug`。成品位于 `app/build/outputs/apk/debug/app-debug.apk`。也可以在仓库根目录使用 `tools/build-android.sh` 在离线环境用 Android SDK Build Tools 打包。
 
-在本目录执行以下命令可测试骑行计时、零速滞回、遥测过期、与 iOS 一致的认证消息测试向量、H.264 封装和五寸仪表 UDP 分片。
+在本目录执行以下命令可测试骑行计时、零速滞回、遥测过期、胎压与状态栏配色、与 iOS 一致的认证消息测试向量、H.264 封装和五寸仪表 UDP 分片。
 
 ```sh
 classes=$(mktemp -d)
 src=app/src/main/java/app/ninebot/dash
-javac -encoding UTF-8 -d "$classes" "$src/Ride.java" "$src/OwnerSession.java" "$src/Avc.java" "$src/NinebotProtocol.java" tests/Regression.java
+javac -encoding UTF-8 -d "$classes" "$src/Ride.java" "$src/DashboardStatusTheme.java" "$src/OwnerSession.java" "$src/Avc.java" "$src/NinebotProtocol.java" tests/Regression.java
 java -cp "$classes" app.ninebot.dash.Regression
 ```
 

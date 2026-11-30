@@ -108,6 +108,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
         }
     }
     private var stockTelemetry: StockVehicleTelemetry
+    private var statusTheme = DashboardStatusThemeSync()
     private var authenticated = false
     private var outgoing: [Outgoing] = []
     private var queuedBytes = 0
@@ -447,7 +448,10 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     }
 
     private func transition(_ next: Phase, _ message: String) {
-        if phase == .active && next != .active { stockTelemetry = StockVehicleTelemetry(rangeMode: rangeMode) }
+        if phase == .active && next != .active {
+            stockTelemetry = StockVehicleTelemetry(rangeMode: rangeMode)
+            statusTheme = DashboardStatusThemeSync()
+        }
         phase = next
         status = message
     }
@@ -582,10 +586,11 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     }
 
     private func handle(_ frame: VehicleBLEFrame) {
-        if frame.src == StockVehicleField.display && frame.command == StockVehicleField.reply {
+        if (frame.src == StockVehicleField.display && frame.command == StockVehicleField.reply)
+            || StockVehicleField.tires.matchesReply(frame) {
             if phase == .standby, authenticated, wantsSession, !disconnecting, wakeGate.armed,
-               purpose == .projection, frame.dst == StockVehicleField.phone,
-               frame.index == StockVehicleField.battery.rawValue, StockVehicleField.battery.decode(frame.payload) != nil,
+               purpose == .projection, StockVehicleField.battery.matchesReply(frame),
+               StockVehicleField.battery.decode(frame.payload) != nil,
                parkedDisplay.received(at: ProcessInfo.processInfo.systemUptime) {
                 logBLE("待机期间仪表读数曾中断，已连续两次恢复应答")
                 dashboardIsBack()
@@ -718,7 +723,13 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
         } catch { fail(CWL("认证处理失败：{1}", [error.localizedDescription]), retryable: false) }
     }
 
-    func pollStockTelemetry(at now: TimeInterval, includeSpeed: Bool) -> StockVehicleReadings {
+    func observeDashboardStatus(luminance: Int, at time: TimeInterval) {
+        guard purpose == .projection, phase == .active, authenticated, wantsSession, !disconnecting else { return }
+        statusTheme.observe(luminance: luminance, at: time)
+    }
+
+    func pollStockTelemetry(at now: TimeInterval, includeSpeed: Bool,
+                            canSyncStatusTheme: Bool) -> StockVehicleReadings {
         guard purpose == .projection, wantsSession, authenticated, !disconnecting,
               let peripheral, peripheral.state == .connected else { return StockVehicleReadings() }
         let writable = outgoing.isEmpty && writeCharacteristic != nil && peripheral.canSendWriteWithoutResponse
@@ -731,6 +742,16 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
             return StockVehicleReadings()
         }
         guard phase == .active else { return StockVehicleReadings() }
+        if canSyncStatusTheme, writable, !stockTelemetry.hasReadInFlight(at: now), let mode = statusTheme.pending(at: now) {
+            let request = mode.request
+            statusTheme.attempted(mode)
+            do {
+                try send(command: request.command, destination: request.dst, index: request.index, payload: request.payload)
+            } catch {
+                logBLE("原厂状态栏配色指令未能发送")
+            }
+            return stockTelemetry.readings(at: now)
+        }
         var message: String?
         let field = stockTelemetry.next(at: now, canSend: writable, includeSpeed: includeSpeed) { message = $0 }
         if let message { logBLE(message) }
@@ -956,6 +977,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     private func resetAttempt() {
         epoch &+= 1
         stockTelemetry = StockVehicleTelemetry(rangeMode: rangeMode)
+        statusTheme = DashboardStatusThemeSync()
         deadlineTask?.cancel()
         retryTask?.cancel()
         writeWatchdog?.cancel()

@@ -4,7 +4,7 @@ import Foundation
 import UIKit
 
 final class DashboardPreviewState: ObservableObject {
-    @Published var image: UIImage?
+    @Published var frame: (image: UIImage, showsTireExample: Bool)?
 }
 
 final class DashboardStockState: ObservableObject {
@@ -104,9 +104,6 @@ final class DashboardController: ObservableObject {
     }
     @Published private(set) var pendingWallpapers: [DashboardTheme: UUID] = [:]
     @Published var wallpaperError: String?
-    @Published var enhanceClusterIcons = UserDefaults.standard.bool(forKey: "dashboard.enhanceClusterIcons") {
-        didSet { UserDefaults.standard.set(enhanceClusterIcons, forKey: "dashboard.enhanceClusterIcons") }
-    }
     @Published var demoMode = false
     @Published var dashboardIP = "192.168.1.1" {
         didSet { UserDefaults.standard.set(dashboardIP, forKey: "dashboard.ip") }
@@ -143,6 +140,7 @@ final class DashboardController: ObservableObject {
     private let streamer = NinebotStreamer()
     private let bmsOverlay = BMSOverlayPresenter()
     private var lastPreviewAt: TimeInterval = 0
+    private var lastStatusSampleAt: TimeInterval = -.infinity
     private var renderTimer: Timer?
     private var trip = TripStats(heartbeatTimeout: NinebotStreamer.heartbeatTimeout)
     private var cancellables = Set<AnyCancellable>()
@@ -628,7 +626,8 @@ final class DashboardController: ObservableObject {
         }
 
         let uptime = ProcessInfo.processInfo.systemUptime
-        let stock = vehicle.pollStockTelemetry(at: uptime, includeSpeed: hybridSpeedEnabled)
+        let stock = vehicle.pollStockTelemetry(at: uptime, includeSpeed: hybridSpeedEnabled,
+                                               canSyncStatusTheme: streaming && !waitingForPower && streamer.state == .streaming)
         stock.apply(to: &s)
         let fix = fusion.speedFix(at: now)
         (s.speedKph, s.speedSource) = speedSelector.select(bluetooth: hybridSpeedEnabled ? stock.speedKph : nil,
@@ -693,6 +692,10 @@ final class DashboardController: ObservableObject {
         requestFrame(preview: wantsPreview, video: sendVideo, at: uptime)
     }
 
+    private var canShowPreviewTireExample: Bool {
+        !streaming && !demoMode && !snapshot.stockVehicle.tires.hasSamples
+    }
+
     // Keep one job in flight. The UI publishes completed images only to the preview card.
     private func requestFrame(preview wantsPreview: Bool, video: Bool, at uptime: TimeInterval) {
         guard (wantsPreview || video), !drawingFrame else { return }
@@ -700,6 +703,7 @@ final class DashboardController: ObservableObject {
         if wantsPreview { lastPreviewAt = uptime }
         let theme = self.theme, s = snapshot, session = udpSession, epoch = previewEpoch
         let wallpaper = wallpaperFrame(at: uptime), style = styles[theme.rawValue] ?? ThemeStyle()
+        let showsTireExample = wantsPreview && !video && canShowPreviewTireExample
         let showsNavigation = rideNavigation.enabled
         var guidance = theme == .navHUD ? rideNavigation.frame : GuidanceFrame()
         if theme == .navHUD && showsNavigation && rideNavigation.car {
@@ -720,30 +724,42 @@ final class DashboardController: ObservableObject {
         }
         guidance.headingUp = rideNavigation.headingUp
         guidance.travelHeading = s.isSimulated && !rideNavigation.car ? s.headingDegrees : rideNavigation.travelHeading
-        let renderer = self.renderer, enhanceIcons = enhanceClusterIcons
+        let renderer = self.renderer
+        let samplesStatus = video && s.bleConnected && streamer.state == .streaming && uptime - lastStatusSampleAt >= 1
         drawing.async { [weak self, guidance] in
             autoreleasepool {
                 var buffer: CVPixelBuffer?
                 var image: UIImage?
+                var statusLuminance: Int?
                 let capture: ((UIImage?) -> Void)? = wantsPreview ? { image = $0 } : nil
+                let sample: ((Int) -> Void)? = samplesStatus ? { statusLuminance = $0 } : nil
                 if video, let next = renderer.makePixelBuffer(),
                    renderer.render(snapshot: s, theme: theme, into: next, wallpaper: wallpaper, style: style,
-                                   guidance: guidance, showsNavigation: showsNavigation,
-                                   enhanceClusterIcons: enhanceIcons, capturePreview: capture) {
+                                   guidance: guidance, showsNavigation: showsNavigation, capturePreview: capture,
+                                   captureStatusLuminance: sample) {
                     buffer = next
                 } else if wantsPreview {
-                    image = renderer.renderPreviewImage(snapshot: s, theme: theme, wallpaper: wallpaper, style: style,
+                    var previewSnapshot = s
+                    if showsTireExample { previewSnapshot.stockVehicle.tires = .example }
+                    image = renderer.renderPreviewImage(snapshot: previewSnapshot, theme: theme, wallpaper: wallpaper, style: style,
                                                         guidance: guidance, showsNavigation: showsNavigation)
                 }
-                let completed = (buffer, image)
+                let completed = (buffer, image, statusLuminance)
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     self.drawingFrame = false
                     guard self.theme == theme, self.previewEpoch == epoch else { return }
                     if let buffer = completed.0, self.streaming, !self.waitingForPower, self.udpSession == session {
                         self.streamer.submitFrame(buffer, timestampMs: Int64(uptime * 1000))
+                        if let luminance = completed.2, self.streamer.state == .streaming {
+                            self.lastStatusSampleAt = uptime
+                            self.vehicle.observeDashboardStatus(luminance: luminance, at: uptime)
+                        }
                     }
-                    if let image = completed.1, self.previewOnScreen, !self.previewCovered { self.preview.image = image }
+                    if let image = completed.1, self.previewOnScreen, !self.previewCovered,
+                       !showsTireExample || self.canShowPreviewTireExample {
+                        self.preview.frame = (image, showsTireExample)
+                    }
                 }
             }
         }

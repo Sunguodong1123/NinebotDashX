@@ -7,6 +7,8 @@ final class Ride {
     double speed, peak, km, heading, altitude, g, peakPower, peakRegen;
     double power=Double.NaN, battery=Double.NaN, range=Double.NaN;
     long gpsTime=-1, lastBeat=-1, segment=-1, elapsed, powerAt=-1, batteryAt=-1, rangeAt=-1;
+    TireReadings tires;
+    private long tiresAt=-1;
     boolean moving, demo, authenticated;
     private boolean hybrid = true, wheelMoving, high;
     private long wheelAt = -1, lastFix = -1, aboveSince = -1, belowSince = -1;
@@ -71,6 +73,53 @@ final class Ride {
         if (data.length != 2) return Double.NaN;
         int raw = (data[0] & 255) | ((data[1] & 255) << 8);
         return raw <= 3000 ? raw / 10.0 : Double.NaN;
+    }
+    static final class TireReadings {
+        static final int LENGTH=10;
+        static final long LIFETIME=60_000;
+        private static final TireReadings EXAMPLE=new TireReadings(2.4,2.6,25,30);
+        static final TireReadings EMPTY=new TireReadings(Double.NaN,Double.NaN,Double.NaN,Double.NaN);
+        final double frontPressure, rearPressure, frontTemperature, rearTemperature;
+        final String frontPressureText, rearPressureText, frontTemperatureText, rearTemperatureText;
+
+        private TireReadings(double frontPressure,double rearPressure,double frontTemperature,double rearTemperature) {
+            this.frontPressure=frontPressure;
+            this.rearPressure=rearPressure;
+            this.frontTemperature=frontTemperature;
+            this.rearTemperature=rearTemperature;
+            frontPressureText=pressureText(frontPressure);
+            rearPressureText=pressureText(rearPressure);
+            frontTemperatureText=temperatureText(frontTemperature);
+            rearTemperatureText=temperatureText(rearTemperature);
+        }
+
+        static TireReadings decode(byte[] data) {
+            if(data==null||data.length!=LENGTH)return null;
+            return new TireReadings(pressure(data[3]),pressure(data[2]),temperature(data[5]),temperature(data[4]));
+        }
+
+        private static double pressure(byte value) {
+            int raw=value&255;
+            return raw==0?Double.NaN:raw*.02;
+        }
+
+        private static double temperature(byte value) {
+            int raw=value&255;
+            return raw==0?Double.NaN:raw-40;
+        }
+
+        private static String pressureText(double pressure) {
+            return Double.isFinite(pressure)?fmt("%.1f bar",pressure):"— bar";
+        }
+
+        private static String temperatureText(double temperature) {
+            return Double.isFinite(temperature)?fmt("%.0f°C",temperature):"—°C";
+        }
+
+        private boolean hasSample() {
+            return Double.isFinite(frontPressure)||Double.isFinite(rearPressure)
+                ||Double.isFinite(frontTemperature)||Double.isFinite(rearTemperature);
+        }
     }
     private static boolean fresh(long now, long stamp, long lifetime) {
         return stamp >= 0 && now >= stamp && now - stamp < lifetime;
@@ -172,7 +221,12 @@ final class Ride {
             case 0x25:case 0xaf:range=value;rangeAt=now;break;
         }
     }
-    synchronized void clearVehicle(){clearWheel();authenticated=false;batteryAt=rangeAt=powerAt=-1;}
+    synchronized void tireReading(TireReadings update,long now) {
+        tires=update.hasSample()?update:null;
+        tiresAt=now;
+    }
+    synchronized void clearTires(){tires=null;tiresAt=-1;}
+    synchronized void clearVehicle(){clearWheel();clearTires();authenticated=false;batteryAt=rangeAt=powerAt=-1;}
     synchronized String speedSourceAt(long now) {
         selectSpeed(now);
         return source.label;
@@ -187,8 +241,15 @@ final class Ride {
         r.power=powerAt>=0&&now-powerAt<2500?power:Double.NaN;
         r.battery=batteryAt>=0&&now-batteryAt<9000?battery:Double.NaN;
         r.range=rangeAt>=0&&now-rangeAt<9000?range:Double.NaN;
+        r.tires=authenticated&&fresh(now,tiresAt,TireReadings.LIFETIME)?tires:null;
         r.peakPower=peakPower;r.peakRegen=peakRegen;r.history.addAll(history);return r;
     }
+    Ride previewSnapshot(long now,int maximum,boolean allowTireExample){
+        Ride frame=snapshot(now,maximum);
+        if(allowTireExample&&frame.tires==null)frame.tires=TireReadings.EXAMPLE;
+        return frame;
+    }
+    boolean showsTireExample(){return !demo&&tires==TireReadings.EXAMPLE;}
     static Ride demo(long now,int max,AccelerationDisplayFilter display){
         Ride r=new Ride();r.demo=true;r.limit=max;r.gpsTime=now;
         double t=now/1000.0;
@@ -196,6 +257,7 @@ final class Ride {
         r.elapsed=(long)((480+t%120)*1000);r.km=r.elapsed/3600000.0*max*.41;
         r.g=display.update(.33*Math.cos(t*.32),now);r.heading=(t*1.8)%360;r.altitude=32;
         r.power=1100+2000*Math.sin(t*.49);r.peakPower=3100;r.peakRegen=900;r.battery=86;r.range=62.5;
+        r.tires=TireReadings.EXAMPLE;
         for(int i=35;i>=0;i--)r.history.add((.48+.48*Math.sin((t-i)*.32))*max);
         return r;
     }
