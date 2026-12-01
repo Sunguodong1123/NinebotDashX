@@ -45,6 +45,7 @@ final class Dashboard {
             font=Typeface.create(a.getDouble(8)>.5?"sans-serif-black":"sans-serif-medium",Typeface.NORMAL);
         }
         String value(Ride r){
+            if(value.equals("骑行时长"))return r.field("timeLabel");
             int start=value.indexOf('{');if(start<0)return value;
             StringBuilder result=new StringBuilder();int pos=0;
             while(start>=0){int end=value.indexOf('}',start);result.append(value,pos,start).append(r.field(value.substring(start+1,end)));pos=end+1;start=value.indexOf('{',pos);}
@@ -111,47 +112,60 @@ final class Dashboard {
         p.setStyle(Paint.Style.FILL);p.setTextSkewX(0);
     }
     private void drawTires(Canvas canvas,String theme,Ride.TireReadings tires) {
-        int x,y,width=156;
+        int x,y,width,height;
         switch(theme){
-            case "sport": x=338;y=432;break;
-            case "trackpro": x=437;y=287;break;
-            case "daylight": x=635;y=419;break;
-            case "bmwSport": x=240;y=248;break;
-            case "hyperdrive": x=180;y=431;break;
-            case "firefly": x=34;y=379;break;
-            case "blade": x=641;y=427;break;
-            case "kinetik": x=245;y=420;break;
-            case "virtualCockpit": x=150;y=437;width=126;break;
-            default: x=346;y=432;break;
+            case "sport": x=318;y=421;width=196;height=44;break;
+            case "trackpro": x=412;y=278;width=178;height=43;break;
+            case "daylight": x=622;y=412;width=182;height=43;break;
+            case "bmwSport": x=228;y=244;width=180;height=40;break;
+            case "hyperdrive": x=160;y=415;width=196;height=45;break;
+            case "firefly": x=20;y=373;width=184;height=39;break;
+            case "blade": x=628;y=416;width=182;height=44;break;
+            case "kinetik": x=228;y=373;width=190;height=38;break;
+            case "virtualCockpit": x=103;y=430;width=172;height=40;break;
+            default: x=326;y=421;width=196;height=44;break;
         }
         boolean light="daylight".equals(theme);
-        int shadow=wall==null&&movie==null?0:light?0x80ffffff:0xa0000000;
+        int numberInk=light?0xff101521:0xfff3f8ff;
+        int unitInk=light?0xff303e55:0xffc6d4e7;
+        int shadow=wall==null&&movie==null?0:light?0xd9ffffff:0xd9000000;
         float column=width/2f;
-        drawTireGroup(canvas,x,y,column,"F",tires.frontPressureText,tires.frontTemperatureText,light,shadow);
-        drawTireGroup(canvas,x+column,y,column,"R",tires.rearPressureText,tires.rearTemperatureText,light,shadow);
+        float left=x+(column-82)/2, midY=y+height/2f;
+        canvas.save();
+        canvas.clipRect(x,y,x+width,y+height);
+        drawTireGroup(canvas,left,midY,"F",tires.frontPressureText,tires.frontTemperatureText,numberInk,unitInk,shadow);
+        drawTireGroup(canvas,left+column,midY,"R",tires.rearPressureText,tires.rearTemperatureText,numberInk,unitInk,shadow);
+        canvas.restore();
     }
-    private void drawTireGroup(Canvas canvas,float x,float y,float column,String wheel,String pressure,
-                               String temperature,boolean light,int shadow) {
-        float innerWidth=Math.min(64,column-4);
-        float left=x+(column-innerWidth)/2;
+    private void drawTireGroup(Canvas canvas,float x,float midY,String wheel,String pressure,
+                               String temperature,int numberInk,int unitInk,int shadow) {
         tireText.setTypeface(TIRE_PRESSURE_FONT);
-        tireText.setColor(light?0xff17283e:0xffe8f0fa);
-        drawTireInk(canvas,wheel,left,y+9.5f,12,12,true,shadow);
-        drawTireInk(canvas,pressure,left+16,y+4,innerWidth-16,10.5f,false,shadow);
+        tireText.setColor(numberInk);
+        drawTireInk(canvas,wheel,x,midY-8,16,16,Paint.Align.CENTER,shadow);
+        drawTireInk(canvas,pressure,x+18,midY-16,38,16,Paint.Align.RIGHT,shadow);
         tireText.setTypeface(TIRE_TEMPERATURE_FONT);
-        tireText.setColor(light?0xff465767:0xffa7b4cb);
-        drawTireInk(canvas,temperature,left+16,y+17,innerWidth-16,9.5f,false,shadow);
+        drawTireInk(canvas,temperature,x+18,midY+2,38,14,Paint.Align.RIGHT,shadow);
+        tireText.setColor(unitInk);
+        drawTireInk(canvas,"bar",x+59,midY-10,23,10,Paint.Align.LEFT,shadow);
+        drawTireInk(canvas,"°C",x+59,midY+6,23,10,Paint.Align.LEFT,shadow);
     }
     private void drawTireInk(Canvas canvas,String value,float x,float y,float width,float height,
-                             boolean center,int shadow) {
+                             Paint.Align align,int shadow) {
+        float alignment=align==Paint.Align.RIGHT?1:align==Paint.Align.CENTER?.5f:0;
+        if(value.equals("—")){
+            float dashWidth=Math.min(width,height*1.05f);
+            float left=x+(width-dashWidth)*alignment, top=y+height*.47f;
+            canvas.drawRect(left,top,left+dashWidth,top+Math.max(1,height*.08f),tireText);
+            return;
+        }
         tireText.getTextBounds(value,0,value.length(),glyph);
         if(glyph.isEmpty())return;
         float scale=Math.min(width/glyph.width(),height/glyph.height());
-        float offset=center?(width-glyph.width()*scale)/2:0;
+        float offset=(width-glyph.width()*scale)*alignment;
         canvas.save();
         canvas.translate(x+offset,y+(height-glyph.height()*scale)/2);
         canvas.scale(scale,scale);
-        if(shadow!=0)tireText.setShadowLayer(2/scale,0,1/scale,shadow);
+        if(shadow!=0)tireText.setShadowLayer(2/scale,0,0,shadow);
         canvas.drawText(value,-glyph.left,-glyph.top,tireText);
         tireText.clearShadowLayer();
         canvas.restore();

@@ -71,7 +71,7 @@ extension RidePanel {
         navNumber(value,unit:motor == nil ? "G":"W",x:270,y:337,w:308,h:motor == nil ? 42:47,align:.center,color:(motor ?? 0) < 0 ? green:.white)
         type(motor == nil ? "纵向加速度" : (motor ?? 0)<0 ? "动能回收" : String(format:"实时功率 · 峰值 %.0fW",s.peakPowerWatts),264,407,320,12,muted,.center)
         type("里程",24,380,98,12,muted)
-        navNumber(String(format:"%.1f",s.tripDistanceKm),unit:"km",x:24,y:408,w:121,h:23,align:.left)
+        navNumber(String(format:"%.1f",s.displayedTripDistanceKm),unit:"km",x:24,y:408,w:121,h:23,align:.left)
         type("极速",161,380,85,12,muted); type(peak,161,408,97,23,gold,italic:true)
         let pct = s.batteryPercent ?? s.phonePercent
         type(s.batteryPercent == nil ? "手机电量":"车电",576,380,111,12,muted,.right)

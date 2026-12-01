@@ -54,7 +54,7 @@ struct SettingsView: View {
                 AppUpdateSection()
 
                 Section("操作") {
-                    Button("里程清零") { controller.resetTrip() }
+                    Button("清零 App 行程统计") { controller.resetTrip() }
                     Button("导出日志 (.txt)") { exportLogs() }
                 }
 

@@ -46,13 +46,14 @@ for field in StockVehicleField.allCases {
 precondition(StockVehicleField.allCases.map { Array(try! $0.request.encode()) } == [
     [0x5a,0xa5,1,0x3e,1,1,0xb5,2], [0x5a,0xa5,1,0x3e,1,1,0x25,2],
     [0x5a,0xa5,1,0x3e,1,1,0xbd,2], [0x5a,0xa5,1,0x3e,1,1,0xaf,2], [0x5a,0xa5,1,0x3e,1,1,0x26,2],
-    [0x5a,0xa5,1,0x3e,4,1,0x8a,10]
+    [0x5a,0xa5,1,0x3e,4,1,0x8a,10],
+    [0x5a,0xa5,1,0x3e,1,1,0xb9,2], [0x5a,0xa5,1,0x3e,1,1,0xba,2]
 ])
 precondition(!allowed(VehicleBLEFrame(src: 0x3e, dst: 1, command: 1, index: 0x8a, payload: Data([10]))))
 precondition(!allowed(VehicleBLEFrame(src: 0x3e, dst: 4, command: 1, index: 0xb5, payload: Data([2]))))
 precondition(allowed(VehicleBLEFrame(src: 0x3e, dst: 0x23, command: 0x71, index: 0, payload: Data([1])), active: false))
 precondition(allowed(VehicleBLEFrame(src: 0x3e, dst: 0x23, command: 0x71, index: 0, payload: Data([0])), projection: false))
-print("Six exact read frames permitted in the active authenticated session; navigation unaffected.")
+print("Eight exact read frames permitted in the active authenticated session; navigation unaffected.")
 
 precondition(request(0, false) == nil && request(0) == .battery)
 reply(.battery, [89, 0], at: 0.01, source: 4)
@@ -74,14 +75,35 @@ dash.speedKph = 27.5
 initial.apply(to: &dash)
 precondition(dash.speedKph == 27.5 && dash.vehiclePowerWatts == 1500 && dash.batteryPercent == 89)
 precondition(dash.vehicleRangeKm == 83 && dash.batterySource == .vehicleBLE && dash.stockVehicle.rangeKm == 83)
+precondition(request(0.205) == .tripDistance)
+reply(.runningTime, [0x06,0x07], at: 0.207)
+reply(.tripDistance, [0x5d,0], at: 0.21)
+precondition(request(0.22) == .runningTime)
+reply(.runningTime, [0x06,0x07], at: 0.23)
+let tripReadings = polls.readings(at: 0.24)
+precondition(tripReadings.tripDistanceKm == 9.3 && tripReadings.runningTimeSec == 1798)
 precondition(request(0.395) == .power)
 reply(.power, [0x12,0xfd], at: 0.4)
 precondition(polls.readings(at: 0.41).watts == -750)
 precondition(request(0.66) == .power)
 reply(.power, [0, 0], at: 0.68)
-precondition(polls.readings(at: 0.7).watts == 0 && messages.count == 4)
+precondition(polls.readings(at: 0.7).watts == 0 && messages.count == 6)
 precondition(polls.readings(at: 3.3).watts == nil && polls.readings(at: 3.3).batteryPercent == 89)
 precondition(polls.readings(at: 9.09).batteryPercent == nil && polls.readings(at: 9.09).rangeKm == nil)
+var tripDisplay = TelemetrySnapshot()
+tripDisplay.tripDistanceKm = 1.25
+tripDisplay.tripDurationSec = 83
+tripReadings.apply(to: &tripDisplay)
+precondition(tripDisplay.displayedTripDistanceKm == 9.3 && tripDisplay.displayedTripDurationSec == 1798)
+tripDisplay.isSimulated = true
+precondition(tripDisplay.displayedTripDistanceKm == 1.25 && tripDisplay.displayedTripDurationSec == 83)
+tripDisplay.isSimulated = false
+polls.readings(at: 9.22).apply(to: &tripDisplay)
+precondition(tripDisplay.displayedTripDistanceKm == 1.25 && tripDisplay.displayedTripDurationSec == 1798)
+polls.readings(at: 9.24).apply(to: &tripDisplay)
+precondition(tripDisplay.displayedTripDistanceKm == 1.25 && tripDisplay.displayedTripDurationSec == 83)
+StockVehicleReadings(tripDistanceKm: 0, runningTimeSec: 0).apply(to: &tripDisplay)
+precondition(tripDisplay.displayedTripDistanceKm == 0 && tripDisplay.displayedTripDurationSec == 0)
 print("89%, 83 km, 1500 W, regen, valid zero, independent expiry and original speed passed.")
 
 polls = StockVehicleTelemetry()
@@ -93,6 +115,11 @@ precondition(request(10.84) == .power)
 reply(.power, [9], at: 10.85)
 precondition(request(10.86) == .speed)
 reply(.speed, [0xff,0xff], at: 10.87)
+precondition(request(10.88) == .tripDistance)
+reply(.tripDistance, [0xff,0xff], at: 10.89)
+precondition(request(10.90) == .runningTime)
+reply(.runningTime, [1], at: 10.91)
+precondition(polls.readings(at: 11).tripDistanceKm == nil && polls.readings(at: 11).runningTimeSec == nil)
 precondition(request(11) == nil && request(14.83) == .battery)
 reply(.battery, [255,0], at: 14.84)
 precondition(polls.readings(at: 14.84).batteryPercent == nil)
@@ -127,12 +154,12 @@ polls.sendFailed(at: 0) { messages.append($0) }
 precondition(request(0.01) == .range)
 reply(.range, [5,0], at: 0.02)
 var slowOrder: [StockVehicleField] = []
-for now in [20.0, 40, 60, 80] {
+for now in [20.0, 40, 60, 80, 100, 120] {
     let field = request(now)!
     slowOrder.append(field)
     reply(field, [1,0], at: now + 0.01)
 }
-precondition(slowOrder == [.power, .speed, .battery, .range])
+precondition(slowOrder == [.power, .speed, .tripDistance, .runningTime, .battery, .range])
 print("Transport failure and sparse dashboard ticks do not starve other fields.")
 
 polls = StockVehicleTelemetry()
@@ -147,6 +174,10 @@ precondition(request(0.04) == .power)
 reply(.power, [0,0], at: 0.05)
 precondition(request(0.052) == .speed)
 reply(.speed, [0,0], at: 0.055)
+precondition(request(0.056) == .tripDistance)
+reply(.tripDistance, [0,0], at: 0.057)
+precondition(request(0.058) == .runningTime)
+reply(.runningTime, [0,0], at: 0.059)
 precondition(request(0.06) == .preciseRange)
 reply(.range, [0x39,0x03], at: 0.07)
 precondition(polls.readings(at: 0.07).rangeKm == nil)
@@ -154,6 +185,7 @@ reply(.preciseRange, [0x7a,0x02], at: 0.08)
 precondition(messages.last?.contains("63.4 km [7A 02]") == true)
 let reading = polls.readings(at: 0.1)
 precondition(reading.rangeMode == .precise && reading.rangeKm == 63.4)
+precondition(reading.tripDistanceKm == 0 && reading.runningTimeSec == 0)
 reading.apply(to: &dash)
 precondition(StockVehicleReadings.rangeText(dash.vehicleRangeKm) == "63.4 km")
 precondition(StockVehicleReadings.rangeText(StockVehicleField.preciseRange.decode(Data([0x76,0x02]))) == "63.0 km")

@@ -77,7 +77,7 @@ final class NavigationHUD {
         boolean motor=Double.isFinite(r.power);
         number(c,motor?Ride.fmt("%.0f",r.power):Ride.fmt("%.2f",r.g),motor?"W":"G",270,337,308,motor?47:42,.5f,r.power<0?GREEN:WHITE);
         text(c,!motor?"纵向加速度":r.power<0?"动能回收":Ride.fmt("实时功率 · 峰值 %.0fW",r.peakPower),264,407,320,12,DIM,.5f,false);
-        text(c,"里程",24,380,98,12,DIM,0,false);number(c,Ride.fmt("%.1f",r.km),"km",24,408,121,23,0,WHITE);
+        text(c,"里程",24,380,98,12,DIM,0,false);number(c,r.field("trip1"),"km",24,408,121,23,0,WHITE);
         text(c,"极速",161,380,85,12,DIM,0,false);text(c,Ride.fmt("%.1f",r.peak),161,408,97,23,GOLD,0,true);
         boolean phone=!Double.isFinite(r.battery);
         double percent=phone?phonePercent(nav):r.battery;

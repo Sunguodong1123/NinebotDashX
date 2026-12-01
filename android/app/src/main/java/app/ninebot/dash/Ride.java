@@ -4,11 +4,18 @@ import java.util.*;
 import java.text.SimpleDateFormat;
 
 final class Ride {
+    static final int GEN2_TRIP_DISTANCE = 0xb9;
+    static final int GEN2_RUNNING_TIME = 0xba;
+    static final int GEN2_READ_LENGTH = 2;
+    private static final long GEN2_TRIP_LIFETIME = 9_000;
     double speed, peak, km, heading, altitude, g, peakPower, peakRegen;
     double power=Double.NaN, battery=Double.NaN, range=Double.NaN;
     long gpsTime=-1, lastBeat=-1, segment=-1, elapsed, powerAt=-1, batteryAt=-1, rangeAt=-1;
     TireReadings tires;
     private long tiresAt=-1;
+    private double gen2DistanceKm;
+    private long gen2RunningMillis;
+    private long gen2DistanceAt = -1, gen2RunningAt = -1;
     boolean moving, demo, authenticated;
     private boolean hybrid = true, wheelMoving, high;
     private long wheelAt = -1, lastFix = -1, aboveSince = -1, belowSince = -1;
@@ -109,11 +116,11 @@ final class Ride {
         }
 
         private static String pressureText(double pressure) {
-            return Double.isFinite(pressure)?fmt("%.1f bar",pressure):"— bar";
+            return Double.isFinite(pressure)?fmt("%.1f",pressure):"—";
         }
 
         private static String temperatureText(double temperature) {
-            return Double.isFinite(temperature)?fmt("%.0f°C",temperature):"—°C";
+            return Double.isFinite(temperature)?fmt("%.0f",temperature):"—";
         }
 
         private boolean hasSample() {
@@ -226,7 +233,26 @@ final class Ride {
         tiresAt=now;
     }
     synchronized void clearTires(){tires=null;tiresAt=-1;}
-    synchronized void clearVehicle(){clearWheel();clearTires();authenticated=false;batteryAt=rangeAt=powerAt=-1;}
+    static boolean isGen2TripRegister(int register) {
+        return register == GEN2_TRIP_DISTANCE || register == GEN2_RUNNING_TIME;
+    }
+    synchronized boolean readGen2Trip(int register, byte[] data, long now) {
+        if (!authenticated || !isGen2TripRegister(register) || data == null || data.length != GEN2_READ_LENGTH) return false;
+        int value = (data[0] & 255) | ((data[1] & 255) << 8);
+        boolean valid = value != 0xffff;
+        if (register == GEN2_TRIP_DISTANCE) {
+            gen2DistanceKm = value / 10.0;
+            gen2DistanceAt = valid ? now : -1;
+        } else {
+            gen2RunningMillis = value * 1000L;
+            gen2RunningAt = valid ? now : -1;
+        }
+        return valid;
+    }
+    synchronized void clearGen2Trip() {
+        gen2DistanceAt = gen2RunningAt = -1;
+    }
+    synchronized void clearVehicle(){clearWheel();clearTires();clearGen2Trip();authenticated=false;batteryAt=rangeAt=powerAt=-1;}
     synchronized String speedSourceAt(long now) {
         selectSpeed(now);
         return source.label;
@@ -242,6 +268,14 @@ final class Ride {
         r.battery=batteryAt>=0&&now-batteryAt<9000?battery:Double.NaN;
         r.range=rangeAt>=0&&now-rangeAt<9000?range:Double.NaN;
         r.tires=authenticated&&fresh(now,tiresAt,TireReadings.LIFETIME)?tires:null;
+        if (authenticated && fresh(now, gen2DistanceAt, GEN2_TRIP_LIFETIME)) {
+            r.gen2DistanceKm = gen2DistanceKm;
+            r.gen2DistanceAt = gen2DistanceAt;
+        }
+        if (authenticated && fresh(now, gen2RunningAt, GEN2_TRIP_LIFETIME)) {
+            r.gen2RunningMillis = gen2RunningMillis;
+            r.gen2RunningAt = gen2RunningAt;
+        }
         r.peakPower=peakPower;r.peakRegen=peakRegen;r.history.addAll(history);return r;
     }
     Ride previewSnapshot(long now,int maximum,boolean allowTireExample){
@@ -278,8 +312,11 @@ final class Ride {
             case "range":return Double.isFinite(range)?fmt("%.1f km",range):"—";
             case "heading":return compass.equals("—")?compass:compass+" "+d+"°";
             case "compass":return compass;
-            case "time":long t=elapsed/1000;return t<3600?fmt("%02d:%02d",t/60,t%60):fmt("%d:%02d:%02d",t/3600,t/60%60,t%60);
-            case "trip2":return fmt("%.2f",km);case "trip1":return fmt("%.1f",km);
+            case "timeLabel":return gen2RunningAt>=0?"运行时长":"骑行时长";
+            case "time":long t=(gen2RunningAt>=0?gen2RunningMillis:elapsed)/1000;
+                return t<3600?fmt("%02d:%02d",t/60,t%60):fmt("%d:%02d:%02d",t/3600,t/60%60,t%60);
+            case "trip2":return fmt("%.2f",gen2DistanceAt>=0?gen2DistanceKm:km);
+            case "trip1":return fmt("%.1f",gen2DistanceAt>=0?gen2DistanceKm:km);
             case "peak":return fmt("%.1f",peak);case "mean":return fmt("%.1f",avg());
             case "regen":return hasPower||peakRegen>0?watts(-peakRegen):"—";case "peakPower":return hasPower||peakPower>0?watts(peakPower):"—";
             case "reference":return fmt("%.0f W",ref());

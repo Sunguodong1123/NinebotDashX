@@ -8,6 +8,8 @@ enum StockVehicleField: UInt8, CaseIterable {
     case preciseRange = 0xaf
     case speed = 0x26
     case tires = 0x8a
+    case tripDistance = 0xb9
+    case runningTime = 0xba
 
     static let display: UInt8 = 0x01
     static let bluetooth: UInt8 = 0x04
@@ -43,7 +45,13 @@ enum StockVehicleField: UInt8, CaseIterable {
         default: return 9
         }
     }
-    var timeout: TimeInterval { self == .tires ? 1.25 : 0.8 }
+    var timeout: TimeInterval {
+        switch self {
+        case .tires: return 1.25
+        case .tripDistance, .runningTime: return 0.5
+        default: return 0.8
+        }
+    }
     var label: String {
         switch self {
         case .battery: return "原厂电量"
@@ -52,6 +60,8 @@ enum StockVehicleField: UInt8, CaseIterable {
         case .power: return "车辆功率"
         case .speed: return "车辆速度 0x26"
         case .tires: return "原厂胎压与胎温"
+        case .tripDistance: return "原车本次里程"
+        case .runningTime: return "原车运行时长"
         }
     }
 
@@ -63,7 +73,9 @@ enum StockVehicleField: UInt8, CaseIterable {
         guard bytes.count == 2 else { return nil }
         let word = UInt16(low) | (UInt16(bytes[bytes.index(after: bytes.startIndex)]) << 8)
         switch self {
-        case .range, .preciseRange: return word == .max ? nil : Double(word) / 10
+        // The authenticated Gen2 MMAX90 capture reports trip distance in tenths of a km.
+        case .range, .preciseRange, .tripDistance: return word == .max ? nil : Double(word) / 10
+        case .runningTime: return word == .max ? nil : Double(word)
         case .power: return Double(Int16(bitPattern: word))
         case .speed: return word <= 3000 ? Double(word) / 10 : nil
         case .battery, .tires: return nil
@@ -105,6 +117,8 @@ struct StockVehicleReadings {
     var speedKph: Double?
     var rangeMode: VehicleRangeMode = .standard
     var tires = StockTires()
+    var tripDistanceKm: Double?
+    var runningTimeSec: TimeInterval?
 
     static func rangeText(_ km: Double?) -> String {
         km.map { String(format: "%.1f km", $0) } ?? "—"
@@ -174,7 +188,8 @@ struct StockVehicleTelemetry {
             }
         }
         guard canSend else { return nil }
-        let fields: [StockVehicleField] = [.battery, rangeMode.field, .power, .speed, .tires]
+        let fields: [StockVehicleField] = [.battery, rangeMode.field, .power, .speed, .tires,
+                                          .tripDistance, .runningTime]
         for offset in fields.indices {
             let index = (cursor + offset) % fields.count
             let field = fields[index]
@@ -234,7 +249,8 @@ struct StockVehicleTelemetry {
                                      reason: String, report: (String) -> Void) {
         pending = nil
         let first = failed.insert(field).inserted
-        due[field] = now + (field == .tires ? (first ? 60 : 300) : (first ? 4 : 15))
+        let slowerRetry = field == .tires || field == .tripDistance || field == .runningTime
+        due[field] = now + (slowerRetry ? (first ? 60 : 300) : (first ? 4 : 15))
         if first { report("\(field.label)：\(reason)，稍后再试") }
     }
 
@@ -250,6 +266,7 @@ struct StockVehicleTelemetry {
             tires = StockTires()
         }
         return StockVehicleReadings(batteryPercent: value(.battery).map(Int.init), rangeKm: value(rangeMode.field),
-                                    watts: value(.power), speedKph: value(.speed), rangeMode: rangeMode, tires: tires)
+                                    watts: value(.power), speedKph: value(.speed), rangeMode: rangeMode, tires: tires,
+                                    tripDistanceKm: value(.tripDistance), runningTimeSec: value(.runningTime))
     }
 }

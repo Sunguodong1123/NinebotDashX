@@ -9,8 +9,10 @@ import java.nio.charset.StandardCharsets;
 /** One selected vehicle, one serialized GATT connection and one outstanding telemetry read. */
 final class VehicleLink {
     static final UUID SERVICE=uart(1),WRITE=uart(2),NOTIFY=uart(3),CCCD=UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
+    private static final int DISPLAY_BOARD=0x01;
     private static final int TIRE_BOARD=0x04, TIRE_REGISTER=0x8a, TIRE_TIMEOUT=1250;
     private static final long TIRE_INTERVAL=30_000;
+    private static final long GEN2_TRIP_INTERVAL=2_500;
     static UUID uart(int i){return UUID.fromString("6e40000"+i+"-b5a3-f393-e0a9-e50e24dcca9e");}
     interface Events {void status(String s);CastSession.StatusSample statusSample();void projection(boolean active);void paired();void ended(boolean retry,String why);}
     enum Phase {DISCOVER,PREPARE,PAIR,AUTH,OPEN,ACTIVE,STANDBY,CLOSED}
@@ -24,6 +26,7 @@ final class VehicleLink {
     private final DashboardStatusTheme statusTheme=new DashboardStatusTheme();
     private boolean statusWrite;
     private int tireMisses;
+    private final int[] gen2TripMisses=new int[2];
     static long now(){return SystemClock.elapsedRealtime();}
     VehicleLink(Context c,BluetoothDevice d,String vehicleName,boolean pairing,Ride r,Events e){
         context=c;device=d;events=e;ride=r;pair=pairing;keys=new OwnerKeys(c);
@@ -132,8 +135,9 @@ final class VehicleLink {
             else if((phase==Phase.ACTIVE||phase==Phase.OPEN)&&index==255&&data.length==1&&data[0]==0){
                 phase=Phase.STANDBY;
                 statusTheme.reset();
-                if(reading==TIRE_REGISTER)reading=-1;
+                if(reading==TIRE_REGISTER||Ride.isGen2TripRegister(reading))reading=-1;
                 ride.clearTires();
+                ride.clearGen2Trip();
                 events.projection(false);
             }
             else if((phase==Phase.ACTIVE||phase==Phase.OPEN)&&index==0x30)send(0x23,0x71,0x30,(byte)1);
@@ -151,7 +155,14 @@ final class VehicleLink {
                 }
                 return;
             }
-            if(src!=1)return;
+            if(src!=DISPLAY_BOARD)return;
+            if(Ride.isGen2TripRegister(index)){
+                if(data.length!=Ride.GEN2_READ_LENGTH)return;
+                reading=-1;
+                if(ride.readGen2Trip(index,data,time))gen2TripMisses[index-Ride.GEN2_TRIP_DISTANCE]=0;
+                else backoffGen2Trip(index,time);
+                return;
+            }
             boolean precise=context.getSharedPreferences("dash",0).getBoolean("precise",false);
             if((index==0xaf&&!precise)||(index==0x25&&precise)){reading=-1;return;}
             reading=-1;
@@ -165,6 +176,12 @@ final class VehicleLink {
         }
     }
     private static int readTimeout(int register){return register==TIRE_REGISTER?TIRE_TIMEOUT:900;}
+    private void backoffGen2Trip(int register,long now){
+        int index=register-Ride.GEN2_TRIP_DISTANCE;
+        int misses=Math.min(2,gen2TripMisses[index]+1);
+        gen2TripMisses[index]=misses;
+        next[register]=now+(misses==1?60_000:300_000);
+    }
     private final Runnable tick=new Runnable(){public void run(){
         if(phase==Phase.CLOSED)return;
         long t=now();
@@ -181,11 +198,12 @@ final class VehicleLink {
                         if(reading==TIRE_REGISTER){
                             tireMisses=Math.min(2,tireMisses+1);
                             next[reading]=t+(tireMisses==1?60_000:300_000);
-                        }else next[reading]=t+4000;
+                        }else if(Ride.isGen2TripRegister(reading))backoffGen2Trip(reading,t);
+                        else next[reading]=t+4000;
                         reading=-1;
                     }
                     boolean precise=context.getSharedPreferences("dash",0).getBoolean("precise",false);
-                    int[] fields={0xb5,precise?0xaf:0x25,0xbd,0x26,TIRE_REGISTER};
+                    int[] fields={0xb5,precise?0xaf:0x25,0xbd,0x26,TIRE_REGISTER,Ride.GEN2_TRIP_DISTANCE,Ride.GEN2_RUNNING_TIME};
                     DashboardStatusTheme.Mode mode=sample!=null&&reading<0?statusTheme.pending(t):null;
                     if(mode!=null)sendStatusTheme(mode);
                     else if(reading<0)for(int n=0;n<fields.length;n++){int f=fields[(slot+n)%fields.length];if(t<next[f] || (f==0x26 && !ride.usesWheel()))continue;
@@ -193,9 +211,12 @@ final class VehicleLink {
                         if(f==TIRE_REGISTER){
                             next[f]=t+TIRE_INTERVAL;
                             send(TIRE_BOARD,1,f,(byte)Ride.TireReadings.LENGTH);
+                        }else if(Ride.isGen2TripRegister(f)){
+                            next[f]=t+GEN2_TRIP_INTERVAL;
+                            send(DISPLAY_BOARD,1,f,(byte)Ride.GEN2_READ_LENGTH);
                         }else{
                             next[f]=t+(f==0xbd?250:f==0x26?500:2500);
-                            send(1,1,f,(byte)2);
+                            send(DISPLAY_BOARD,1,f,(byte)2);
                         }
                         break;
                     }

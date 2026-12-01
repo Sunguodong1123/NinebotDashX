@@ -22,20 +22,18 @@ enum DashboardTheme: String, CaseIterable, Identifiable {
     var subtitle: String { labels.1 }
 
     var tireReadingsFrame: CGRect {
-        let slot: (x: CGFloat, y: CGFloat, width: CGFloat)
         switch self {
-        case .sport: slot = (338, 432, 156)
-        case .navHUD: slot = (346, 432, 156)
-        case .trackpro: slot = (437, 287, 156)
-        case .daylight: slot = (635, 419, 156)
-        case .bmwSport: slot = (240, 248, 156)
-        case .hyperdrive: slot = (180, 431, 156)
-        case .firefly: slot = (34, 379, 156)
-        case .blade: slot = (641, 427, 156)
-        case .kinetik: slot = (245, 420, 156)
-        case .virtualCockpit: slot = (150, 437, 126)
+        case .sport: return CGRect(x: 318, y: 421, width: 196, height: 44)
+        case .navHUD: return CGRect(x: 326, y: 421, width: 196, height: 44)
+        case .trackpro: return CGRect(x: 412, y: 278, width: 178, height: 43)
+        case .daylight: return CGRect(x: 622, y: 412, width: 182, height: 43)
+        case .bmwSport: return CGRect(x: 228, y: 244, width: 180, height: 40)
+        case .hyperdrive: return CGRect(x: 160, y: 415, width: 196, height: 45)
+        case .firefly: return CGRect(x: 20, y: 373, width: 184, height: 39)
+        case .blade: return CGRect(x: 628, y: 416, width: 182, height: 44)
+        case .kinetik: return CGRect(x: 228, y: 373, width: 190, height: 38)
+        case .virtualCockpit: return CGRect(x: 103, y: 430, width: 172, height: 40)
         }
-        return CGRect(x: slot.x, y: slot.y, width: slot.width, height: 30)
     }
 
     func draw(on canvas: DashCanvas, snapshot: TelemetrySnapshot, showsNavigation: Bool = true) {
@@ -81,7 +79,7 @@ struct RidePanel {
     var top: Int { SpeedometerScale.maximum(for: s.dialLimit) }
     var fraction: CGFloat { min(1,max(0, s.speedKph / Double(top))) }
     var speed: String { String(format: "%.0f", s.speedKph) }
-    var trip: String { String(format: "%.2f", s.tripDistanceKm) }
+    var trip: String { String(format: "%.2f", s.displayedTripDistanceKm) }
     var peak: String { String(format: "%.1f", s.maxSpeedKph) }
     var mean: String { String(format: "%.1f", s.avgSpeedKph) }
     var charge: String { s.batteryPercent.map { "\($0)%" } ?? "—" }
@@ -115,9 +113,10 @@ struct RidePanel {
         return mix(rgb(0xff693a),rgb(0xff337d),t-3)
     }
     var time: String {
-        let t = Int(max(0, s.tripDurationSec))
+        let t = Int(max(0, s.displayedTripDurationSec))
         return t < 3600 ? String(format: "%02d:%02d",t/60,t%60) : String(format: "%d:%02d:%02d",t/3600,t/60%60,t%60)
     }
+    var rideTimeLabel: String { s.vehicleRunningTimeSec == nil ? "骑行时长" : "运行时长" }
     var g: CGFloat { min(1,max(-1,s.longitudinalG)) }
     var signedGText: String { g == 0 ? "0.00" : String(format: "%+.2f", g) }
     var phase: CGFloat { s.timestamp.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600) }
@@ -202,8 +201,8 @@ struct RidePanel {
 
     fileprivate func drawTireReadings(in frame: CGRect, light: Bool) {
         let tires = s.stockVehicle.tires
-        let pressureInk = light ? rgb(0x101521) : rgb(0xe8f0fa)
-        let temperatureInk = light ? rgb(0x435065) : muted
+        let numberInk = light ? rgb(0x101521) : rgb(0xf3f8ff)
+        let unitInk = light ? rgb(0x303e55) : rgb(0xc6d4e7)
         let ctx = c.ctx
         ctx.saveGState()
         defer { ctx.restoreGState() }
@@ -215,14 +214,18 @@ struct RidePanel {
         let wheels = [("F", tires.frontPressureBar, tires.frontTemperatureC),
                       ("R", tires.rearPressureBar, tires.rearTemperatureC)]
         let halfWidth = frame.width / 2
-        let groupWidth = min(64, halfWidth - 4)
+        let groupWidth: CGFloat = 82
+        let pressureY = frame.midY - 16
+        let temperatureY = frame.midY + 2
         for (index, (label, pressure, temperature)) in wheels.enumerated() {
             let x = frame.minX + CGFloat(index) * halfWidth + (halfWidth - groupWidth) / 2
-            let pressureText = pressure.map { String(format: "%.1f bar", $0) } ?? "— bar"
-            let temperatureText = temperature.map { String(format: "%.0f°C", $0) } ?? "—°C"
-            type(label, x, frame.midY - 5, 12, 11, pressureInk, .center, weight: .black)
-            type(pressureText, x + 16, frame.minY + 4, groupWidth - 16, 10.5, pressureInk, weight: .black)
-            type(temperatureText, x + 16, frame.minY + 17, groupWidth - 16, 9.5, temperatureInk, weight: .heavy)
+            let pressureText = pressure.map { String(format: "%.1f", $0) } ?? "—"
+            let temperatureText = temperature.map { String(format: "%.0f", $0) } ?? "—"
+            type(label, x, frame.midY - 8, 16, 16, numberInk, .center, weight: .black)
+            type(pressureText, x + 18, pressureY, 38, 16, numberInk, .right, weight: .black)
+            type("bar", x + 59, pressureY + 6, 23, 10, unitInk)
+            type(temperatureText, x + 18, temperatureY, 38, 14, numberInk, .right, weight: .heavy)
+            type("°C", x + 59, temperatureY + 4, 23, 10, unitInk)
         }
     }
 
@@ -545,7 +548,7 @@ private extension RidePanel {
     func blade() {
         c.background(.black)
         type("里程",445,70,37,13,muted)
-        type(String(format:"%.1f",s.tripDistanceKm),483,62,80,23,.white,.right)
+        type(String(format:"%.1f",s.displayedTripDistanceKm),483,62,80,23,.white,.right)
         type("km",570,73,31,11,muted)
         stroke([(23,100),(600,100)],orange.withAlphaComponent(0.62),1.5)
         speedDigits(61,115,293,113,.right,accent:orange,italic:true)
@@ -614,11 +617,11 @@ private extension RidePanel {
             type(pair.0,x,106,70,12,muted);type(String(format:"%.0f",pair.1),x,133,72,27)
             rect(x,170,46,3,i == 0 ? .white : pink)
         }
-        for (i,pair) in [("里程",String(format:"%.1f km",s.tripDistanceKm)),("航向",heading)].enumerated() {
+        for (i,pair) in [("里程",String(format:"%.1f km",s.displayedTripDistanceKm)),("航向",heading)].enumerated() {
             let y = CGFloat(221+i*72)
             type(pair.0,54,y+5,40,12,muted);type(pair.1,98,y,150,18,.white,.right)
             rect(54,y+29,194,3,rgb(0x343038))
-            let f = i == 0 ? min(1,max(0,s.tripDistanceKm/20)) : (s.hasGPSFix || s.isSimulated ? s.headingDegrees/360 : 0)
+            let f = i == 0 ? min(1,max(0,s.displayedTripDistanceKm/20)) : (s.hasGPSFix || s.isSimulated ? s.headingDegrees/360 : 0)
             rect(54,y+28,min(194,max(0,194*f)),5,i == 0 ? pink : .white)
         }
         stroke([(31,233),(15,255),(31,277)],pink,5)
@@ -734,7 +737,7 @@ private extension RidePanel {
         type(drive,628,303,72,13,driveInk);inlinePower(708,288,105,22,align:.right,color:meter.level == .recovery ? green : .white)
         miniPower(628,325,186)
         type("回收 "+regen,628,340,95,9,green);type("峰值 "+peakPower,717,340,96,9,orange,.right)
-        let values=[("本次里程",trip,UIColor.white),("最高车速",peak,orange),("平均车速",mean,aqua),("骑行时长",time,tint),("剩余续航",range,green)]
+        let values=[("本次里程",trip,UIColor.white),("最高车速",peak,orange),("平均车速",mean,aqua),(rideTimeLabel,time,tint),("剩余续航",range,green)]
         for (i,v) in values.enumerated() {
             let x=22+CGFloat(i)*163;card(x,368,153,96,panel,edge)
             type(v.0,x+6,387,141,10,muted,.center);type(v.1,x+6,422,141,20,v.2,.center)
@@ -763,7 +766,7 @@ private extension RidePanel {
         card(20,62,196,157,.white,edge,19);card(20,233,196,157,.white,edge,19)
         card(230,62,368,328,.white,edge,20);card(614,274,214,116,.white,edge,18)
         card(20,404,808,60,.white,edge,13)
-        for (i,v) in [("本次里程",trip,"km",blue),("骑行时长",time,"min:sec",rgb(0x16976a))].enumerated() {
+        for (i,v) in [("本次里程",trip,"km",blue),(rideTimeLabel,time,"min:sec",rgb(0x16976a))].enumerated() {
             let y=CGFloat(i*171);rect(31,80+y,6,23,v.3,3);type(v.0,46,84+y,157,15,slate)
             type(v.1,32,136+y,172,29,dark,.center);type(v.2,33,192+y,170,11,v.3,.center)
         }
@@ -945,7 +948,7 @@ private extension RidePanel {
                 type(v.1,x+51,y+13,135,17,v.2,.right)
             }
         }
-        side(26,"极速",String(format:"%.0f",s.maxSpeedKph),"均速",String(format:"%.0f",s.avgSpeedKph),[("里程",String(format:"%.1f km",s.tripDistanceKm),.white),("航向",heading,.white)])
+        side(26,"极速",String(format:"%.0f",s.maxSpeedKph),"均速",String(format:"%.0f",s.avgSpeedKph),[("里程",String(format:"%.1f km",s.displayedTripDistanceKm),.white),("航向",heading,.white)])
         let chargeState=s.batteryPercent.map { $0 >= 70 ? "充足" : $0 <= 20 ? "偏低" : "正常" } ?? "—"
         let peakW=s.peakPowerWatts>0 || s.vehiclePowerWatts != nil ? String(format:"%.0f W",s.peakPowerWatts) : "—"
         side(636,"车电",charge,"状态",chargeState,[("续航",range,magenta),("峰值",peakW,magenta)])

@@ -39,19 +39,48 @@ public final class Regression {
         Ride fresh=r.snapshot(11000,80);check(fresh.field("range").equals("82.5 km")&&fresh.field("watts").equals("-475"),"vehicle readings");
         check(r.snapshot(20000,80).field("range").equals("—"),"stale range");
         check(r.snapshot(11000,80).field("source").equals("等待车速"),"demo isolated");
+        Ride gen2 = new Ride();
+        gen2.heartbeat(1000);
+        gen2.gps(1100, 36, 0, 20);
+        gen2.gps(2000, 36, 0, 20);
+        gen2.pause(2100);
+        Ride localTrip = gen2.snapshot(2200, 80);
+        check(!gen2.readGen2Trip(Ride.GEN2_TRIP_DISTANCE, hex("d204"), 2200), "Gen2 trip requires authentication");
+        gen2.authenticated = true;
+        check(gen2.readGen2Trip(Ride.GEN2_TRIP_DISTANCE, hex("d204"), 2400)
+            && gen2.readGen2Trip(Ride.GEN2_RUNNING_TIME, hex("4d0e"), 3400), "Gen2 exact little-endian trip fields");
+        check(!gen2.readGen2Trip(Ride.GEN2_RUNNING_TIME, hex("00"), 3400)
+            && !gen2.readGen2Trip(Ride.GEN2_TRIP_DISTANCE, hex("d20400"), 3400)
+            && !gen2.readGen2Trip(0xbb, hex("0100"), 3400), "reject malformed and unapproved Gen2 fields");
+        Ride vehicleTrip = gen2.snapshot(3400, 80);
+        check(vehicleTrip.field("trip1").equals("123.4") && vehicleTrip.field("time").equals("1:01:01")
+            && vehicleTrip.field("timeLabel").equals("运行时长") && vehicleTrip.avg() == localTrip.avg(), "OEM distance and time with local average");
+        Ride onlyRunning = gen2.snapshot(11400, 80);
+        check(onlyRunning.field("trip2").equals(localTrip.field("trip2")) && onlyRunning.field("time").equals("1:01:01"),
+            "Gen2 distance and time expire independently");
+        check(gen2.snapshot(12400, 80).field("time").equals(localTrip.field("time")), "expired Gen2 time falls back to local");
+        check(gen2.readGen2Trip(Ride.GEN2_TRIP_DISTANCE, hex("0000"), 12500)
+            && gen2.readGen2Trip(Ride.GEN2_RUNNING_TIME, hex("0000"), 12500), "zero is a valid Gen2 value");
+        check(gen2.snapshot(12500, 80).field("trip2").equals("0.00")
+            && gen2.snapshot(12500, 80).field("time").equals("00:00"), "display vehicle zero over nonzero local history");
+        check(!gen2.readGen2Trip(Ride.GEN2_RUNNING_TIME, hex("ffff"), 12501)
+            && gen2.snapshot(12501, 80).field("timeLabel").equals("骑行时长")
+            && gen2.snapshot(12501, 80).field("trip2").equals("0.00"), "unavailable runtime clears only that field");
+        gen2.clearVehicle();
+        check(gen2.snapshot(12501, 80).field("trip2").equals(localTrip.field("trip2")), "disconnect clears Gen2 distance");
         // Official BLE frame layout observed on M5 P, with synthetic sensor values.
         Ride.TireReadings tires=Ride.TireReadings.decode(hex("00008278464100000000"));
         check(tires!=null&&Math.abs(tires.frontPressure-2.4)<.0001&&Math.abs(tires.rearPressure-2.6)<.0001
             &&tires.frontTemperature==25&&tires.rearTemperature==30,"tire payload wheel order and units");
-        check(tires.frontPressureText.equals("2.4 bar")&&tires.rearPressureText.equals("2.6 bar")
-            &&tires.frontTemperatureText.equals("25°C")&&tires.rearTemperatureText.equals("30°C"),"two wheel groups and display precision");
+        check(tires.frontPressureText.equals("2.4")&&tires.rearPressureText.equals("2.6")
+            &&tires.frontTemperatureText.equals("25")&&tires.rearTemperatureText.equals("30"),"two wheel groups and display precision");
         Ride.TireReadings front=Ride.TireReadings.decode(hex("00000078002800000000"));
         check(front!=null&&front.frontTemperature==0&&Double.isNaN(front.rearPressure)
-            &&Double.isNaN(front.rearTemperature)&&front.frontTemperatureText.equals("0°C")
-            &&front.rearPressureText.equals("— bar")&&front.rearTemperatureText.equals("—°C"),"missing tire field keeps its placeholder");
+            &&Double.isNaN(front.rearTemperature)&&front.frontTemperatureText.equals("0")
+            &&front.rearPressureText.equals("—")&&front.rearTemperatureText.equals("—"),"missing tire field keeps its placeholder");
         Ride.TireReadings missing=Ride.TireReadings.EMPTY;
-        check(missing.frontPressureText.equals("— bar")&&missing.rearPressureText.equals("— bar")
-            &&missing.frontTemperatureText.equals("—°C")&&missing.rearTemperatureText.equals("—°C"),"stable empty tire groups");
+        check(missing.frontPressureText.equals("—")&&missing.rearPressureText.equals("—")
+            &&missing.frontTemperatureText.equals("—")&&missing.rearTemperatureText.equals("—"),"stable empty tire groups");
         check(Ride.TireReadings.decode(null)==null&&Ride.TireReadings.decode(new byte[6])==null
             &&Ride.TireReadings.decode(new byte[11])==null,"exact ten-byte tire payload");
         Ride tireRide=new Ride();
@@ -151,6 +180,6 @@ public final class Regression {
         check(packets.size()==3&&(packets.get(0)[17]&16)!=0&&(packets.get(2)[17]&8)!=0,"video boundaries");
         java.io.ByteArrayOutputStream copy=new java.io.ByteArrayOutputStream();
         for(byte[] p:packets)copy.write(p,20,p.length-20);check(Arrays.equals(copy.toByteArray(),large),"packet payloads");
-        System.out.println("PASS · ride timing, sample freshness, OEM tires and status colors, iOS crypto fixtures, heartbeat, AVC and UDP.");
+        System.out.println("PASS · ride timing, sample freshness, Gen2 trip, OEM tires and status colors, iOS crypto fixtures, heartbeat, AVC and UDP.");
     }
 }

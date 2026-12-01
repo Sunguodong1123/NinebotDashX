@@ -203,6 +203,11 @@ struct TelemetrySnapshot {
     var batterySource: BatterySource = .none
     var vehicleRangeKm: Double? = nil
     var stockVehicle = StockVehicleReadings()
+    var displayedTripDistanceKm: Double {
+        (isSimulated ? nil : stockVehicle.tripDistanceKm) ?? tripDistanceKm
+    }
+    var vehicleRunningTimeSec: TimeInterval? { isSimulated ? nil : stockVehicle.runningTimeSec }
+    var displayedTripDurationSec: TimeInterval { vehicleRunningTimeSec ?? tripDurationSec }
 
     var bleConnected: Bool = false
     var antBMSConnected: Bool = false
