@@ -38,15 +38,15 @@ final class NavigationDialog {
         carDestination=new EditText(activity);carDestination.setSingleLine(true);
         carDestination.setHint("输入地点名称或地址");carDestination.setText(activity.carMap.draft);
         carPrefs.addView(carDestination);carDestination.setImeOptions(EditorInfo.IME_ACTION_GO);
-        openCar=button(carPrefs,"打开地图",this::share);
-        phoneOnly=button(carPrefs,"仅在手机查看路线",()->activity.carMap.choose(carDestination.getText().toString(),true));
+        openCar=button(carPrefs,"本机 CarLife", this::openCarLife);
+        phoneOnly=button(carPrefs,"在手机查看路线", () -> activity.carMap.open(carDestination.getText().toString()));
         carDestination.setOnEditorActionListener((v,action,event)->{
             if(action!=EditorInfo.IME_ACTION_GO)return false;
-            if(!carDestination.getText().toString().trim().isEmpty())share();
+            if(!carDestination.getText().toString().trim().isEmpty())activity.carMap.open(carDestination.getText().toString());
             return true;
         });
         watch(carDestination,()->{activity.carMap.draft=carDestination.getText().toString();updateCarActions();});
-        label(carPrefs,"留空可自由巡航。共享时左上角显示地图 App 的原始视角，可能包含通知。");
+        label(carPrefs,"在本机 CarLife 小窗内搜索地点和选路线。导航画面进入战机仪表左上角。");
         button(carPrefs,"© OpenStreetMap contributors",()->activity.startActivity(new Intent(Intent.ACTION_VIEW,
             Uri.parse("https://www.openstreetmap.org/copyright"))));
         searchBox=column();page.addView(searchBox);
@@ -120,7 +120,7 @@ final class NavigationDialog {
         dialog=new AlertDialog.Builder(activity).setTitle("导航").setView(scroll).setPositiveButton("完成",null).create();
         modes.setOnItemSelectedListener(selection(i->{
             if(nav.mode()==i)return;
-            if(activity.carMap.busy())activity.carMap.choose();
+            if(nav.car())LocalCarLifeService.end(activity);
             nav.setMode(i);
             if(nav.car()||nav.hasKey())activity.startNavigationLocation();
             keyBox.setVisibility(!nav.car()&&!nav.hasKey()?View.VISIBLE:View.GONE);update();
@@ -130,13 +130,14 @@ final class NavigationDialog {
         dialog.show();dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
 
     }
-    private void share(){ activity.carMap.choose(carDestination.getText().toString(),false); dialog.dismiss(); }
+    private void openCarLife(){
+        dialog.dismiss();
+        LocalCarLifeDialog.show(activity);
+    }
     private void updateCarActions(){
-        boolean busy=activity.carMap.busy(), empty=carDestination.getText().toString().trim().isEmpty();
-        carDestination.setEnabled(!busy);
-        openCar.setText(busy?"取消地图共享":empty?"共享"+nav.provider.label+"地图到仪表":"规划驾车路线并投屏");
-        phoneOnly.setText(empty?"仅在手机打开地图":"仅在手机查看路线");
-        phoneOnly.setVisibility(busy?View.GONE:View.VISIBLE);
+        boolean empty = carDestination.getText().toString().trim().isEmpty();
+        openCar.setText(LocalCarLifeService.running() ? "打开本机 CarLife 小窗" : "本机 CarLife");
+        phoneOnly.setText(empty ? "在手机打开地图" : "在手机查看路线");
     }
     private interface Selection {void pick(int index);}
     private AdapterView.OnItemSelectedListener selection(Selection changed){
@@ -167,7 +168,7 @@ final class NavigationDialog {
         modes.setEnabled(!nav.verifying);
         carPrefs.setVisibility(car?View.VISIBLE:View.GONE);ridingPrefs.setVisibility(car?View.GONE:View.VISIBLE);
         cruiseSource.setVisibility(car?View.VISIBLE:View.GONE);
-        basemapInfo.setText("当前巡航底图 · "+nav.basemapDescription() + (nav.followProvider() ? "。网页使用自身视角，共享时可在手机地图 App 设置 2D / 3D 和朝向。" : ""));
+        basemapInfo.setText("当前巡航底图 · "+nav.basemapDescription() + (nav.followProvider() ? "。网页使用自身视角。" : ""));
         searchBox.setVisibility(car?View.GONE:View.VISIBLE);
         keySummary.setVisibility(car?View.GONE:View.VISIBLE);
         if(car)keyBox.setVisibility(View.GONE);
@@ -180,7 +181,7 @@ final class NavigationDialog {
         NavigationProvider source=nav.provider;
         boolean isBaidu=source==NavigationProvider.BAIDU;
         city.setVisibility(isBaidu?View.VISIBLE:View.GONE);
-        amap.setEnabled(!nav.verifying&&!activity.carMap.busy());baidu.setEnabled(amap.isEnabled());
+        amap.setEnabled(!nav.verifying);baidu.setEnabled(amap.isEnabled());
         key.setHint("粘贴您的"+source.label+"地图 "+source.credential);
         verify.setText("保存并验证 "+source.credential);
         keyHelp.setText(isBaidu ? "在百度地图开放平台创建「服务端」应用，启用地点检索、骑行路线规划和静态图。填写可从手机直接请求的 AK。"

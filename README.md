@@ -1,6 +1,6 @@
 # NinebotDashX
 
-把骑行仪表投到九号电动自行车的五寸车机。iOS 版为 **2.9.4（构建 72）**，安卓测试版为 **0.4.12**。
+把骑行仪表投到九号电动自行车的五寸车机。当前公开版为 iOS **2.9.4（构建 78）** 和 Android **0.4.16**。
 
 [下载最新版 IPA 和 APK](https://github.com/huajiaoshu520/NinebotDashX/releases/latest)
 
@@ -22,7 +22,7 @@
 
 iPhone 可在 DashX 的导航面板中，选择「路线类型 → 汽车导航（免 Key）」，再点路线类型下方的「启动本机 CarPlay」。公开 IPA 与 APK 均不含 MFi 认证材料。首次使用 iOS 本机 CarPlay 时，在「本机 CarPlay → 导入认证文件夹」选择包含自备 `certificate.p7b`、`leaf.cer` 和 `private.x963` 的文件夹，再填入 iPhone 当前 Wi-Fi。App 在本机验证配对材料并自动存入此 iPhone 的钥匙串。同一签名身份下，之后启动或更新可直接复用。启动后，在手机「驾车目的地」输入或搜索地点。点「规划驾车路线」并选择高德或百度，在对应地图 App 确认路线并开始导航，再回到 DashX。内嵌 CarPlay 画面仍可触控。点「完成」返回仪表预览。画面会进入「战机导航」左上角。使用首页原有的「开始投屏到九号 5 寸仪表」按钮即可将仪表画面一起发送。实际运行需要支持本机 CarPlay 的 iPhone 和可使用钥匙串的签名。
 
-iPhone 未启动 CarPlay 时，汽车导航使用苹果地图显示当前位置。Android 的巡航底图可选择服务商网页或 OpenStreetMap。电动车和自行车使用各服务单独保存的 Key 或 AK。
+iPhone 未启动 CarPlay 时，汽车导航使用苹果地图显示当前位置。Android 的巡航底图可选择服务商网页或 OpenStreetMap。Android 0.4.16 开始提供本机 CarLife 小窗，依赖手机提供兼容的车联组件，使用方式见 [Android 说明](android/README.md#汽车导航与本机-carlife)。电动车和自行车使用各服务单独保存的 Key 或 AK。
 
 ## iOS
 

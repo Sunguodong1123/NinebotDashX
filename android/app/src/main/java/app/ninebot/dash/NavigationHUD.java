@@ -59,7 +59,7 @@ final class NavigationHUD {
     private void drawCarMap(Canvas c,RideNavigation nav,Ride ride){
         Rect box=mapRect;
         c.save();c.clipRect(box);c.drawColor(0xff0c151d);
-        if(!PhoneMapService.drawIfSharing(c,box)){
+        if(!LocalCarLifeService.drawInstrumentFrame(c,box)){
             if (nav.followProvider()) {
                 CruiseMapPage page = nav.webPage;
                 android.location.Location fix = nav.rawFix;

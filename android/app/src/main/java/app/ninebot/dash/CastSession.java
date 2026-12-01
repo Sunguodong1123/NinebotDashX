@@ -12,6 +12,17 @@ import java.util.*;
 
 /** All socket, renderer and encoder operations are owned by this thread. */
 final class CastSession extends Thread {
+    static final String FRAME_RATE_KEY = "projection.fps";
+    static final int[] FRAME_RATES = {12, 15, 20, 25, 30};
+
+    static int configuredFrameRate(SharedPreferences prefs) {
+        int rate = prefs.getInt(FRAME_RATE_KEY, 15);
+        for (int supported : FRAME_RATES) {
+            if (supported == rate) return rate;
+        }
+        return 15;
+    }
+
     interface Listener {
         void message(String text);
         void heartbeat();
@@ -21,6 +32,8 @@ final class CastSession extends Thread {
     }
     private final Context context;private final Listener listener;private final Ride ride;
     private final SharedPreferences prefs;
+    private final int frameRate;
+    private final long framePeriodNs;
     private volatile boolean running=true,videoEnabled;
     private volatile int videoGeneration;
     private volatile StatusSample statusSample;
@@ -65,6 +78,8 @@ final class CastSession extends Thread {
         this.automaticPeer = automaticPeer;
         videoEnabled = true;
         prefs = c.getSharedPreferences("dash", 0);
+        frameRate = configuredFrameRate(prefs);
+        framePeriodNs = (1_000_000_000L + frameRate / 2) / frameRate;
         peer = InetAddress.getByName("192.168.1.1");
     }
 
@@ -153,7 +168,7 @@ final class CastSession extends Thread {
         Dashboard dashboard=new Dashboard(context);NinebotProtocol protocol=new NinebotProtocol();
         Map<Integer,Long> probes=new HashMap<>();long nextBeat=0,lastReply=-1;
         boolean online=false,standbySilent=false;int standbyReplies=0;long nextRouteCheck=SystemClock.elapsedRealtime()+3000;
-        VideoEncoder encoder=null;long nextFrame=0,encoderRetry=0,nextSample=0;int failures=0;
+        VideoEncoder encoder=null;long nextFrameNs=0,encoderRetry=0,nextSample=0;int failures=0;
         try{
             while(running){
                 long now=SystemClock.elapsedRealtime();
@@ -176,10 +191,12 @@ final class CastSession extends Thread {
                     else if(standbySilent&&++standbyReplies==2){listener.returned();}
                 }
                 if(online && (now-lastReply>3500||!videoEnabled)){online=false;statusSample=null;ride.pause(now);standbyReplies=0;if(videoEnabled)listener.lost();}
-                if(videoEnabled && now>=nextFrame && now>=encoderRetry){
-                    nextFrame=now+66;
+                long nowNs = SystemClock.elapsedRealtimeNanos();
+                if(videoEnabled && nowNs>=nextFrameNs && now>=encoderRetry){
+                    nextFrameNs += framePeriodNs;
+                    if (nextFrameNs <= nowNs) nextFrameNs = nowNs + framePeriodNs;
                     try{
-                        if(encoder==null)encoder=new VideoEncoder();
+                        if(encoder==null)encoder=new VideoEncoder(frameRate);
                         int theme=prefs.getInt("theme",3),limit=prefs.getInt("scale",80);
                         String id=Dashboard.IDS[theme];
                         int generation=videoGeneration;
@@ -191,10 +208,12 @@ final class CastSession extends Thread {
                             statusSample=new StatusSample(generation,statusLuminance(encoder.pixels),renderedAt);
                             nextSample=renderedAt+DashboardStatusTheme.SAMPLE_INTERVAL;
                         }
-                    }catch(PortUnreachableException e){if(encoder!=null)encoder.keyframe();nextFrame=now+220;}
+                    }catch(PortUnreachableException e){if(encoder!=null)encoder.keyframe();nextFrameNs=nowNs+220_000_000L;}
                     catch(IllegalStateException|IOException e){if(encoder!=null){encoder.close();encoder=null;}encoderRetry=now+Math.min(8000,1000L<<Math.min(3,failures++));listener.message("重试视频编码 · "+e.getMessage());}
                 }else if(!videoEnabled&&encoder!=null){encoder.close();encoder=null;}
-                Thread.sleep(15);
+                long waitMs = videoEnabled && now >= encoderRetry
+                    ? (nextFrameNs - SystemClock.elapsedRealtimeNanos()) / 1_000_000 : 15;
+                Thread.sleep(Math.max(1, Math.min(15, waitMs)));
             }
         }finally{statusSample=null;if(encoder!=null)encoder.close();if(!running){byte[] bye=NinebotProtocol.bye();try{control.send(new DatagramPacket(bye,bye.length));}catch(Exception ignored){}}}
     }
@@ -211,11 +230,11 @@ final class CastSession extends Thread {
         final Bitmap pixels=Bitmap.createBitmap(848,480,Bitmap.Config.ARGB_8888);final Canvas canvas=new Canvas(pixels);
         final MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
         final ByteArrayOutputStream fragments=new ByteArrayOutputStream();long fragmentPts=-1,first=-1;boolean partialKey;
-        VideoEncoder()throws IOException{
+        VideoEncoder(int frameRate)throws IOException{
             try{
                 codec=MediaCodec.createEncoderByType("video/avc");MediaFormat f=MediaFormat.createVideoFormat("video/avc",848,480);
                 f.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);f.setInteger(MediaFormat.KEY_BIT_RATE,1900000);
-                f.setInteger(MediaFormat.KEY_FRAME_RATE,15);f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,1);f.setInteger(MediaFormat.KEY_PROFILE,MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
+                f.setInteger(MediaFormat.KEY_FRAME_RATE,frameRate);f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,1);f.setInteger(MediaFormat.KEY_PROFILE,MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
                 codec.configure(f,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);surface=new GpuEncoderSurface(codec.createInputSurface(),848,480);codec.start();
             }catch(IOException|RuntimeException e){close();throw e;}
         }

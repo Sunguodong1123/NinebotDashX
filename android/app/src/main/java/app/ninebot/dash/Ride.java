@@ -14,8 +14,17 @@ final class Ride {
     private static final long NOS_RELEASE_HOLD = 1250;
     static final long GPS_SPEED_LIFETIME = 2500;
     private static final long GEN2_TRIP_LIFETIME = 9_000;
+    private static final long ANT_BATTERY_LIFETIME = 5_000;
+    private static final long XIAOHA_BATTERY_LIFETIME = 30_000;
+    enum BatterySource { NONE, VEHICLE, ANT, XIAOHA }
+
     double speed, peak, km, heading, altitude, g, peakPower, peakRegen;
     double power=Double.NaN, battery=Double.NaN, range=Double.NaN;
+    double batteryVoltage = Double.NaN;
+    BatterySource batterySource = BatterySource.NONE;
+    private AuxBatteryProtocol.AntReading antBattery;
+    private long antBatteryAt = -1, xiaohaBatteryAt = -1;
+    private int xiaohaBatteryPercent;
     long gpsTime=-1, lastBeat=-1, segment=-1, elapsed, powerAt=-1, batteryAt=-1, rangeAt=-1;
     TireReadings tires;
     private long tiresAt=-1;
@@ -287,6 +296,33 @@ final class Ride {
         tiresAt=now;
     }
     synchronized void clearTires(){tires=null;tiresAt=-1;}
+
+    synchronized void recordAntBattery(AuxBatteryProtocol.AntReading reading, long now) {
+        antBattery = reading;
+        antBatteryAt = now;
+    }
+
+    synchronized AuxBatteryProtocol.AntReading freshAntBattery(long now) {
+        return fresh(now, antBatteryAt, ANT_BATTERY_LIFETIME) ? antBattery : null;
+    }
+
+    synchronized void clearAntBattery() {
+        antBattery = null;
+        antBatteryAt = -1;
+    }
+
+    synchronized void recordXiaohaBattery(int percent, long now) {
+        if (now < xiaohaBatteryAt || percent < 0 || percent > 100) return;
+        xiaohaBatteryPercent = percent;
+        xiaohaBatteryAt = now;
+    }
+
+    synchronized Integer freshXiaohaBattery(long now) {
+        return fresh(now, xiaohaBatteryAt, XIAOHA_BATTERY_LIFETIME) ? xiaohaBatteryPercent : null;
+    }
+
+    synchronized void clearXiaohaBattery() { xiaohaBatteryAt = -1; }
+
     static boolean isGen2TripRegister(int register) {
         return register == GEN2_TRIP_DISTANCE || register == GEN2_RUNNING_TIME;
     }
@@ -364,9 +400,30 @@ final class Ride {
         r.limit=maximum;r.km=km;r.peak=peak;r.elapsed=elapsed+(segment<0?0:Math.max(0,now-segment));
         r.gpsTime=fresh(now,gpsTime,GPS_SPEED_LIFETIME)?gpsTime:-1;r.speed=displayedSpeed(now);r.source=source;r.g=r.gpsTime<0?0:g;
         r.heading=heading;r.altitude=altitude;r.authenticated=authenticated;
-        r.power=powerAt>=0&&now-powerAt<2500?power:Double.NaN;
-        r.powerAt=powerAt;
-        r.battery=batteryAt>=0&&now-batteryAt<9000?battery:Double.NaN;
+        if (fresh(now, powerAt, 2500)) {
+            r.power = power;
+            r.powerAt = powerAt;
+        }
+        AuxBatteryProtocol.AntReading ant = freshAntBattery(now);
+        if (ant != null) {
+            r.batteryVoltage = ant.voltage;
+            if (!Double.isFinite(r.power)) {
+                r.power = ant.watts;
+                peakPower = Math.max(peakPower, r.power);
+                peakRegen = Math.max(peakRegen, -r.power);
+            }
+        }
+        Integer xiaoha = freshXiaohaBattery(now);
+        if (fresh(now, batteryAt, 9000)) {
+            r.battery = battery;
+            r.batterySource = BatterySource.VEHICLE;
+        } else if (ant != null) {
+            r.battery = ant.percent;
+            r.batterySource = BatterySource.ANT;
+        } else if (xiaoha != null) {
+            r.battery = xiaoha;
+            r.batterySource = BatterySource.XIAOHA;
+        }
         r.range=rangeAt>=0&&now-rangeAt<9000?range:Double.NaN;
         r.tires=authenticated&&fresh(now,tiresAt,TireReadings.LIFETIME)?tires:null;
         if (authenticated && fresh(now, gen2DistanceAt, GEN2_TRIP_LIFETIME)) {

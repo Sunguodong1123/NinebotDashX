@@ -24,7 +24,10 @@ public final class MainActivity extends Activity {
     private long demoStartedAt;
     private LinearLayout page;
     private TextView navLine,navTitle;
-    private TextView tireExampleLabel;
+    private TextView tireExampleLabel, batterySummary;
+    private AuxBatteryLink previewBatteries;
+    private Ride batteryRide;
+    private long nextBatteryRefresh;
     private Button navAction,endNav;
     private Button[] themeButtons;
     private int selectedTheme=-1;
@@ -43,7 +46,7 @@ public final class MainActivity extends Activity {
         RideNavigation nav=RideNavigation.get(this);
         nav.setEnabled(enabled);
         cruisePage.active=enabled&&visible;
-        if(!enabled)carMap.cancel();
+        if(!enabled)LocalCarLifeService.end(this);
         else if(prefs.getInt("theme",3)==RideNavigation.THEME){
             wantsNavigationGPS=true;
             startNavigationGPS();
@@ -71,7 +74,7 @@ public final class MainActivity extends Activity {
         boolean active=nav.destination!=null;
         String summary=nav.car()?"自由巡航 · "+nav.basemapDescription():active?"目的地："+nav.destination.optString("name")+"\n"+nav.summary():nav.hasKey()?"已就绪 · 点击搜索目的地开始骑行导航":"未配置"+nav.provider.label+" "+nav.provider.credential+" · 点击配置";
         String title=nav.car()?nav.provider.label+"汽车导航　汽车":nav.provider.label+"骑行导航　"+(nav.prefs.getBoolean("nav.bike",false)?"自行车":"电动车");
-        if(nav.car() && carMap!=null && carMap.busy()) summary=carMap.status();
+        if(nav.car() && LocalCarLifeService.running()) summary="本机 CarLife · 在手机上操作";
         if(!title.contentEquals(navTitle.getText()))navTitle.setText(title);
         if(!summary.contentEquals(navLine.getText()))navLine.setText(summary);
         String action=nav.car()?"设目的地":active?"换地点":nav.hasKey()?"设目的地":"去配置";
@@ -109,6 +112,7 @@ public final class MainActivity extends Activity {
     private VehiclePicker picker;
     private P2pPicker p2pPicker;
     private Button wifiMode, reconnectWifi, switchWifiGroup, directWifiCast;
+    private Spinner projectionFrameRate;
     private Runnable pending;
     private boolean visible;
     private final ExecutorService autoProjectionWorker = Executors.newSingleThreadExecutor();
@@ -123,15 +127,23 @@ public final class MainActivity extends Activity {
         boolean busy=RideService.active||RideService.pairing;String action=busy?"停止当前连接":"开始投屏到九号 5 寸仪表";if(!action.contentEquals(start.getText()))start.setText(action);
         if(busy&&demo.isChecked())demo.setChecked(false);
         directWifiCast.setEnabled(!RideService.pairing);
+        projectionFrameRate.setEnabled(!busy);
         P2pLink.GroupConflict conflict = RideService.p2pConflict;
         switchWifiGroup.setVisibility(conflict != null && conflict.approvalKey() != null ? View.VISIBLE : View.GONE);
         String vehicle=prefs.getString("name","尚未选择车辆");if(!vehicle.contentEquals(chosen.getText()))chosen.setText(vehicle);
         String source="当前来源 · "+(demo.isChecked()?"模拟骑行":RideService.ride.speedSourceAt(SystemClock.elapsedRealtime()));
         if(!source.contentEquals(speedSource.getText()))speedSource.setText(source);
-        carMap.update();updateNav();syncNavigationTheme();
+        updateNav();syncNavigationTheme();
+        long now = SystemClock.elapsedRealtime();
+        if (now >= nextBatteryRefresh) {
+            nextBatteryRefresh = now + 1000;
+            syncPreviewBatteries();
+            updateBatterySummary(now);
+        }
         preview.requestFrame();
-        boolean animatedPreview=demo.isChecked()||RideService.active
-            ||"warpTunnel".equals(Dashboard.IDS[prefs.getInt("theme",3)]);
+        String theme = Dashboard.IDS[prefs.getInt("theme", 3)];
+        boolean animatedPreview=demo.isChecked()||RideService.active || "warpTunnel".equals(theme)
+            || MotionWallpaper.isAnimating(prefs.getString("wall." + theme, ""));
         ui.postDelayed(this,animatedPreview?66:125);
     }};
     int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
@@ -190,6 +202,10 @@ public final class MainActivity extends Activity {
         carMap=new CarMapAction(this);carMap.restore(state);
         updateNav();
         card();label("九号蓝牙连接",18);chosen=label("",14);button("连接 / 管理配对车辆",v->choose());
+        button("蚂蚁 BMS / 小哈电池", v -> check(true, () ->
+            AuxBatteryLink.showSettings(this, this::refreshBatterySettings)));
+        batterySummary = label("", 14);
+        batterySummary.setVisibility(View.GONE);
         button("连接仪表 Wi-Fi",v->startActivity(new Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)));
         wifiMode=button("",v->chooseInstrumentWiFi());
         reconnectWifi = button("一键重连 Wi-Fi Direct 仪表", v -> reconnectInstrument());
@@ -206,6 +222,7 @@ public final class MainActivity extends Activity {
                 if (visible && enabled) ui.post(autoProjectionProbe);
             });
         updateInstrumentWiFi();
+        addProjectionFrameRate();
         card();label("仪表 UI 主题",17);themeButtons=new Button[Dashboard.NAMES.length];
         String[] subtitles={"霓虹圆弧","赛道转速条","强光白底","宝马 TFT 运动","曲速反应堆","Live2D 萨姆","折线功率条","中置功率环","金属红针表盘","路线地图 · 大箭头","3D 曲速隧道"};
         LinearLayout row=null;
@@ -231,12 +248,86 @@ public final class MainActivity extends Activity {
         for(int i=0;i<limits.length;i++){limits[i]=Dashboard.LIMITS[i]+" km/h";if(prefs.getInt("scale",80)==Dashboard.LIMITS[i])current=i;}
         Spinner scale=new Spinner(this);scale.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,limits));root.addView(scale);scale.setSelection(current);scale.setOnItemSelectedListener(listener(i->prefs.edit().putInt("scale",Dashboard.LIMITS[i]).apply()));
         addLivePowerSettings();
-        button("为当前主题选择照片或 GIF",v->{wallTheme=prefs.getInt("theme",3);Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,8);});
+        button("为当前主题选择照片或视频", v -> {
+            wallTheme = prefs.getInt("theme", 3);
+            Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
+                .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"})
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            startActivityForResult(picker, 8);
+        });
         button("恢复当前主题默认壁纸",v->prefs.edit().remove("wall."+Dashboard.IDS[prefs.getInt("theme",3)]).apply());
         option("精准续航通道（按车型支持）","precise",false).setOnCheckedChangeListener((b,on)->{prefs.edit().putBoolean("precise",on).apply();synchronized(RideService.ride){RideService.ride.rangeAt=-1;}});
         option("仪表重新上电后重投","reconnect",true);
         label("应用更新",18);
         button("检查更新",v->ReleaseUpdates.check(this,(Button)v));
+    }
+
+    private void refreshBatterySettings() {
+        if (RideService.active) startService(new Intent(this, RideService.class).setAction(RideService.REFRESH_BATTERIES));
+        else {
+            syncPreviewBatteries();
+            if (previewBatteries != null) previewBatteries.refresh();
+        }
+        updateBatterySummary(SystemClock.elapsedRealtime());
+    }
+
+    private void syncPreviewBatteries() {
+        if (!visible || RideService.active || RideService.pairing || !AuxBatteryLink.configured(this)
+            || !AuxBatteryLink.canConnect(this)) {
+            closePreviewBatteries();
+            return;
+        }
+        Ride current = RideService.ride;
+        if (previewBatteries == null || batteryRide != current) {
+            closePreviewBatteries();
+            batteryRide = current;
+            previewBatteries = new AuxBatteryLink(this, current);
+            previewBatteries.start();
+        }
+    }
+
+    private void closePreviewBatteries() {
+        if (previewBatteries != null) {
+            previewBatteries.close();
+            previewBatteries = null;
+            batteryRide = null;
+        }
+    }
+
+    private void updateBatterySummary(long now) {
+        Ride current = RideService.ride;
+        AuxBatteryProtocol.AntReading ant = current.freshAntBattery(now);
+        Integer xiaoha = current.freshXiaohaBattery(now);
+        ArrayList<String> readings = new ArrayList<>(2);
+        if (ant != null) {
+            String text = String.format(Locale.getDefault(), "蚂蚁 %d%% · %.1f V · %+.1f A", ant.percent, ant.voltage, ant.current);
+            if (ant.maximumTemperature != null) text += String.format(Locale.getDefault(), " · %.0f°C", ant.maximumTemperature);
+            readings.add(text);
+        }
+        if (xiaoha != null) readings.add("小哈 " + xiaoha + "%");
+        String summary = String.join("\n", readings);
+        if (summary.isEmpty() && AuxBatteryLink.configured(this)) summary = "等待已选电池的数据";
+        batterySummary.setText(summary);
+        batterySummary.setVisibility(summary.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private void addProjectionFrameRate() {
+        label("投屏帧率", 16);
+        projectionFrameRate = new Spinner(this);
+        int[] rates = CastSession.FRAME_RATES;
+        String[] labels = new String[rates.length];
+        int current = CastSession.configuredFrameRate(prefs);
+        int selected = 0;
+        for (int i = 0; i < rates.length; i++) {
+            labels[i] = rates[i] + " FPS";
+            if (rates[i] == current) selected = i;
+        }
+        projectionFrameRate.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, labels));
+        root.addView(projectionFrameRate);
+        projectionFrameRate.setSelection(selected);
+        projectionFrameRate.setOnItemSelectedListener(listener(i ->
+            prefs.edit().putInt(CastSession.FRAME_RATE_KEY, rates[i]).apply()));
     }
 
     private void addSpeedSensitivitySettings() {
@@ -344,24 +435,8 @@ public final class MainActivity extends Activity {
     private AdapterView.OnItemSelectedListener listener(Choice cb){return new AdapterView.OnItemSelectedListener(){
         public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int i,long id){cb.select(i);}
     };}
-    void connectForCarMap(Runnable ready) {
-        RideNavigation nav=RideNavigation.get(this);
-        if (!nav.enabled()) return;
-        if (RideService.pairing) { toast("请先完成车辆配对"); return; }
-        if (RideService.active) { ready.run(); return; }
-        String address = prefs.getString("address","");
-        if (address.isEmpty()) { toast("请先在「九号蓝牙连接」配对车辆"); return; }
-        checkProjection(true, () -> {
-            if(!nav.enabled())return;
-            launch(false, address, prefs.getString("name",""));
-            ready.run();
-        });
-    }
-
-    @Override protected void onStart() { super.onStart(); if (carMap != null) carMap.returned(); }
     @Override protected void onStop() {
         if (p2pPicker != null) p2pPicker.dismiss();
-        if (carMap != null) carMap.stopped();
         super.onStop();
     }
 
@@ -497,6 +572,7 @@ public final class MainActivity extends Activity {
             .putExtra("address", address).putExtra("name", name).putExtra("automaticPeer", automaticPeer);
         String peer = prefs.getString("p2pPeer", "");
         try {
+            closePreviewBatteries();
             demo.setChecked(false);
             if (RideService.active) startService(request);
             else startForegroundService(request);
@@ -547,13 +623,13 @@ public final class MainActivity extends Activity {
         }
         if (action != null && grants.length > 0) action.run();
     }
-    protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(req==CarMapAction.REQUEST){carMap.result(result,data);return;}if(req!=8||result!=RESULT_OK||data==null||data.getData()==null)return;
+    protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(req!=8||result!=RESULT_OK||data==null||data.getData()==null)return;
         Uri uri=data.getData();try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);prefs.edit().putString("wall."+Dashboard.IDS[wallTheme],uri.toString()).apply();}
         catch(SecurityException e){toast("无法保存此图片的读取权限");}}
     protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("wallTheme",wallTheme);carMap.save(out);}
     void toast(String text){Toast.makeText(this,text,Toast.LENGTH_LONG).show();}
-    protected void onResume(){super.onResume();visible=true;RideNavigation nav=RideNavigation.get(this);cruisePage.active=nav.enabled();updateBanner.check();wantsNavigationGPS|=nav.destination!=null || prefs.getInt("theme",3)==RideNavigation.THEME;startNavigationGPS();ui.post(tick);ui.post(autoProjectionProbe);}
-    protected void onPause(){super.onPause();visible=false;cruisePage.active=false;RideNavigation.get(this).compass.disable(this);RideService.SpeedMotion.get(this).disable(this);getSystemService(LocationManager.class).removeUpdates(navigationGPS);ui.removeCallbacks(tick);ui.removeCallbacks(autoProjectionProbe);autoProjectionGeneration++;}
+    protected void onResume(){super.onResume();visible=true;nextBatteryRefresh=0;RideNavigation nav=RideNavigation.get(this);cruisePage.active=nav.enabled();updateBanner.check();wantsNavigationGPS|=nav.destination!=null || prefs.getInt("theme",3)==RideNavigation.THEME;startNavigationGPS();ui.post(tick);ui.post(autoProjectionProbe);}
+    protected void onPause(){super.onPause();visible=false;closePreviewBatteries();cruisePage.active=false;RideNavigation.get(this).compass.disable(this);RideService.SpeedMotion.get(this).disable(this);getSystemService(LocationManager.class).removeUpdates(navigationGPS);ui.removeCallbacks(tick);ui.removeCallbacks(autoProjectionProbe);autoProjectionGeneration++;}
     protected void onDestroy(){
         if (RideNavigation.get(this).webPage == cruisePage) RideNavigation.get(this).webPage = null;
         cruisePage.reset();

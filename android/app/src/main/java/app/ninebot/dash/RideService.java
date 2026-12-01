@@ -21,12 +21,14 @@ public final class RideService extends Service {
     static final String START = "project", PAIR = "pair", STOP = "stop";
     static final String WIFI_ONLY = "wifiOnly", RECONNECT = "reconnectP2p", AUTO = "autoProject";
     static final String SWITCH_P2P = "switchP2p";
+    static final String REFRESH_BATTERIES = "refreshBatteries";
     static volatile Ride ride=new Ride();
     static volatile boolean active,pairing;
     static volatile String status="未开始投屏";
     static volatile P2pLink.GroupConflict p2pConflict;
     private final Handler main=new Handler(Looper.getMainLooper());
     private VehicleLink vehicle;private CastSession cast;
+    private AuxBatteryLink batteries;
     private LocationManager locations;private PowerManager.WakeLock lock;private int epoch;
     private String address="",name="";private boolean wants,retry;
     private boolean wifiFirst;
@@ -65,6 +67,11 @@ public final class RideService extends Service {
             halt();
             status = "已停止";
             stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (REFRESH_BATTERIES.equals(action)) {
+            if (active && batteries != null) batteries.refresh();
+            else if (!active && !pairing) stopSelf(startId);
             return START_NOT_STICKY;
         }
         if (SWITCH_P2P.equals(action)) {
@@ -114,6 +121,9 @@ public final class RideService extends Service {
             ride.setHybrid(settings.getBoolean("hybridSpeed", true));
             epoch++;
             if (!pair) {
+                if (batteries != null) batteries.close();
+                batteries = new AuxBatteryLink(this, ride);
+                batteries.start();
                 if (!peer.isEmpty()) settings.edit().putString(AutoProjectionGate.HANDLED_PEER_KEY, peer).apply();
                 lock = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "NinebotDashX:projection");
                 lock.acquire();
@@ -174,14 +184,13 @@ public final class RideService extends Service {
                     halt();RideService.status="P 键配对已确认 · "+name;stopSelf();}
                 public void projection(boolean on){
                     if(!wants||generation!=epoch||address.isEmpty())return;
-                    if(on)startVideo();else{PhoneMapService.end(RideService.this);ride.pause(SystemClock.elapsedRealtime());if(cast!=null)cast.enable(false);
+                    if(on)startVideo();else{ride.pause(SystemClock.elapsedRealtime());if(cast!=null)cast.enable(false);
                         if(!retry)fail("仪表已退出投屏");else show("待机 · 等待原仪表重新上电");}
                 }
                 public void ended(boolean canRetry, String why) {
                     if (!wants || generation != epoch || address.isEmpty()) return;
                     vehicle = null;
                     if (!wifiFirst) {
-                        PhoneMapService.end(RideService.this);
                         if (cast != null) cast.enable(false);
                         ride.pause(SystemClock.elapsedRealtime());
                         if (!retry || !canRetry) { fail(why); return; }
@@ -211,7 +220,7 @@ public final class RideService extends Service {
                 void post(Runnable r){main.post(()->{if(generation==epoch&&wants)r.run();});}
                 public void message(String s){post(()->show(s));}
                 public void heartbeat(){post(()->show("投屏中 · 已收到五寸仪表心跳"));}
-                public void lost(){post(()->{PhoneMapService.end(RideService.this);if(!retry)fail("仪表心跳中断");else show("等待仪表心跳恢复");});}
+                public void lost(){post(()->{if(!retry)fail("仪表心跳中断");else show("等待仪表心跳恢复");});}
                 public void returned(){post(()->{if(retry&&vehicle!=null)vehicle.wake();});}
                 public void p2pConflict(P2pLink.GroupConflict conflict){post(()->p2pConflict=conflict);}
             },automaticPeer);cast.start();
@@ -219,9 +228,9 @@ public final class RideService extends Service {
     }
     private void fail(String why){halt();status=why==null?"连接失败":why;stopSelf();}
     private void halt(){
-        PhoneMapService.end(this);
         epoch++;wants=false;p2pConflict=null;main.removeCallbacksAndMessages(null);
         if(cast!=null){cast.finish();cast=null;}disconnectVehicle();
+        if (batteries != null) { batteries.close(); batteries = null; }
         RideNavigation.get(this).compass.disable(this);
         SpeedMotion.get(this).disable(this);
         if(locations!=null)locations.removeUpdates(gps);if(lock!=null&&lock.isHeld())lock.release();lock=null;

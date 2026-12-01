@@ -147,7 +147,7 @@ final class RideNavigation {
         Location fix = rawFix;
         long now = SystemClock.elapsedRealtime();
         if (!enabled() || !car() || prefs.getInt("theme",3)!=THEME || fix==null || now-fix.getElapsedRealtimeNanos()/1000000>30000
-            || PhoneMapService.transmitting()) return;
+            || LocalCarLifeService.running()) return;
         if (followProvider()) {
             if (webPage != null) webPage.locate(fix, provider);
             return;

@@ -1,6 +1,6 @@
 # NinebotDashX Android
 
-用于九号五寸仪表的安卓测试版，最低 Android 8.0。发布的 APK 使用开发测试签名。手机预览可离线运行。MMAX2 110P 上的首次 P 键配对、原厂遥测、锁屏出画以及断电恢复仍待安卓手机与实车联测。
+用于九号五寸仪表的安卓版本，最低 Android 8.0。发布的 APK 使用开发测试签名。手机预览可离线运行。MMAX2 110P 上的首次 P 键配对、原厂遥测、锁屏出画以及断电恢复仍待安卓手机与实车联测。
 
 1. 离车时可以切换十一款主题，打开「模拟骑行」可查看各量程、功率和动效。
 2. 车上电后点击「选择车辆 / P 键配对」。列表包括手机目前已连接的 GATT 设备。新设备需要收到兼容的九号 V2 广播，保存过的车辆可按设备地址识别。车机提示就绪后短按车上的 P 键。配对记录加密保存在这台安卓手机。
@@ -15,7 +15,19 @@
 
 首页的「测速模式」可选仅 GPS 或蓝牙＋GPS。「车速灵敏度优化」提供轻度、标准、激进三档，默认标准并记住选择。骑行计时从车机对当前投屏心跳的有效回复开始。
 
-每款主题可保存独立照片或 GIF 壁纸。安卓使用 NinebotDash v1.6.0 的 Kotlin 绘制代码渲染同步主题、动效及骑行导航布局，流萤·萨姆沿用已有仪表图层。iOS 版还支持视频与实况照片壁纸、ANT BMS、小哈电池以及七寸投屏路径。
+每款主题可保存独立照片、GIF 或静音循环视频壁纸。含可读取视频段的 Android 动态照片，以及 iPhone 实况照片导出的视频，也可用作动态壁纸。预览和五寸投屏共用壁纸画面。首页「投屏帧率」可选 12／15／20／25／30 FPS，默认 15 FPS，开始投屏前可调整。
+
+「蚂蚁 BMS／小哈电池」可分别选择自己的设备。蚂蚁走独立 BLE 连接读取电量、电压、电流、功率和温度，小哈从所选设备的蓝牙广播读取电量。仪表电量按有效的原车 V2、蚂蚁、小哈依次选取。原车功率缺失时可用蚂蚁功率。投屏期间电池读取由投屏服务维持。
+
+## 汽车导航与本机 CarLife
+
+在「导航 → 汽车导航（免 Key）→ 本机 CarLife」选择手机提供的车联来源。手机内的可触控小窗接收系统 CarLife 画面。选好路线后，画面进入战机仪表左上角，并通过 DashX 的九号五寸连接输出。点击「完成」可返回 DashX，随时可重新打开小窗或停止 CarLife。
+
+- **OPPO Car+** 使用手机系统自带的车联组件。CarWithin 上游曾验证 OPPO PHB110 与九号 KZ110 五寸。
+- **小米 CarWith（实验）** 需要手机具备 CarWith 和小米版 CarLife 组件。可从系统 CarWith 的其他连接方式开启「百度 CarLife 无线连接」。
+- **其他安卓手机（实验）** 在手机自身车联设置中开启兼容的本机 CarLife 无线连接，再由 DashX 尝试连接。不同型号和系统版本需分别验证。
+
+这几个入口依赖手机的系统车联组件。高德、百度骑行导航沿用原有地图服务。
 
 ## 构建与验证
 
@@ -26,8 +38,9 @@
 ```sh
 classes=$(mktemp -d)
 src=app/src/main/java/app/ninebot/dash
-javac -encoding UTF-8 -d "$classes" "$src/Ride.java" "$src/DashboardStatusTheme.java" "$src/OwnerSession.java" "$src/Avc.java" "$src/NinebotProtocol.java" tests/Regression.java
+javac -encoding UTF-8 -d "$classes" "$src/Ride.java" "$src/DashboardStatusTheme.java" "$src/OwnerSession.java" "$src/Avc.java" "$src/NinebotProtocol.java" "$src/AuxBatteryProtocol.java" tests/Regression.java tests/AuxBatteryProtocolRegression.java
 java -cp "$classes" app.ninebot.dash.Regression
+java -cp "$classes" app.ninebot.dash.AuxBatteryProtocolRegression
 javac -encoding UTF-8 -d "$classes" "$src/AutoProjectionGate.java" tests/AutoProjectionRegression.java
 java -cp "$classes" app.ninebot.dash.AutoProjectionRegression
 ```

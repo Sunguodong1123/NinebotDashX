@@ -34,7 +34,8 @@ final class Dashboard {
     private JSONObject layouts, layers;
     private int selectedLimit;
     private List<Slot> slots=new ArrayList<>();
-    private Bitmap backdrop,wall;
+    private Bitmap backdrop,wall,motionFrame;
+    private String motionMime;
     private Movie movie;
     Dashboard(Context ctx){
         context=ctx.getApplicationContext();
@@ -85,12 +86,32 @@ final class Dashboard {
         }
     }
     private void wallpaper(String next){
-        if(next.equals(uri))return;uri=next;wall=null;movie=null;if(next.isEmpty())return;
+        if(next.equals(uri))return;
+        uri=next;
+        wall=null;
+        movie=null;
+        motionFrame=null;
+        motionMime=null;
+        if(next.isEmpty())return;
         try{
-            ContentResolver cr=context.getContentResolver();Uri source=Uri.parse(next);
-            BitmapFactory.Options opts=new BitmapFactory.Options();opts.inJustDecodeBounds=true;
+            ContentResolver cr=context.getContentResolver();
+            Uri source=Uri.parse(next);
+            String declared="content".equals(source.getScheme())?cr.getType(source):null;
+            if(declared!=null && declared.startsWith("video/")){
+                motionMime=declared;
+                return;
+            }
+            BitmapFactory.Options opts=new BitmapFactory.Options();
+            opts.inJustDecodeBounds=true;
             try(InputStream in=cr.openInputStream(source)){BitmapFactory.decodeStream(in,null,opts);}
-            if("image/gif".equalsIgnoreCase(opts.outMimeType)&&opts.outWidth>0 && opts.outHeight>0 && (long)opts.outWidth*opts.outHeight<=4000000){
+            String mime=opts.outMimeType!=null?opts.outMimeType:declared;
+            if(MotionWallpaper.supportsImageMime(mime))motionMime=mime;
+            else if(MotionWallpaper.supportsImageMime(declared))motionMime=declared;
+            if(opts.outWidth<=0 || opts.outHeight<=0){
+                if(mime==null || "application/octet-stream".equals(mime))motionMime="";
+                return;
+            }
+            if("image/gif".equalsIgnoreCase(opts.outMimeType) && (long)opts.outWidth*opts.outHeight<=4000000){
                 try(InputStream in=cr.openInputStream(source)){movie=Movie.decodeStream(in);}
             }
             if(movie==null){
@@ -98,13 +119,20 @@ final class Dashboard {
                 while(Math.max(opts.outWidth,opts.outHeight)/opts.inSampleSize>1800)opts.inSampleSize*=2;
                 try(InputStream in=cr.openInputStream(source)){wall=BitmapFactory.decodeStream(in,null,opts);}
             }
-        }catch(Exception ignored){wall=null;movie=null;}
+        }catch(Exception ignored){
+            wall=null;
+            movie=null;
+        }
     }
+
+    private boolean hasWallpaper(){return wall!=null || movie!=null || motionFrame!=null;}
+
     void draw(Canvas canvas,Ride r,String theme,String wallpaper,long now)throws Exception{
         LivePowerDisplay powerDisplay=LivePowerDisplay.fromPreferences(prefs);
         ThemeResources.Style style=ThemeResources.current(context).themes.get(theme);
         if(style==null)style=ThemeResources.DEFAULT;
         wallpaper(wallpaper.isEmpty() && style.gif!=null ? Uri.fromFile(style.gif).toString() : wallpaper);
+        motionFrame=motionMime==null?null:MotionWallpaper.frame(context,uri,motionMime,now);
         Ride.TireReadings tires=r.tires==null?Ride.TireReadings.EMPTY:r.tires;
         if(theme.equals("firefly")){
             prepare(theme,r.limit);
@@ -123,7 +151,7 @@ final class Dashboard {
             syncedThemes.draw(canvas,r,theme,style,now,navigationActive,phoneBattery,powerDisplay,nos,
                 ()->drawWallpaper(canvas,now),
                 viewport->navHUD.drawMapPanel(canvas,r,nav,viewport));
-            if(wall!=null||movie!=null){
+            if(hasWallpaper()){
                 // The OEM status row uses the wallpaper's own brightness.
                 canvas.save();
                 canvas.clipRect(0,0,848,48);
@@ -137,8 +165,9 @@ final class Dashboard {
         drawWallpaper(canvas,now,0x55ffffff);
     }
     private void drawWallpaper(Canvas canvas,long now,int tint){
-        if(wall==null&&movie==null)return;
-        int w=movie!=null?movie.width():wall.getWidth(), h=movie!=null?movie.height():wall.getHeight();
+        if(!hasWallpaper())return;
+        Bitmap image=motionFrame!=null?motionFrame:wall;
+        int w=movie!=null?movie.width():image.getWidth(), h=movie!=null?movie.height():image.getHeight();
         if(w<=0||h<=0)return;
         float scale=Math.max(848f/w,480f/h);
         canvas.save();
@@ -146,7 +175,7 @@ final class Dashboard {
         canvas.scale(scale,scale);
         p.setColor(tint);p.setStyle(Paint.Style.FILL);
         if(movie!=null){movie.setTime((int)(now%Math.max(1,movie.duration())));movie.draw(canvas,0,0,p);}
-        else canvas.drawBitmap(wall,null,new Rect(0,0,w,h),p);
+        else canvas.drawBitmap(image,null,new Rect(0,0,w,h),p);
         canvas.restore();
     }
     private void drawTires(Canvas canvas,String theme,Ride.TireReadings tires,DashRect bounds) {
@@ -154,7 +183,7 @@ final class Dashboard {
         boolean light="daylight".equals(theme);
         int numberInk=light?0xff101521:0xfff3f8ff;
         int unitInk=light?0xff303e55:0xffc6d4e7;
-        int shadow=wall==null&&movie==null?0:light?0xd9ffffff:0xd9000000;
+        int shadow=hasWallpaper()?(light?0xd9ffffff:0xd9000000):0;
         float scale=(float)Math.min(1,Math.min(bounds.getWidth()/172,bounds.getHeight()/36));
         float column=Math.min((float)bounds.getWidth()/scale/2,100);
         canvas.save();

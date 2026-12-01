@@ -1,0 +1,11 @@
+The Android local CarLife receiver vendors CarLifeLink.java and H264Decoder.java
+as identified in the CarWithin Android third-party notices. The two files are
+derived from CarNine and distributed under Apache-2.0.
+
+CarNine: https://github.com/xiaolu5hao/CarNine-Ninebot/tree/f97b9300d62a2737c098a58108057b3e25960b72
+Adapted source: https://github.com/xmz28/CarWithin/tree/856a1a5b525b26794921da51444add167dba3bb7/android
+See CarNine-Apache-2.0.txt and CarNine-NOTICE.txt.
+
+The separate CarWith branch is based on the publicly documented Xiaomi
+CarLife 4.1 loopback handshake:
+https://github.com/wangxso/mcarplay/tree/main/app/src/main/java/com/mcarplay/app/carlife

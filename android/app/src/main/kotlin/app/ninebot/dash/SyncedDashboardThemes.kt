@@ -61,10 +61,14 @@ internal class SyncedDashboardThemes {
             peakPowerWatts = ride.peakPower,
             peakRegenWatts = ride.peakRegen,
             vehicleBatteryPercent = currentBattery,
+            vehicleBatteryVoltage = ride.batteryVoltage.takeIf(Double::isFinite),
             batterySourceKind = when {
                 currentBattery == null -> BatterySourceKind.NONE
                 ride.demo -> BatterySourceKind.DEMO
-                else -> BatterySourceKind.VEHICLE_BLE
+                ride.batterySource == Ride.BatterySource.VEHICLE -> BatterySourceKind.VEHICLE_BLE
+                ride.batterySource == Ride.BatterySource.ANT -> BatterySourceKind.SMART_BMS
+                ride.batterySource == Ride.BatterySource.XIAOHA -> BatterySourceKind.XIAOHA_BLE
+                else -> BatterySourceKind.NONE
             },
             vehicleRangeKm = ride.range.takeIf { it.isFinite() },
             bleConnected = ride.authenticated,
