@@ -12,6 +12,8 @@ import android.text.InputType;
 import android.view.*;
 import android.widget.*;
 import java.util.*;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
     private SharedPreferences prefs;private LinearLayout root;private Preview preview;private TextView status,chosen,speedSource;private Button start;private Switch demo;
@@ -106,15 +108,23 @@ public final class MainActivity extends Activity {
     }
     private VehiclePicker picker;
     private P2pPicker p2pPicker;
-    private Button wifiMode;
+    private Button wifiMode, reconnectWifi, switchWifiGroup, directWifiCast;
     private Runnable pending;
     private boolean visible;
+    private final ExecutorService autoProjectionWorker = Executors.newSingleThreadExecutor();
+    private P2pLink autoProjectionLink;
+    private boolean autoProjectionProbeRunning;
+    private int autoProjectionGeneration;
+    private long autoProjectionRetryAt;
     private int wallTheme;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final Runnable tick=new Runnable(){public void run(){if(!visible)return;
         String label=RideService.status;if(!label.contentEquals(status.getText()))status.setText(label);
         boolean busy=RideService.active||RideService.pairing;String action=busy?"停止当前连接":"开始投屏到九号 5 寸仪表";if(!action.contentEquals(start.getText()))start.setText(action);
         if(busy&&demo.isChecked())demo.setChecked(false);
+        directWifiCast.setEnabled(!RideService.pairing);
+        P2pLink.GroupConflict conflict = RideService.p2pConflict;
+        switchWifiGroup.setVisibility(conflict != null && conflict.approvalKey() != null ? View.VISIBLE : View.GONE);
         String vehicle=prefs.getString("name","尚未选择车辆");if(!vehicle.contentEquals(chosen.getText()))chosen.setText(vehicle);
         String source="当前来源 · "+(demo.isChecked()?"模拟骑行":RideService.ride.speedSourceAt(SystemClock.elapsedRealtime()));
         if(!source.contentEquals(speedSource.getText()))speedSource.setText(source);
@@ -165,9 +175,14 @@ public final class MainActivity extends Activity {
         start=button("开始投屏到九号 5 寸仪表",v->{if(RideService.active||RideService.pairing){startService(new Intent(this,RideService.class).setAction(RideService.STOP));return;}
             String address=prefs.getString("address","");
             if(address.isEmpty()){
-                new AlertDialog.Builder(this).setTitle("选择投屏方式").setItems(new String[]{"配对自己的九号车辆","已用九号出行开启投屏，直接连仪表 Wi-Fi"},(d,i)->{if(i==0)choose();else checkProjection(false,()->launch(false,"",""));}).show();
+                new AlertDialog.Builder(this).setTitle("选择投屏方式").setItems(new String[]{"配对自己的九号车辆","已用九号出行开启投屏，直接连仪表 Wi-Fi"},(d,i)->{if(i==0)choose();else startWifiOnly();}).show();
             }else checkProjection(true,()->launch(false,address,prefs.getString("name","")));
         });start.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff43c8e9));start.setTextColor(0xff061420);
+        directWifiCast = button("直接用仪表 Wi-Fi 投屏", v -> new AlertDialog.Builder(this)
+            .setTitle("直接用仪表 Wi-Fi 投屏")
+            .setMessage("先在车机或九号出行开启投屏，并连接仪表热点或选好 Wi-Fi Direct 仪表。此方式使用手机定位测速。")
+            .setPositiveButton("开始投屏", (dialog, which) -> startWifiOnly())
+            .setNegativeButton("取消", null).show());
         card();navTitle=label("导航",17);
         option("启用导航",RideNavigation.ENABLED_KEY,true).setOnCheckedChangeListener((b,on)->setNavigationEnabled(on));
         navLine=label("",13);navAction=button("设目的地",v->openNavigation());
@@ -177,6 +192,19 @@ public final class MainActivity extends Activity {
         card();label("九号蓝牙连接",18);chosen=label("",14);button("连接 / 管理配对车辆",v->choose());
         button("连接仪表 Wi-Fi",v->startActivity(new Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)));
         wifiMode=button("",v->chooseInstrumentWiFi());
+        reconnectWifi = button("一键重连 Wi-Fi Direct 仪表", v -> reconnectInstrument());
+        switchWifiGroup = button("切换到所选 Wi-Fi Direct 仪表", v -> confirmWifiGroupSwitch());
+        switchWifiGroup.setVisibility(View.GONE);
+        option("连上已选 Wi-Fi Direct 仪表时自动投屏", AutoProjectionGate.ENABLED_KEY, false)
+            .setOnCheckedChangeListener((view, enabled) -> {
+                SharedPreferences.Editor settings = prefs.edit().putBoolean(AutoProjectionGate.ENABLED_KEY, enabled);
+                if (enabled) settings.remove(AutoProjectionGate.HANDLED_PEER_KEY);
+                settings.apply();
+                autoProjectionGeneration++;
+                autoProjectionRetryAt = 0;
+                ui.removeCallbacks(autoProjectionProbe);
+                if (visible && enabled) ui.post(autoProjectionProbe);
+            });
         updateInstrumentWiFi();
         card();label("仪表 UI 主题",17);themeButtons=new Button[Dashboard.NAMES.length];
         String[] subtitles={"霓虹圆弧","赛道转速条","强光白底","宝马 TFT 运动","曲速反应堆","Live2D 萨姆","折线功率条","中置功率环","金属红针表盘","路线地图 · 大箭头","3D 曲速隧道"};
@@ -341,19 +369,111 @@ public final class MainActivity extends Activity {
         String selected = prefs.getString("p2pPeer", "");
         wifiMode.setText(selected.isEmpty() ? "仪表网络 · 普通 Wi-Fi"
             : "Wi-Fi Direct · " + prefs.getString("p2pPeerName", selected));
+        reconnectWifi.setVisibility(selected.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private void startWifiOnly() {
+        if (RideService.pairing) { toast("请先结束车辆配对"); return; }
+        checkProjection(false, () -> launchProjection(RideService.WIFI_ONLY, "", "", ""));
+    }
+
+    private void reconnectInstrument() {
+        if (RideService.pairing) { toast("请先结束车辆配对"); return; }
+        if (prefs.getString("p2pPeer", "").isEmpty()) return;
+        checkProjection(false, () -> launchProjection(RideService.RECONNECT, optionalVehicleAddress(),
+            prefs.getString("name", ""), ""));
+    }
+
+    private String optionalVehicleAddress() {
+        if (Build.VERSION.SDK_INT >= 31 &&
+            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) return "";
+        return prefs.getString("address", "");
+    }
+
+    private void confirmWifiGroupSwitch() {
+        P2pLink.GroupConflict conflict = RideService.p2pConflict;
+        if (conflict == null || conflict.approvalKey() == null) return;
+        String key = conflict.approvalKey();
+        new AlertDialog.Builder(this).setTitle("切换 Wi-Fi Direct 连接")
+            .setMessage("将断开当前直连组「" + conflict.ownerName() + "」，再连接你选择的仪表。")
+            .setPositiveButton("切换仪表", (dialog, which) -> startService(
+                new Intent(this, RideService.class).setAction(RideService.SWITCH_P2P).putExtra("groupApproval", key)))
+            .setNegativeButton("取消", null).show();
+    }
+
+    private final Runnable autoProjectionProbe = new Runnable() {
+        @Override public void run() {
+            if (!visible || !prefs.getBoolean(AutoProjectionGate.ENABLED_KEY, false)) return;
+            ui.postDelayed(this, 2200);
+            String peer = prefs.getString("p2pPeer", "");
+            if (!canProbeAutoProjection(peer) || autoProjectionProbeRunning) return;
+            int generation = autoProjectionGeneration;
+            autoProjectionProbeRunning = true;
+            autoProjectionWorker.execute(() -> {
+                P2pLink.Connection connection = null;
+                try {
+                    if (autoProjectionLink == null) autoProjectionLink = new P2pLink(getApplicationContext());
+                    connection = autoProjectionLink.inspectConnection(peer);
+                } catch (P2pLink.GroupConflict e) {
+                    // The selected instrument is no longer the current group.
+                    connection = new P2pLink.Connection(false, null);
+                } catch (java.io.IOException | InterruptedException | RuntimeException ignored) {
+                    // Keep the previous observation when Android cannot report the group.
+                }
+                P2pLink.Connection observed = connection;
+                ui.post(() -> {
+                    autoProjectionProbeRunning = false;
+                    if (generation == autoProjectionGeneration && observed != null && canProbeAutoProjection(peer)) {
+                        onAutoProjectionConnection(peer, observed);
+                    }
+                });
+            });
+        }
+    };
+
+    private boolean canProbeAutoProjection(String peer) {
+        if (!visible || !hasWindowFocus() || pending != null || RideService.active || RideService.pairing
+            || demo.isChecked() || peer.isEmpty() || SystemClock.elapsedRealtime() < autoProjectionRetryAt
+            || !peer.equalsIgnoreCase(prefs.getString("p2pPeer", ""))
+            || !prefs.getBoolean(AutoProjectionGate.ENABLED_KEY, false)) return false;
+        String permission = Build.VERSION.SDK_INT >= 33 ? Manifest.permission.NEARBY_WIFI_DEVICES
+            : Manifest.permission.ACCESS_FINE_LOCATION;
+        return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void onAutoProjectionConnection(String peer, P2pLink.Connection observed) {
+        String handled = prefs.getString(AutoProjectionGate.HANDLED_PEER_KEY, "");
+        AutoProjectionGate.Decision decision = AutoProjectionGate.evaluate(peer, handled,
+            observed.selectedGroup, observed.route != null);
+        switch (decision) {
+            case CLEAR:
+                prefs.edit().remove(AutoProjectionGate.HANDLED_PEER_KEY).apply();
+                break;
+            case START:
+                launchProjection(RideService.AUTO, optionalVehicleAddress(), prefs.getString("name", ""), peer);
+                break;
+            case WAIT:
+                break;
+        }
     }
 
     private void chooseInstrumentWiFi() {
         new AlertDialog.Builder(this).setTitle("仪表网络")
             .setItems(new String[]{"选择 Wi-Fi Direct 仪表", "使用普通 Wi-Fi"}, (dialog, index) -> {
                 if (index == 1) {
-                    prefs.edit().remove("p2pPeer").remove("p2pPeerName").apply();
+                    prefs.edit().remove("p2pPeer").remove("p2pPeerName")
+                        .remove(AutoProjectionGate.HANDLED_PEER_KEY).apply();
                     updateInstrumentWiFi();
                     return;
                 }
                 check(false, true, Build.VERSION.SDK_INT < 33, () -> {
                     p2pPicker = new P2pPicker(this, (address, name) -> {
-                        prefs.edit().putString("p2pPeer", address).putString("p2pPeerName", name).apply();
+                        SharedPreferences.Editor settings = prefs.edit().putString("p2pPeer", address)
+                            .putString("p2pPeerName", name);
+                        if (!address.equalsIgnoreCase(prefs.getString("p2pPeer", ""))) {
+                            settings.remove(AutoProjectionGate.HANDLED_PEER_KEY);
+                        }
+                        settings.apply();
                         updateInstrumentWiFi();
                     });
                     p2pPicker.show();
@@ -366,8 +486,26 @@ public final class MainActivity extends Activity {
         check(true,()->{picker=new VehiclePicker(this,(d,n)->new AlertDialog.Builder(this).setTitle("配对 "+n).setMessage("保持车辆上电。看到「车机已就绪」后短按车上的 P 键，确认本机配对。")
                 .setPositiveButton("建立配对",(dlg,i)->launch(true,d.getAddress(),n)).setNegativeButton("取消",null).show());picker.show();});
     }
-    private void launch(boolean pairing,String addr,String name){demo.setChecked(false);startForegroundService(new Intent(this,RideService.class)
-        .setAction(pairing?RideService.PAIR:RideService.START).putExtra("address",addr).putExtra("name",name));}
+    private void launch(boolean pairing, String address, String name) {
+        launchProjection(pairing ? RideService.PAIR : RideService.START, address, name, "");
+    }
+
+    private void launchProjection(String action, String address, String name, String automaticPeer) {
+        boolean pair = RideService.PAIR.equals(action);
+        if (RideService.pairing || (pair && RideService.active)) return;
+        Intent request = new Intent(this, RideService.class).setAction(action)
+            .putExtra("address", address).putExtra("name", name).putExtra("automaticPeer", automaticPeer);
+        String peer = prefs.getString("p2pPeer", "");
+        try {
+            demo.setChecked(false);
+            if (RideService.active) startService(request);
+            else startForegroundService(request);
+            if (!pair && !peer.isEmpty()) prefs.edit().putString(AutoProjectionGate.HANDLED_PEER_KEY, peer).apply();
+        } catch (IllegalStateException | SecurityException e) {
+            if (RideService.AUTO.equals(action)) autoProjectionRetryAt = SystemClock.elapsedRealtime() + 15_000;
+            else toast("无法启动投屏，请在 DashX 前台重试");
+        }
+    }
     private void check(boolean bluetooth, Runnable next) {
         check(bluetooth, false, true, next);
     }
@@ -414,11 +552,15 @@ public final class MainActivity extends Activity {
         catch(SecurityException e){toast("无法保存此图片的读取权限");}}
     protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("wallTheme",wallTheme);carMap.save(out);}
     void toast(String text){Toast.makeText(this,text,Toast.LENGTH_LONG).show();}
-    protected void onResume(){super.onResume();visible=true;RideNavigation nav=RideNavigation.get(this);cruisePage.active=nav.enabled();updateBanner.check();wantsNavigationGPS|=nav.destination!=null || prefs.getInt("theme",3)==RideNavigation.THEME;startNavigationGPS();ui.post(tick);}
-    protected void onPause(){super.onPause();visible=false;cruisePage.active=false;RideNavigation.get(this).compass.disable(this);RideService.SpeedMotion.get(this).disable(this);getSystemService(LocationManager.class).removeUpdates(navigationGPS);ui.removeCallbacks(tick);}
+    protected void onResume(){super.onResume();visible=true;RideNavigation nav=RideNavigation.get(this);cruisePage.active=nav.enabled();updateBanner.check();wantsNavigationGPS|=nav.destination!=null || prefs.getInt("theme",3)==RideNavigation.THEME;startNavigationGPS();ui.post(tick);ui.post(autoProjectionProbe);}
+    protected void onPause(){super.onPause();visible=false;cruisePage.active=false;RideNavigation.get(this).compass.disable(this);RideService.SpeedMotion.get(this).disable(this);getSystemService(LocationManager.class).removeUpdates(navigationGPS);ui.removeCallbacks(tick);ui.removeCallbacks(autoProjectionProbe);autoProjectionGeneration++;}
     protected void onDestroy(){
         if (RideNavigation.get(this).webPage == cruisePage) RideNavigation.get(this).webPage = null;
         cruisePage.reset();
+        autoProjectionWorker.execute(() -> {
+            if (autoProjectionLink != null) autoProjectionLink.close();
+        });
+        autoProjectionWorker.shutdown();
         preview.worker.shutdown();if(picker!=null)picker.dismiss();super.onDestroy();}
     final class Preview extends View {
         final java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();

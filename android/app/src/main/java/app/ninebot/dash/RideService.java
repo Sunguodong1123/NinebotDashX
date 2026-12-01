@@ -18,14 +18,19 @@ import java.util.Set;
 
 /** Runs projection after the UI is backgrounded. Audio playback is owned by the user's music app. */
 public final class RideService extends Service {
-    static final String START="project", PAIR="pair", STOP="stop";
+    static final String START = "project", PAIR = "pair", STOP = "stop";
+    static final String WIFI_ONLY = "wifiOnly", RECONNECT = "reconnectP2p", AUTO = "autoProject";
+    static final String SWITCH_P2P = "switchP2p";
     static volatile Ride ride=new Ride();
     static volatile boolean active,pairing;
     static volatile String status="未开始投屏";
+    static volatile P2pLink.GroupConflict p2pConflict;
     private final Handler main=new Handler(Looper.getMainLooper());
     private VehicleLink vehicle;private CastSession cast;
     private LocationManager locations;private PowerManager.WakeLock lock;private int epoch;
     private String address="",name="";private boolean wants,retry;
+    private boolean wifiFirst;
+    private String automaticPeer = "";
     private final LocationListener gps=new LocationListener(){
         public void onLocationChanged(Location location){
             RideNavigation.get(RideService.this).locate(location);
@@ -49,59 +54,158 @@ public final class RideService extends Service {
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(null,"停止",stop).build()).build();
     }
     private void show(String message){if(message==null||message.equals(status))return;status=message;if(active||pairing)getSystemService(NotificationManager.class).notify(5,notification(message));}
-    @Override public int onStartCommand(Intent intent,int flags,int startId){
-        if(intent==null||STOP.equals(intent.getAction())){halt();status="已停止";stopSelf();return START_NOT_STICKY;}
-        if(active||pairing)return START_NOT_STICKY;
-        boolean pair=PAIR.equals(intent.getAction());address=intent.getStringExtra("address");name=intent.getStringExtra("name");
-        boolean location=checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED;
-        try{
-            int type=ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE;
-            if(location&&!pair)type|=ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION;
-            status=pair?"正在连接所选车辆":"等待仪表连接";
-            if(Build.VERSION.SDK_INT>=29)startForeground(5,notification(status),type);else startForeground(5,notification(status));
-            active=!pair;pairing=pair;wants=true;retry=!pair&&getSharedPreferences("dash",0).getBoolean("reconnect",true);
-            ride=new Ride();ride.setHybrid(getSharedPreferences("dash",0).getBoolean("hybridSpeed",true));epoch++;
-            if(!pair){
-                lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"NinebotDashX:projection");lock.acquire();
-                if(location)RideNavigation.get(this).compass.enable(this);
-                if(location&&locations.isProviderEnabled(LocationManager.GPS_PROVIDER)){
-                    locations.requestLocationUpdates(LocationManager.GPS_PROVIDER,500,0,gps);
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        String action = intent == null ? null : intent.getAction();
+        SharedPreferences settings = getSharedPreferences("dash", 0);
+        String peer = settings.getString("p2pPeer", "");
+        if (action == null || STOP.equals(action)) {
+            if (STOP.equals(action) && active && !peer.isEmpty()) {
+                settings.edit().putString(AutoProjectionGate.HANDLED_PEER_KEY, peer).apply();
+            }
+            halt();
+            status = "已停止";
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (SWITCH_P2P.equals(action)) {
+            P2pLink.GroupConflict conflict = p2pConflict;
+            String key = intent.getStringExtra("groupApproval");
+            if (active && cast != null && key != null && conflict != null && key.equals(conflict.approvalKey())) {
+                cast.approveP2pConflict(key);
+                show("正在切换到所选 Wi-Fi Direct 仪表");
+            }
+            return START_NOT_STICKY;
+        }
+        if (active || pairing) {
+            if (active && WIFI_ONLY.equals(action)) switchToWifiOnly();
+            else if (active && RECONNECT.equals(action) && !peer.isEmpty()) {
+                startManualWifiVideo();
+                if (cast != null) cast.requestP2pReconnect();
+            }
+            return START_NOT_STICKY;
+        }
+
+        boolean pair = PAIR.equals(action);
+        boolean reconnect = RECONNECT.equals(action);
+        boolean auto = AUTO.equals(action);
+        String requestedPeer = intent.getStringExtra("automaticPeer");
+        if ((auto && (peer.isEmpty() || !peer.equalsIgnoreCase(requestedPeer)
+            || !settings.getBoolean(AutoProjectionGate.ENABLED_KEY, false))) || (reconnect && peer.isEmpty())) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        wifiFirst = reconnect || auto || WIFI_ONLY.equals(action);
+        automaticPeer = auto ? peer : "";
+        String requestedAddress = intent.getStringExtra("address");
+        address = !WIFI_ONLY.equals(action) && requestedAddress != null ? requestedAddress : "";
+        name = intent.getStringExtra("name");
+        boolean location = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        try {
+            int type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE;
+            if (location && !pair) type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION;
+            status = pair ? "正在连接所选车辆" : "等待仪表连接";
+            if (Build.VERSION.SDK_INT >= 29) startForeground(5, notification(status), type);
+            else startForeground(5, notification(status));
+            active = !pair;
+            pairing = pair;
+            wants = true;
+            retry = !pair && settings.getBoolean("reconnect", true);
+            ride = new Ride();
+            ride.setHybrid(settings.getBoolean("hybridSpeed", true));
+            epoch++;
+            if (!pair) {
+                if (!peer.isEmpty()) settings.edit().putString(AutoProjectionGate.HANDLED_PEER_KEY, peer).apply();
+                lock = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "NinebotDashX:projection");
+                lock.acquire();
+                if (location) RideNavigation.get(this).compass.enable(this);
+                if (location && locations.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                    locations.requestLocationUpdates(LocationManager.GPS_PROVIDER, 500, 0, gps);
                     SpeedMotion.get(this).enable(this);
                 }
+                if (wifiFirst || address.isEmpty()) startVideo();
             }
-            if(address!=null&&!address.isEmpty())connect(pair);else if(!pair)startVideo();else throw new IllegalStateException("请选择车辆");
-        }catch(Exception e){fail(e.getMessage());}
+            if (!address.isEmpty()) connect(pair);
+            else if (pair) throw new IllegalStateException("请选择车辆");
+        } catch (Exception e) {
+            fail(e.getMessage());
+        }
         return START_NOT_STICKY;
     }
+
+    private void switchToWifiOnly() {
+        address = "";
+        disconnectVehicle();
+        startManualWifiVideo();
+    }
+
+    private void startManualWifiVideo() {
+        wifiFirst = true;
+        automaticPeer = "";
+        if (cast != null) cast.allowManualRoute();
+        startVideo();
+    }
+
+    private void disconnectVehicle() {
+        VehicleLink current = vehicle;
+        vehicle = null;
+        if (current != null) {
+            try { current.close(); } catch (SecurityException ignored) {
+                // Android may revoke Bluetooth permission before the current GATT closes.
+            }
+        }
+    }
+
     private void connect(boolean pair){
-        if(!wants)return;
+        if (!wants || address.isEmpty()) return;
+        if (wifiFirst && Build.VERSION.SDK_INT >= 31 &&
+            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
         final int generation=epoch;
         try{
             BluetoothDevice device=getSystemService(BluetoothManager.class).getAdapter().getRemoteDevice(address);
             vehicle=new VehicleLink(this,device,name,pair,ride,new VehicleLink.Events(){
-                public void status(String s){if(wants&&generation==epoch)show(s);}
+                public void status(String s) {
+                    if (wants && generation == epoch && (!wifiFirst || cast == null)) show(s);
+                }
                 public CastSession.StatusSample statusSample(){return wants&&generation==epoch&&cast!=null?cast.statusSample():null;}
                 public void paired(){if(generation!=epoch)return;
                     getSharedPreferences("dash",0).edit().putString("address",address).putString("name",name).apply();
                     halt();RideService.status="P 键配对已确认 · "+name;stopSelf();}
                 public void projection(boolean on){
-                    if(!wants||generation!=epoch)return;
+                    if(!wants||generation!=epoch||address.isEmpty())return;
                     if(on)startVideo();else{PhoneMapService.end(RideService.this);ride.pause(SystemClock.elapsedRealtime());if(cast!=null)cast.enable(false);
                         if(!retry)fail("仪表已退出投屏");else show("待机 · 等待原仪表重新上电");}
                 }
-                public void ended(boolean canRetry,String why){
-                    if(!wants||generation!=epoch)return;
-                    PhoneMapService.end(RideService.this);
-                    if(cast!=null)cast.enable(false);ride.pause(SystemClock.elapsedRealtime());
-                    if(retry&&canRetry){show(why+" · 等待原车重连");main.postDelayed(()->{if(wants&&generation==epoch)connect(false);},4000);}
-                    else fail(why);
+                public void ended(boolean canRetry, String why) {
+                    if (!wants || generation != epoch || address.isEmpty()) return;
+                    vehicle = null;
+                    if (!wifiFirst) {
+                        PhoneMapService.end(RideService.this);
+                        if (cast != null) cast.enable(false);
+                        ride.pause(SystemClock.elapsedRealtime());
+                        if (!retry || !canRetry) { fail(why); return; }
+                        show(why + " · 等待原车重连");
+                    }
+                    if (retry && canRetry) {
+                        main.postDelayed(() -> {
+                            if (wants && generation == epoch) connect(false);
+                        }, 4000);
+                    }
                 }
             });vehicle.start();
-        }catch(Exception e){fail(e.getMessage());}
+        } catch (Exception e) {
+            disconnectVehicle();
+            if (!wifiFirst) fail(e.getMessage());
+        }
     }
     private void startVideo(){
         try{
-            if(cast!=null){cast.enable(true);show("已开启投屏，等待仪表心跳");return;}
+            if (cast != null) {
+                cast.enable(true);
+                if (!ride.dashboardOnline(SystemClock.elapsedRealtime())) show("已开启投屏，等待仪表心跳");
+                return;
+            }
             int generation=epoch;show("已开启投屏，等待仪表 Wi-Fi 与心跳");
             cast=new CastSession(this,ride,new CastSession.Listener(){
                 void post(Runnable r){main.post(()->{if(generation==epoch&&wants)r.run();});}
@@ -109,14 +213,15 @@ public final class RideService extends Service {
                 public void heartbeat(){post(()->show("投屏中 · 已收到五寸仪表心跳"));}
                 public void lost(){post(()->{PhoneMapService.end(RideService.this);if(!retry)fail("仪表心跳中断");else show("等待仪表心跳恢复");});}
                 public void returned(){post(()->{if(retry&&vehicle!=null)vehicle.wake();});}
-            },true);cast.start();
+                public void p2pConflict(P2pLink.GroupConflict conflict){post(()->p2pConflict=conflict);}
+            },automaticPeer);cast.start();
         }catch(Exception e){fail(e.getMessage());}
     }
     private void fail(String why){halt();status=why==null?"连接失败":why;stopSelf();}
     private void halt(){
         PhoneMapService.end(this);
-        epoch++;wants=false;main.removeCallbacksAndMessages(null);
-        if(cast!=null){cast.finish();cast=null;}if(vehicle!=null){vehicle.close();vehicle=null;}
+        epoch++;wants=false;p2pConflict=null;main.removeCallbacksAndMessages(null);
+        if(cast!=null){cast.finish();cast=null;}disconnectVehicle();
         RideNavigation.get(this).compass.disable(this);
         SpeedMotion.get(this).disable(this);
         if(locations!=null)locations.removeUpdates(gps);if(lock!=null&&lock.isHeld())lock.release();lock=null;

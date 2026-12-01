@@ -12,13 +12,23 @@ import java.util.*;
 
 /** All socket, renderer and encoder operations are owned by this thread. */
 final class CastSession extends Thread {
-    interface Listener {void message(String text);void heartbeat();void lost();void returned();}
+    interface Listener {
+        void message(String text);
+        void heartbeat();
+        void lost();
+        void returned();
+        void p2pConflict(P2pLink.GroupConflict conflict);
+    }
     private final Context context;private final Listener listener;private final Ride ride;
     private final SharedPreferences prefs;
     private volatile boolean running=true,videoEnabled;
     private volatile int videoGeneration;
     private volatile StatusSample statusSample;
     private final InetAddress peer;
+    private volatile String automaticPeer;
+    private final java.util.concurrent.atomic.AtomicReference<String> approvedGroup = new java.util.concurrent.atomic.AtomicReference<>();
+    private final java.util.concurrent.atomic.AtomicBoolean restartP2p = new java.util.concurrent.atomic.AtomicBoolean();
+    private P2pLink.GroupConflict reportedConflict;
     static final class StatusSample {
         final int generation, luminance;
         final long sampledAt;
@@ -47,8 +57,32 @@ final class CastSession extends Thread {
     }
     private int counter;
     private volatile long standbyAt=-1;
-    CastSession(Context c,Ride ride,Listener events,boolean enabled)throws UnknownHostException{
-        super("Five-inch dashboard");context=c;this.ride=ride;listener=events;videoEnabled=enabled;prefs=c.getSharedPreferences("dash",0);peer=InetAddress.getByName("192.168.1.1");
+    CastSession(Context c, Ride ride, Listener events, String automaticPeer) throws UnknownHostException {
+        super("Five-inch dashboard");
+        context = c;
+        this.ride = ride;
+        listener = events;
+        this.automaticPeer = automaticPeer;
+        videoEnabled = true;
+        prefs = c.getSharedPreferences("dash", 0);
+        peer = InetAddress.getByName("192.168.1.1");
+    }
+
+    void allowManualRoute() { automaticPeer = ""; }
+
+    void requestP2pReconnect() { restartP2p.set(true); }
+
+    void approveP2pConflict(String key) {
+        approvedGroup.set(key);
+        requestP2pReconnect();
+    }
+
+    private void reportP2pConflict(P2pLink.GroupConflict current) {
+        if (current == null ? reportedConflict == null :
+            reportedConflict != null && Objects.equals(current.approvalKey(), reportedConflict.approvalKey())
+                && current.ownerAddress().equals(reportedConflict.ownerAddress())) return;
+        reportedConflict = current;
+        listener.p2pConflict(current);
     }
     void enable(boolean on){
         if(videoEnabled==on)return;
@@ -63,11 +97,28 @@ final class CastSession extends Thread {
         return running&&videoEnabled&&sample!=null&&sample.generation==videoGeneration?sample:null;
     }
     private Route route(P2pLink p2p)throws IOException,InterruptedException{
-        String selection=prefs.getString("p2pPeer","");
-        if(!selection.isEmpty()){
-            P2pLink.Route direct=p2p.route(selection);
-            return new Route(null,direct.peer,direct.local);
+        String selection = prefs.getString("p2pPeer", "");
+        String expected = automaticPeer;
+        if (!expected.isEmpty() && !expected.equalsIgnoreCase(selection)) {
+            reportP2pConflict(null);
+            throw new IOException("自动投屏的仪表已变更，请停止本次连接");
         }
+        if (!selection.isEmpty()) {
+            if (restartP2p.getAndSet(false)) p2p.resetJoinAttempt();
+            try {
+                P2pLink.Route direct = p2p.route(selection, approvedGroup.getAndSet(null));
+                reportP2pConflict(null);
+                return new Route(null, direct.peer, direct.local);
+            } catch (P2pLink.GroupConflict conflict) {
+                reportP2pConflict(conflict);
+                throw conflict;
+            } catch (IOException e) {
+                reportP2pConflict(null);
+                throw e;
+            }
+        }
+        approvedGroup.set(null);
+        reportP2pConflict(null);
         p2p.close();
         ConnectivityManager cm=(ConnectivityManager)context.getSystemService(Context.CONNECTIVITY_SERVICE);
         for(Network network:cm.getAllNetworks()){

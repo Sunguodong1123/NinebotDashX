@@ -5,7 +5,9 @@
 1. 离车时可以切换十一款主题，打开「模拟骑行」可查看各量程、功率和动效。
 2. 车上电后点击「选择车辆 / P 键配对」。列表包括手机目前已连接的 GATT 设备。新设备需要收到兼容的九号 V2 广播，保存过的车辆可按设备地址识别。车机提示就绪后短按车上的 P 键。配对记录加密保存在这台安卓手机。
 3. 普通 Wi-Fi 仪表可先让手机接入仪表的无线网络，再点「开始投屏到九号 5 寸仪表」。如果仪表使用 Wi-Fi Direct，先点击开始投屏唤醒已配对的仪表，再到「仪表网络 → 选择 Wi-Fi Direct 仪表」选中自己的设备。Android 13 及以上版本会请求附近设备权限，较低版本需要精确位置权限。DashX 会记住所选设备，下次投屏时尝试自动加入。可在「仪表网络」切回普通 Wi-Fi。
-4. 安卓前台服务在通知中提供停止按钮。自动重投仅在用户已启动的会话中运行。安卓系统停止应用、用户停止会话或手机重启后需要重新开始。
+4. 已选过 Wi-Fi Direct 仪表可点「一键重连 Wi-Fi Direct 仪表」，App 会重新搜索已保存的设备。若已有其他直连组，用户确认后才会切换。
+5. 蓝牙配对、认证或唤醒失败时，可先在车机或「九号出行」开启投屏，再点 DashX 的「直接用仪表 Wi-Fi 投屏」。这个入口始终可选，并保留已保存的蓝牙配对。
+6. 可开启「连上已选 Wi-Fi Direct 仪表时自动投屏」，默认关闭。DashX 在前台检测到选定仪表的直连组已获得地址后即可开始，投屏可在后台继续。手动停止后，同一连接不会重新触发自动投屏。会话内的断线重投可单独设置。
 
 原厂 V2 轮询支持电量、带符号瓦数及一位小数的续航。默认读取常规续航，开启「精准续航通道」后使用该车型返回的对应字段。无回复或数据过期时显示「—」。手机不会用常规续航乘系数替代精准续航。
 
@@ -26,6 +28,8 @@ classes=$(mktemp -d)
 src=app/src/main/java/app/ninebot/dash
 javac -encoding UTF-8 -d "$classes" "$src/Ride.java" "$src/DashboardStatusTheme.java" "$src/OwnerSession.java" "$src/Avc.java" "$src/NinebotProtocol.java" tests/Regression.java
 java -cp "$classes" app.ninebot.dash.Regression
+javac -encoding UTF-8 -d "$classes" "$src/AutoProjectionGate.java" tests/AutoProjectionRegression.java
+java -cp "$classes" app.ninebot.dash.AutoProjectionRegression
 ```
 
 `tools/export.py` 通过 macOS 版 Xcode 的 Mac Catalyst SDK 导出流萤·萨姆的表盘画面、数据层与文字位置，图层增量使用 libpng 裁切。导出结果已随源码提供，构建 APK 可直接使用。参考工程和许可证见[仓库首页](../README.md)。
