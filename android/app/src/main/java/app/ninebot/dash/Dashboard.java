@@ -11,13 +11,14 @@ import java.io.*;
 import java.util.*;
 
 final class Dashboard {
-    static final String[] IDS={"sport","trackpro","daylight","bmwSport","hyperdrive","firefly","blade","kinetik","virtualCockpit","navHUD"};
-    static final String[] NAMES={"运动霓虹","赛道遥测","极简高亮","宝马运动","超维引擎","流萤·萨姆","锋线竞速","动能竞速","超跑座舱","战机导航"};
+    static final String[] IDS={"sport","trackpro","daylight","bmwSport","hyperdrive","firefly","blade","kinetik","virtualCockpit","navHUD","warpTunnel"};
+    static final String[] NAMES={"运动霓虹","赛道遥测","极简高亮","宝马运动","超维引擎","流萤·萨姆","锋线竞速","动能竞速","超跑座舱","战机导航","曲速穿梭"};
     static final int[] LIMITS={25,40,60,80,100,120};
     private static final Typeface TIRE_PRESSURE_FONT = Typeface.create("sans-serif-black", Typeface.NORMAL);
     private static final Typeface TIRE_TEMPERATURE_FONT = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
             ? Typeface.create(Typeface.DEFAULT, 800, false) : Typeface.DEFAULT_BOLD;
     private final NavigationHUD navHUD=new NavigationHUD();
+    private final SyncedDashboardThemes syncedThemes=new SyncedDashboardThemes();
     private final Context context;
     private final AssetManager assets;
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
@@ -91,25 +92,47 @@ final class Dashboard {
         }catch(Exception ignored){wall=null;movie=null;}
     }
     void draw(Canvas canvas,Ride r,String theme,String wallpaper,long now)throws Exception{
-        boolean navigating=theme.equals("navHUD");
-        if(!navigating)prepare(theme,r.limit);
         ThemeResources.Style style=ThemeResources.current(context).themes.get(theme);
         if(style==null)style=ThemeResources.DEFAULT;
         wallpaper(wallpaper.isEmpty() && style.gif!=null ? Uri.fromFile(style.gif).toString() : wallpaper);
-        if(navigating)canvas.drawColor(0xff000000);else canvas.drawBitmap(backdrop,0,0,null);
-        if(wall!=null||movie!=null){
-            int w=movie!=null?movie.width():wall.getWidth(), h=movie!=null?movie.height():wall.getHeight();
-            if(w>0&&h>0){float scale=Math.max(848f/w,480f/h);canvas.save();canvas.translate((848-w*scale)/2,(480-h*scale)/2);canvas.scale(scale,scale);
-                p.setColor(0x55ffffff);p.setStyle(Paint.Style.FILL);if(movie!=null){movie.setTime((int)(now%Math.max(1,movie.duration())));movie.draw(canvas,0,0,p);}else canvas.drawBitmap(wall,null,new Rect(0,0,w,h),p);canvas.restore();}
-        }
-        if(navigating){
-            navHUD.draw(canvas,r,RideNavigation.get(context));
-        }else{
-            drawThemeLayers(canvas,r,style,now);
+        if(theme.equals("firefly")){
+            prepare(theme,r.limit);
+            canvas.drawBitmap(backdrop,0,0,null);
+            drawWallpaper(canvas,now);
+            drawFireflyLayers(canvas,r,now);
             for(Slot slot:slots)drawSlot(canvas,r,style,slot);
+        }else{
+            RideNavigation nav=theme.equals("navHUD")?RideNavigation.get(context):null;
+            boolean navigationActive=nav!=null&&nav.enabled()&&(nav.frame.active||r.demo);
+            int phoneBattery=nav==null?-1:navHUD.phonePercent(nav);
+            syncedThemes.draw(canvas,r,theme,style,now,navigationActive,phoneBattery,
+                ()->drawWallpaper(canvas,now),()->navHUD.drawMapPanel(canvas,r,nav));
+            if(wall!=null||movie!=null){
+                // The OEM status row uses the wallpaper's own brightness.
+                canvas.save();
+                canvas.clipRect(0,0,848,48);
+                drawWallpaper(canvas,now,Color.WHITE);
+                canvas.restore();
+            }
         }
         drawTires(canvas,theme,r.tires==null?Ride.TireReadings.EMPTY:r.tires);
         p.setStyle(Paint.Style.FILL);p.setTextSkewX(0);
+    }
+    private void drawWallpaper(Canvas canvas,long now){
+        drawWallpaper(canvas,now,0x55ffffff);
+    }
+    private void drawWallpaper(Canvas canvas,long now,int tint){
+        if(wall==null&&movie==null)return;
+        int w=movie!=null?movie.width():wall.getWidth(), h=movie!=null?movie.height():wall.getHeight();
+        if(w<=0||h<=0)return;
+        float scale=Math.max(848f/w,480f/h);
+        canvas.save();
+        canvas.translate((848-w*scale)/2,(480-h*scale)/2);
+        canvas.scale(scale,scale);
+        p.setColor(tint);p.setStyle(Paint.Style.FILL);
+        if(movie!=null){movie.setTime((int)(now%Math.max(1,movie.duration())));movie.draw(canvas,0,0,p);}
+        else canvas.drawBitmap(wall,null,new Rect(0,0,w,h),p);
+        canvas.restore();
     }
     private void drawTires(Canvas canvas,String theme,Ride.TireReadings tires) {
         int x,y,width,height;
@@ -123,6 +146,7 @@ final class Dashboard {
             case "blade": x=628;y=416;width=182;height=44;break;
             case "kinetik": x=228;y=373;width=190;height=38;break;
             case "virtualCockpit": x=103;y=430;width=172;height=40;break;
+            case "warpTunnel": x=324;y=411;width=200;height=39;break;
             default: x=326;y=421;width=196;height=44;break;
         }
         boolean light="daylight".equals(theme);
@@ -170,27 +194,15 @@ final class Dashboard {
         tireText.clearShadowLayer();
         canvas.restore();
     }
-    private void drawThemeLayers(Canvas canvas,Ride r,ThemeResources.Style style,long now)throws Exception{
-        if(id.equals("firefly"))layer(canvas,"f"+((now/205)%20));
+    private void drawFireflyLayers(Canvas canvas,Ride r,long now)throws Exception{
+        layer(canvas,"f"+((now/205)%20));
         layer(canvas,"s"+Math.min(40,Math.max(0,Math.round(r.speed/r.limit*40))));
-        if(id.equals("virtualCockpit")&&Double.isFinite(r.power)||r.output()>0||r.recovery()>0)
+        if(r.output()>0||r.recovery()>0)
             layer(canvas,"p"+(r.power<0?-Math.round(r.recovery()*8):Math.round(r.output()*20)));
-        if (!id.equals("virtualCockpit") || !Double.isFinite(r.power)) {
-            long level = Math.round(Math.abs(r.g) * 10);
-            layer(canvas, "g" + (r.g < 0 ? -level : level));
-        }
+        long level = Math.round(Math.abs(r.g) * 10);
+        layer(canvas, "g" + (r.g < 0 ? -level : level));
         if(Double.isFinite(r.battery))layer(canvas,"b"+Math.round(r.battery/5));
-        float[] chart=id.equals("sport")?new float[]{630,350,188,100}:id.equals("hyperdrive")?new float[]{532,379,282,62}:id.equals("firefly")?new float[]{630,351,190,36}:null;
-        if(chart!=null)drawChart(canvas,r,chart);
-        if(id.equals("virtualCockpit") && style.needleGlow!=null && style.needleGlow>0) {
-            double sampled=Math.min(40,Math.max(0,Math.round(r.speed/r.limit*40)))/40.0;
-            double angle=Math.toRadians(-130+260*sampled-90);
-            float x=(float)Math.cos(angle), y=(float)Math.sin(angle);
-            p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(2);p.setColor(0xffff4040);
-            p.setShadowLayer(style.needleGlow,0,0,0xffff2440);
-            canvas.drawLine(420+x*104,247+y*104,420+x*177,247+y*177,p);
-            p.clearShadowLayer();
-        }
+        drawChart(canvas,r,new float[]{630,351,190,36});
     }
     private void drawSlot(Canvas canvas,Ride r,ThemeResources.Style style,Slot s) {
         String text=s.value(r);if(text.isEmpty())return;

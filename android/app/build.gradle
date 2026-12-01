@@ -1,4 +1,7 @@
-plugins { id 'com.android.application' }
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
 android {
     namespace 'app.ninebot.dash'
     compileSdk 34
@@ -6,11 +9,18 @@ android {
         applicationId 'app.ninebot.dash'
         minSdk 26
         targetSdk 34
-        versionCode 21
-        versionName '0.4.11'
+        versionCode 22
+        versionName '0.4.12'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
+    }
+    sourceSets.main.assets.srcDir '../../LICENSES'
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8)
     }
 }

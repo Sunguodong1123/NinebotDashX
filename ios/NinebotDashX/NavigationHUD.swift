@@ -1,5 +1,4 @@
 import UIKit
-import CoreText
 
 
 struct GuidanceFrame {
@@ -44,47 +43,9 @@ struct GuidanceFrame {
 }
 
 extension RidePanel {
-    func navigationHUD(_ guidance: GuidanceFrame?, showsNavigation: Bool) {
-        let f = guidance ?? GuidanceFrame()
-        c.background(.black,tintOpacity:0.78)
-        if showsNavigation {
-            if f.car { drawCarMap(f) }
-            else { navMap(f) }
-        }
-        for (x,sign): (CGFloat,CGFloat) in [(257,1),(591,-1)] {
-            let y = 236 - 150*fraction
-            stroke([(x,84),(x,236)],rgb(0x26303c),3)
-            stroke([(x,84),(x,115)],rgb(0x733247),3)
-            for i in 0...8 {
-                let tick = 236-CGFloat(i)*18.75
-                stroke([(x,tick),(x+sign*(i%2 == 0 ? 15:10),tick)],tick >= y ? aqua : rgb(0x505866),2)
-            }
-            stroke([(x,y),(x,236)],aqua,3)
-            let tip = x+sign*20
-            poly([(tip,y),(tip-sign*8,y-5),(tip-sign*8,y+5)],.white)
-        }
-        type(speed,278,102,292,117,.white,.center,italic:true,weight:.black,glow:aqua.withAlphaComponent(0.53))
-        type("K M / H",360,240,128,12,muted,.center,italic:true)
-        navWing()
-        let motor = meter.watts
-        let value = motor.map { String(format:"%.0f",$0) } ?? String(format:"%.2f",s.longitudinalG)
-        navNumber(value,unit:motor == nil ? "G":"W",x:270,y:337,w:308,h:motor == nil ? 42:47,align:.center,color:(motor ?? 0) < 0 ? green:.white)
-        type(motor == nil ? "纵向加速度" : (motor ?? 0)<0 ? "动能回收" : String(format:"实时功率 · 峰值 %.0fW",s.peakPowerWatts),264,407,320,12,muted,.center)
-        type("里程",24,380,98,12,muted)
-        navNumber(String(format:"%.1f",s.displayedTripDistanceKm),unit:"km",x:24,y:408,w:121,h:23,align:.left)
-        type("极速",161,380,85,12,muted); type(peak,161,408,97,23,gold,italic:true)
-        let pct = s.batteryPercent ?? s.phonePercent
-        type(s.batteryPercent == nil ? "手机电量":"车电",576,380,111,12,muted,.right)
-        type(pct.map { "\($0)%" } ?? "—",570,408,117,23,green,.right,italic:true)
-        rect(593,436,94,3,rgb(0x1c2530),1.5)
-        if let pct { rect(593,436,94*CGFloat(min(100,max(0,pct)))/100,3,green,1.5) }
-        type(s.vehicleRangeKm == nil ? "均速":"续航",729,380,94,12,muted,.right)
-        navNumber(s.vehicleRangeKm.map { String(format:"%.1f",$0) } ?? mean,unit:s.vehicleRangeKm == nil ? "km/h":"km",x:703,y:408,w:120,h:23,align:.right,color:s.vehicleRangeKm == nil ? aqua:.white)
-        dot(29,455,3.5,s.isSimulated ? rgb(0xa579ff) : s.hasGPSFix ? green : muted)
-        let accuracy = f.accuracy.map { " · ±\(Int($0.rounded()))m" } ?? ""
-        type(s.isSimulated ? "模拟 · 均速 " + mean : s.hasGPSFix ? "定位" + accuracy : "等待定位",41,449,185,11,muted)
-        let details = [s.batteryVoltage.map { String(format:"%.1fV",$0) },heading == "—" ? nil:heading].compactMap { $0 }
-        type(details.joined(separator:" · "),609,449,214,11,muted,.right)
+    func drawNavigationMap(_ frame: GuidanceFrame) {
+        if frame.car { drawCarMap(frame) }
+        else { navMap(frame) }
     }
 
     private func drawCarMap(_ f: GuidanceFrame) {
@@ -126,41 +87,6 @@ extension RidePanel {
         ctx.restoreGState()
     }
 
-    private func navNumber(_ number: String,unit: String,x:CGFloat,y:CGFloat,w:CGFloat,h:CGFloat,align:NSTextAlignment,color:UIColor = .white) {
-        func width(_ text:String,_ height:CGFloat) -> CGFloat {
-            let line = CTLineCreateWithAttributedString(NSAttributedString(string:text,attributes:[.font:UIFont.systemFont(ofSize:height,weight:.black)]))
-            let bounds = CTLineGetBoundsWithOptions(line,.useGlyphPathBounds)
-            return ceil(height*(bounds.width/max(bounds.height,1)+0.17))
-        }
-        let uw = width(unit,h*0.43), nw = width(number,h), gap:CGFloat = h*0.16
-        let scale = min(1,w/(nw+uw+gap)), group = (nw+uw+gap)*scale
-        let left = x+(align == .right ? w-group : align == .center ? (w-group)/2:0)
-        type(number,left,y,nw*scale,h,color,.center,italic:true,weight:.black,glow:h>32 ? aqua.withAlphaComponent(0.5):nil)
-        type(unit,left+(nw+gap)*scale,y+h*0.55,uw*scale,h*0.43,muted,.left,italic:true)
-    }
-    private func navWing() {
-        func ridge(_ dx:CGFloat)->CGFloat { 275+83*pow(abs(dx)/407,1.32) }
-        func thickness(_ dx:CGFloat)->CGFloat { 22-16*abs(dx)/407 }
-        func band(_ a:CGFloat,_ b:CGFloat)->CGPath {
-            let top = (0...20).map { i -> (CGFloat,CGFloat) in
-                let dx = a+(b-a)*CGFloat(i)/20; return (424+dx,ridge(dx))
-            }
-            return path(top+top.reversed().map { ($0.0,$0.1+thickness($0.0-424)) })
-        }
-        c.fillPath(band(-407,407),color:rgb(0x18202e))
-        for (a,b) in [(-407.0,-318.0),(318.0,407.0)] { c.fillPath(band(a,b),color:rgb(0x63283c)) }
-        let top = (-20...20).map { i -> (CGFloat,CGFloat) in let dx = CGFloat(i)*407/20; return (424+dx,ridge(dx)) }
-        stroke(top,rgb(0x298393),1.5)
-        let level = meter.watts == nil ? min(1,abs(s.longitudinalG)) : max(meter.output,meter.recovery)
-        let dx = 407*level
-        guard dx>1 else { return }
-        let color = meter.recovery>0 ? green : mix(aqua,red,CGFloat(max(0,(level-0.68)/0.32)))
-        let shape = band(-dx,dx)
-        c.ctx.saveGState(); c.ctx.setShadow(offset:.init(width:0,height:6),blur:12,color:color.withAlphaComponent(0.32).cgColor)
-        c.fillPath(shape,color:color); c.ctx.restoreGState()
-        gradient(shape,.init(x:424-dx,y:0),.init(x:424+dx,y:0),[color,mix(color,.white,0.77),color])
-        for d in [-dx,dx] { rect(423+d,ridge(d)-1,2,thickness(d)+2,.white) }
-    }
     private func turnArrow(_ glyph:String,x:CGFloat,y:CGFloat,scale:CGFloat,large:Bool) {
         if glyph != "←" && glyph != "→" {
             type(glyph,x,y,32*scale,38*scale,aqua,.center,glow:large ? aqua.withAlphaComponent(0.6):nil)

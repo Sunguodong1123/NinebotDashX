@@ -296,6 +296,8 @@ final class Ride {
         return r;
     }
     double[] history(){double[] values=new double[history.size()];int i=0;for(double v:history)values[i++]=v;return values;}
+    double tripDistanceKm(){return gen2DistanceAt>=0?gen2DistanceKm:km;}
+    double tripDurationSeconds(){return (gen2RunningAt>=0?gen2RunningMillis:elapsed)/1000.0;}
     double avg(){return elapsed>0?km*3600000/elapsed:0;}
     double ref(){return Math.max(2000,Math.ceil(peakPower/500)*500);}
     double output(){return Double.isNaN(power)?0:Math.min(1,Math.max(0,power/ref()));}
@@ -313,10 +315,10 @@ final class Ride {
             case "heading":return compass.equals("—")?compass:compass+" "+d+"°";
             case "compass":return compass;
             case "timeLabel":return gen2RunningAt>=0?"运行时长":"骑行时长";
-            case "time":long t=(gen2RunningAt>=0?gen2RunningMillis:elapsed)/1000;
+            case "time":long t=(long)tripDurationSeconds();
                 return t<3600?fmt("%02d:%02d",t/60,t%60):fmt("%d:%02d:%02d",t/3600,t/60%60,t%60);
-            case "trip2":return fmt("%.2f",gen2DistanceAt>=0?gen2DistanceKm:km);
-            case "trip1":return fmt("%.1f",gen2DistanceAt>=0?gen2DistanceKm:km);
+            case "trip2":return fmt("%.2f",tripDistanceKm());
+            case "trip1":return fmt("%.1f",tripDistanceKm());
             case "peak":return fmt("%.1f",peak);case "mean":return fmt("%.1f",avg());
             case "regen":return hasPower||peakRegen>0?watts(-peakRegen):"—";case "peakPower":return hasPower||peakPower>0?watts(peakPower):"—";
             case "reference":return fmt("%.0f W",ref());

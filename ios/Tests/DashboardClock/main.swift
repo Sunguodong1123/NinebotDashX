@@ -41,21 +41,24 @@ for theme in DashboardTheme.allCases {
 
 let frame = renderer.makePixelBuffer()!
 let statusArea = CGRect(x: 12, y: 0, width: 262, height: 38)
-for (color, expected) in [(UIColor.black, DashboardStatusTheme.night), (.white, .day)] {
-    let wallpaper = UIGraphicsImageRenderer(size: CGSize(width: 848, height: 480)).image { context in
-        color.setFill()
-        context.fill(CGRect(x: 0, y: 0, width: 848, height: 480))
+for theme in DashboardTheme.allCases where theme != .firefly {
+    for (color, expected) in [(UIColor.black, DashboardStatusTheme.night), (.white, .day)] {
+        let wallpaper = UIGraphicsImageRenderer(size: CGSize(width: 848, height: 480)).image { context in
+            color.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 848, height: 480))
+        }
+        let phone = renderer.renderPreviewImage(snapshot: snapshot, theme: theme, wallpaper: wallpaper)!
+        var sharedPreview: UIImage?
+        var luminance: Int?
+        precondition(renderer.render(snapshot: snapshot, theme: theme, into: frame, wallpaper: wallpaper,
+                                     capturePreview: { sharedPreview = $0 }, captureStatusLuminance: { luminance = $0 }))
+        let projection = renderer.previewFrame(from: frame)!
+        precondition(pixels(phone, in: statusArea) == pixels(wallpaper, in: statusArea))
+        precondition(pixels(phone, in: statusArea) == pixels(projection, in: statusArea))
+        precondition(pixels(sharedPreview!, in: statusArea) == pixels(projection, in: statusArea))
+        var sync = DashboardStatusThemeSync()
+        sync.observe(luminance: luminance!, at: 0)
+        precondition(sync.pending(at: 0) == expected, "\(theme): wrong OEM status colors")
     }
-    let phone = renderer.renderPreviewImage(snapshot: snapshot, theme: .daylight, wallpaper: wallpaper)!
-    var sharedPreview: UIImage?
-    var luminance: Int?
-    precondition(renderer.render(snapshot: snapshot, theme: .daylight, into: frame, wallpaper: wallpaper,
-                                 capturePreview: { sharedPreview = $0 }, captureStatusLuminance: { luminance = $0 }))
-    let projection = renderer.previewFrame(from: frame)!
-    precondition(pixels(phone, in: statusArea) == pixels(projection, in: statusArea))
-    precondition(pixels(sharedPreview!, in: statusArea) == pixels(projection, in: statusArea))
-    var sync = DashboardStatusThemeSync()
-    sync.observe(luminance: luminance!, at: 0)
-    precondition(sync.pending(at: 0) == expected)
 }
-print("PASS black and white wallpapers select the original instrument theme without modifying frame pixels")
+print("PASS black and white wallpapers select the original instrument theme for all synchronized dashboards")

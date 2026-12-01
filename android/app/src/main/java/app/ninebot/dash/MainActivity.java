@@ -115,7 +115,10 @@ public final class MainActivity extends Activity {
         String source="当前来源 · "+(demo.isChecked()?"模拟骑行":RideService.ride.speedSourceAt(SystemClock.elapsedRealtime()));
         if(!source.contentEquals(speedSource.getText()))speedSource.setText(source);
         carMap.update();updateNav();syncNavigationTheme();
-        preview.requestFrame();ui.postDelayed(this,125);
+        preview.requestFrame();
+        boolean animatedPreview=demo.isChecked()||RideService.active
+            ||"warpTunnel".equals(Dashboard.IDS[prefs.getInt("theme",3)]);
+        ui.postDelayed(this,animatedPreview?66:125);
     }};
     int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
     TextView label(String value,int size){TextView v=new TextView(this);v.setText(value);v.setTextSize(size);v.setTextColor(0xffe5eff8);v.setPadding(0,dp(12),0,dp(5));root.addView(v);return v;}
@@ -164,7 +167,7 @@ public final class MainActivity extends Activity {
         wifiMode=button("",v->chooseInstrumentWiFi());
         updateInstrumentWiFi();
         card();label("仪表 UI 主题",17);themeButtons=new Button[Dashboard.NAMES.length];
-        String[] subtitles={"霓虹圆弧","赛道转速条","强光白底","宝马 TFT 运动","曲速反应堆","Live2D 萨姆","折线功率条","中置功率环","金属红针表盘","路线地图 · 大箭头"};
+        String[] subtitles={"霓虹圆弧","赛道转速条","强光白底","宝马 TFT 运动","曲速反应堆","Live2D 萨姆","折线功率条","中置功率环","金属红针表盘","路线地图 · 大箭头","3D 曲速隧道"};
         LinearLayout row=null;
         for(int i=0;i<themeButtons.length;i++){
             if(i%2==0){row=new LinearLayout(this);root.addView(row);}

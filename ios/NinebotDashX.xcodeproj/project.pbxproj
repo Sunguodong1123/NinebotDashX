@@ -57,6 +57,7 @@
 		A10000000000000000001E /* DiagnosticLogStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000001E; };
 		A10000000000000000001F /* Localization.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000001F; };
 		A100000000000000000020 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B100000000000000000021; };
+		F31A67802A00AA7FD06371A1 /* NinebotDash-GPL-3.0.txt in Resources */ = {isa = PBXBuildFile; fileRef = F31A67802A00AA7FD06371A2; };
 		2607D61108B58AC455B4B2C7 = {isa = PBXBuildFile; fileRef = FDFE1E4B6F75686CA762F9B2; };
 		E2E3C169B1971E144AB38332 = {isa = PBXBuildFile; fileRef = A33C0F663B0B63300C7D751A; };
 		A3EDF4C2070E89DF373CEDCF = {isa = PBXBuildFile; fileRef = E7691C34AD37C1B60EC03306; };
@@ -108,6 +109,21 @@
 		A100000000000000000469 /* CarPlayTouchSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000469; };
 		A100000000000000000470 /* CarDestinationEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000470; };
 		A100000000000000000471 /* CarPlayWiFiPasswords.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000471; };
+		ED129782EF91833C278062C2 /* BladeSportTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5261EF30B6EDB34FBF75BBC; };
+		6AE8BF3C6B9BFC8DDA89013D /* CyberSportTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37DE28B99FDC7AB21CC5DB7C; };
+		4597B8740BC63023446EA0A3 /* DaylightCleanTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCE896D4DB91C40F0756E1CB; };
+		0098C878FAFDF16367EA178E /* HyperdriveTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0044AE420223235FDDA3C11C; };
+		7EB23966051663BC5909A726 /* KinetikRaceTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3380D4F05747B528075EEEA8; };
+		538D0E72AB62463FB5D35279 /* MotoSportTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE259CDBCC90229C21DD7B9E; };
+		8C75B992AF067CBC15DD4A2F /* NavHudTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = B742F2F9E676F0EA7A1EDFA2; };
+		153DB9FBC895A7F019D6533A /* NinebotThemeCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C1DC6EE569B15EDD4E23518; };
+		E4B479D6EBDA6A81A5BA8F53 /* NinebotThemeRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B41D04E33305BF5DE10BD58C; };
+		5164C6B5251413AB1C74013D /* NinebotThemeTelemetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6CBF534208D1DD2C603AB2F; };
+		86960680CFB5263CDD8F9F70 /* PowerFXTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC39310326CD32671EC3625E; };
+		3796C3C551639390F83CCEBC /* SharedThemeComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100A0F4D6E80EEFD0933F8C0; };
+		62B9395BB0C57F4869539052 /* TrackProTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFA6A5CB1FA27A6BDB2516A8; };
+		ACF386031EF12936F25074CA /* VirtualCockpitTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FB9A331D8A12CD7887E08E7; };
+		98B4C94CA809FA09D99161BC /* WarpTunnelTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19BFDC65E7ED73AD9A212FD6; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -163,6 +179,7 @@
 		B10000000000000000001F /* Localization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Localization.swift; sourceTree = "<group>"; };
 		B100000000000000000020 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B100000000000000000021 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		F31A67802A00AA7FD06371A2 /* NinebotDash-GPL-3.0.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = "NinebotDash-GPL-3.0.txt"; path = "../LICENSES/NinebotDash-GPL-3.0.txt"; sourceTree = SOURCE_ROOT; };
 		C100000000000000000001 /* NinebotDashX.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NinebotDashX.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FDFE1E4B6F75686CA762F9B2 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CarWithinReceiver/AccessoryIdentity.swift"; sourceTree = SOURCE_ROOT; };
 		A33C0F663B0B63300C7D751A = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CarWithinReceiver/AccessoryIdentityStore.swift"; sourceTree = SOURCE_ROOT; };
@@ -215,6 +232,21 @@
 		B100000000000000000469 /* CarPlayTouchSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlayTouchSurface.swift; sourceTree = "<group>"; };
 		B100000000000000000470 /* CarDestinationEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarDestinationEntry.swift; sourceTree = "<group>"; };
 		B100000000000000000471 /* CarPlayWiFiPasswords.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlayWiFiPasswords.swift; sourceTree = "<group>"; };
+		C5261EF30B6EDB34FBF75BBC /* BladeSportTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/BladeSportTheme.swift; sourceTree = "<group>"; };
+		37DE28B99FDC7AB21CC5DB7C /* CyberSportTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/CyberSportTheme.swift; sourceTree = "<group>"; };
+		DCE896D4DB91C40F0756E1CB /* DaylightCleanTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/DaylightCleanTheme.swift; sourceTree = "<group>"; };
+		0044AE420223235FDDA3C11C /* HyperdriveTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/HyperdriveTheme.swift; sourceTree = "<group>"; };
+		3380D4F05747B528075EEEA8 /* KinetikRaceTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/KinetikRaceTheme.swift; sourceTree = "<group>"; };
+		BE259CDBCC90229C21DD7B9E /* MotoSportTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/MotoSportTheme.swift; sourceTree = "<group>"; };
+		B742F2F9E676F0EA7A1EDFA2 /* NavHudTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/NavHudTheme.swift; sourceTree = "<group>"; };
+		2C1DC6EE569B15EDD4E23518 /* NinebotThemeCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/NinebotThemeCanvas.swift; sourceTree = "<group>"; };
+		B41D04E33305BF5DE10BD58C /* NinebotThemeRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/NinebotThemeRenderer.swift; sourceTree = "<group>"; };
+		C6CBF534208D1DD2C603AB2F /* NinebotThemeTelemetry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/NinebotThemeTelemetry.swift; sourceTree = "<group>"; };
+		BC39310326CD32671EC3625E /* PowerFXTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/PowerFXTheme.swift; sourceTree = "<group>"; };
+		100A0F4D6E80EEFD0933F8C0 /* SharedThemeComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/SharedThemeComponents.swift; sourceTree = "<group>"; };
+		BFA6A5CB1FA27A6BDB2516A8 /* TrackProTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/TrackProTheme.swift; sourceTree = "<group>"; };
+		6FB9A331D8A12CD7887E08E7 /* VirtualCockpitTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/VirtualCockpitTheme.swift; sourceTree = "<group>"; };
+		19BFDC65E7ED73AD9A212FD6 /* WarpTunnelTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/WarpTunnelTheme.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -247,6 +279,21 @@
 				B100000000000000000006 /* DashboardController.swift */,
 				B100000000000000000007 /* DashboardRenderer.swift */,
 				B100000000000000000008 /* DashboardThemes.swift */,
+				C5261EF30B6EDB34FBF75BBC /* BladeSportTheme.swift */,
+				37DE28B99FDC7AB21CC5DB7C /* CyberSportTheme.swift */,
+				DCE896D4DB91C40F0756E1CB /* DaylightCleanTheme.swift */,
+				0044AE420223235FDDA3C11C /* HyperdriveTheme.swift */,
+				3380D4F05747B528075EEEA8 /* KinetikRaceTheme.swift */,
+				BE259CDBCC90229C21DD7B9E /* MotoSportTheme.swift */,
+				B742F2F9E676F0EA7A1EDFA2 /* NavHudTheme.swift */,
+				2C1DC6EE569B15EDD4E23518 /* NinebotThemeCanvas.swift */,
+				B41D04E33305BF5DE10BD58C /* NinebotThemeRenderer.swift */,
+				C6CBF534208D1DD2C603AB2F /* NinebotThemeTelemetry.swift */,
+				BC39310326CD32671EC3625E /* PowerFXTheme.swift */,
+				100A0F4D6E80EEFD0933F8C0 /* SharedThemeComponents.swift */,
+				BFA6A5CB1FA27A6BDB2516A8 /* TrackProTheme.swift */,
+				6FB9A331D8A12CD7887E08E7 /* VirtualCockpitTheme.swift */,
+				19BFDC65E7ED73AD9A212FD6 /* WarpTunnelTheme.swift */,
 				B100000000000000000030 /* ThemeWallpaperStore.swift */,
 				B100000000000000000097 /* ReleaseUpdates.swift */,
 				B100000000000000000114 /* HomeUpdateBanner.swift */,
@@ -342,6 +389,7 @@
 				B10000000000000000001F /* Localization.swift */,
 				B100000000000000000020 /* Info.plist */,
 				B100000000000000000021 /* Assets.xcassets */,
+				F31A67802A00AA7FD06371A2 /* NinebotDash-GPL-3.0.txt */,
 			);
 			path = NinebotDashX;
 			sourceTree = "<group>";
@@ -414,6 +462,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A100000000000000000020 /* Assets.xcassets in Resources */,
+				F31A67802A00AA7FD06371A1 /* NinebotDash-GPL-3.0.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -432,6 +481,21 @@
 				A100000000000000000006 /* DashboardController.swift in Sources */,
 				A100000000000000000007 /* DashboardRenderer.swift in Sources */,
 				A100000000000000000008 /* DashboardThemes.swift in Sources */,
+				ED129782EF91833C278062C2 /* BladeSportTheme.swift in Sources */,
+				6AE8BF3C6B9BFC8DDA89013D /* CyberSportTheme.swift in Sources */,
+				4597B8740BC63023446EA0A3 /* DaylightCleanTheme.swift in Sources */,
+				0098C878FAFDF16367EA178E /* HyperdriveTheme.swift in Sources */,
+				7EB23966051663BC5909A726 /* KinetikRaceTheme.swift in Sources */,
+				538D0E72AB62463FB5D35279 /* MotoSportTheme.swift in Sources */,
+				8C75B992AF067CBC15DD4A2F /* NavHudTheme.swift in Sources */,
+				153DB9FBC895A7F019D6533A /* NinebotThemeCanvas.swift in Sources */,
+				E4B479D6EBDA6A81A5BA8F53 /* NinebotThemeRenderer.swift in Sources */,
+				5164C6B5251413AB1C74013D /* NinebotThemeTelemetry.swift in Sources */,
+				86960680CFB5263CDD8F9F70 /* PowerFXTheme.swift in Sources */,
+				3796C3C551639390F83CCEBC /* SharedThemeComponents.swift in Sources */,
+				62B9395BB0C57F4869539052 /* TrackProTheme.swift in Sources */,
+				ACF386031EF12936F25074CA /* VirtualCockpitTheme.swift in Sources */,
+				98B4C94CA809FA09D99161BC /* WarpTunnelTheme.swift in Sources */,
 				A100000000000000000030 /* ThemeWallpaperStore.swift in Sources */,
 				A100000000000000000097 /* ReleaseUpdates.swift in Sources */,
 				A100000000000000000114 /* HomeUpdateBanner.swift in Sources */,
@@ -587,7 +651,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 71;
+				CURRENT_PROJECT_VERSION = 72;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_BITCODE = NO;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -614,7 +678,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 71;
+				CURRENT_PROJECT_VERSION = 72;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_BITCODE = NO;
 				GENERATE_INFOPLIST_FILE = NO;

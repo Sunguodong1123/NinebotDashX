@@ -73,6 +73,20 @@ DispatchQueue.global(qos: .userInitiated).async {
         }
     }
     print("PASS live tire readings in preview and projection for every dashboard theme")
+
+    var parked = TelemetrySnapshot()
+    parked.timestamp = Date(timeIntervalSinceReferenceDate: 240)
+    let warpFirst = renderer.renderPreviewImage(snapshot: parked, theme: .warpTunnel)!.cgImage!
+    parked.timestamp += 0.24
+    let warpSecond = renderer.renderPreviewImage(snapshot: parked, theme: .warpTunnel)!.cgImage!
+    precondition(pixels(warpFirst) != pixels(warpSecond), "WarpTunnel should keep moving while parked")
+    for region in [CGRect(x: 0, y: 0, width: 848, height: 48),
+                   CGRect(x: 616, y: 48, width: 228, height: 220)] {
+        let oldPixels = pixels(warpFirst.cropping(to: region)!)
+        precondition(oldPixels == pixels(warpSecond.cropping(to: region)!),
+                     "Warp motion crossed the native instrument overlay")
+    }
+    print("PASS parked WarpTunnel animation and instrument keepouts")
     // Both navigation modes must leave the same instrument pixels outside the map.
     let viewport = GuidanceFrame.mapRect
     precondition(viewport == CGRect(x: 12, y: 49, width: 218, height: 216))

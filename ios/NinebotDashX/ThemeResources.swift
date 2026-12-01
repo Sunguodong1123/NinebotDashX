@@ -16,7 +16,7 @@ struct ThemeResources: Decodable {
     let schema: Int
     let revision: Int
     let themes: [String: ThemeStyle]
-    static let ids = Set(["sport","trackpro","daylight","bmwSport","hyperdrive","firefly","blade","kinetik","virtualCockpit","navHUD"])
+    static let ids = Set(["sport","trackpro","daylight","bmwSport","hyperdrive","firefly","blade","kinetik","virtualCockpit","navHUD","warpTunnel"])
     static let empty = Self(schema: 1, revision: 0, themes: [:])
     static let base = URL(string: "https://raw.githubusercontent.com/huajiaoshu520/NinebotDashX/main/theme-resources/v1/")!
 

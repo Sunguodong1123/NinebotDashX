@@ -11,6 +11,7 @@ final class DashboardRenderer: @unchecked Sendable {
 
     private let pixelBufferPool: CVPixelBufferPool?
     private let colorSpace = CGColorSpaceCreateDeviceRGB()
+    private let referenceThemes = NinebotThemeRenderer()
 
     init() {
         let attrs: [String: Any] = [
@@ -54,7 +55,7 @@ final class DashboardRenderer: @unchecked Sendable {
         let canvas = DashCanvas(ctx: ctx, size: CGSize(width: Self.width, height: Self.height), wallpaper: wallpaper)
         canvas.guidance = guidance
         canvas.themeStyle = style
-        theme.draw(on: canvas, snapshot: snapshot, showsNavigation: showsNavigation)
+        theme.draw(on: canvas, snapshot: snapshot, showsNavigation: showsNavigation, reference: referenceThemes)
         capturePreview?(image(from: pixelBuffer, base: base))
         captureStatusLuminance?(statusLuminance(base: base, bytesPerRow: bytesPerRow))
         return true
@@ -108,7 +109,7 @@ final class DashboardRenderer: @unchecked Sendable {
             let canvas = DashCanvas(ctx: ctx.cgContext, size: size, wallpaper: wallpaper)
             canvas.guidance = guidance
             canvas.themeStyle = style
-            theme.draw(on: canvas, snapshot: snapshot, showsNavigation: showsNavigation)
+            theme.draw(on: canvas, snapshot: snapshot, showsNavigation: showsNavigation, reference: referenceThemes)
         }
         return image
     }

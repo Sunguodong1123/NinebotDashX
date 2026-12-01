@@ -1,6 +1,6 @@
 # NinebotDashX
 
-把骑行仪表投到九号电动自行车的五寸车机。iOS 版为 **2.9.4（构建 71）**，安卓测试版为 **0.4.11**。
+把骑行仪表投到九号电动自行车的五寸车机。iOS 版为 **2.9.4（构建 72）**，安卓测试版为 **0.4.12**。
 
 [下载最新版 IPA 和 APK](https://github.com/huajiaoshu520/NinebotDashX/releases/latest)
 
@@ -26,7 +26,7 @@ iPhone 未启动 CarPlay 时，汽车导航使用苹果地图显示当前位置�
 
 ## iOS
 
-- 支持运动霓虹、赛道遥测、极简高亮、宝马运动、超维引擎、流萤·萨姆、锋线竞速、动能竞速、超跑座舱、战机导航。可为每款主题单独选照片、GIF、视频或实况照片作为壁纸。
+- 支持运动霓虹、赛道遥测、极简高亮、宝马运动、超维引擎、流萤·萨姆、锋线竞速、动能竞速、超跑座舱、战机导航和曲速穿梭。可为每款主题单独选照片、GIF、视频或实况照片作为壁纸。
 - 测速模式可选「仅 GPS」或「蓝牙＋GPS」，各款表盘的实时车速、极速和里程共用所选来源。投屏收到仪表对本次心跳的有效回复后开始计时，待机时暂停。九号仪表使用原厂时钟。
 - 可从手机当前已连接的兼容 BLE 设备中选车。首次配对需要在车上按 P 键。原厂 V2 遥测按可用性展示电量、功率与一位小数的续航。不同固件是否支持精准续航字段，需要实车对照。
 
@@ -34,7 +34,7 @@ iPhone 未启动 CarPlay 时，汽车导航使用苹果地图显示当前位置�
 
 ## Android
 
-原生 Android 客户端支持十款表盘实时预览、五寸 H.264 投屏、P 键配对、原厂电量/续航/功率读取和会话内自动重投。在「仪表网络」可选择 Wi-Fi Direct 仪表或普通 Wi-Fi。APK 已通过构建与签名校验，MMAX2 110P 的 Wi-Fi Direct 投屏待实车验证。详见 [Android 使用与构建说明](android/README.md)。
+原生 Android 客户端支持十一款表盘实时预览、五寸 H.264 投屏、P 键配对、原厂电量/续航/功率读取和会话内自动重投。在「仪表网络」可选择 Wi-Fi Direct 仪表或普通 Wi-Fi。MMAX2 110P 的 Wi-Fi Direct 投屏待实车验证。详见 [Android 使用与构建说明](android/README.md)。
 
 ## 测速与应用更新
 
@@ -44,9 +44,9 @@ iOS 在「设置 → 测速」切换，安卓在首页「测速模式」切换�
 
 「检查更新」分别检查应用版本与表盘资源。检测到新版 App 时显示该版本的 GitHub 发布页。仅表盘资源有变化时直接应用到手机预览和车机投屏，离线沿用上次成功更新的资源。设置入口在 iOS 的「设置 → 应用更新」和安卓首页。
 
-表盘资源以 [theme-resources/v1/index.json](theme-resources/v1/index.json) 为准。发布资源时在 main 增加 revision，schema 保持 1。themes 下的键是九款内置主题的 ID，所有覆盖值均可省略。slots 按 848×480 画布上的原文字框起点定位，取最接近的整数。例如 `"slots":{"51,147":{"dx":2,"dy":0,"color":"FFFFFF"}}` 可移动超跑座舱的辅助表读数。相同机制适用于刻度文字。超跑座舱还支持 0～24 的 needleGlow（安卓在原有图层上叠加辉光）。
+表盘资源以 [theme-resources/v1/index.json](theme-resources/v1/index.json) 为准。发布资源时在 main 增加 revision，schema 保持 1。themes 下的键是内置主题的 ID，所有覆盖值均可省略。slots 按 848×480 画布上的原文字框起点定位，取最接近的整数。超跑座舱还支持 0～24 的 needleGlow。
 
-每款主题可指定 wallpaperGIF，值为文件内容的 SHA-256 小写十六进制摘要。将动画保存为同目录的 `<摘要>.gif`（最大 4 MiB、1600×1200、120 帧、共 4800 万像素）。更新只下载尚未缓存的图片，全部验证后才激活新版本。用户选择的壁纸优先。首次资源版本沿用九款主题原貌。要撤回资源改动，将之前的配置用更高 revision 发布。
+每款主题可指定 wallpaperGIF，值为文件内容的 SHA-256 小写十六进制摘要。将动画保存为同目录的 `<摘要>.gif`（最大 4 MiB、1600×1200、120 帧、共 4800 万像素）。更新只下载尚未缓存的图片，全部验证后才激活新版本。用户选择的壁纸优先。要撤回资源改动，将之前的配置用更高 revision 发布。
 
 发布者将 IPA、同一签名密钥签出的 APK 和更新源一起附到最新正式 Release。源文件由实际安装包生成：
 
@@ -59,11 +59,11 @@ python3 tools/make-update-source.py "$ipa" "$apk" --aapt "$ANDROID_HOME/build-to
 | 项目 | 本项目中的用途 |
 | --- | --- |
 | [midi89888i/NinebotDashX](https://github.com/midi89888i/NinebotDashX) | iOS 工程基于此项目的 `e252ee9` 继续开发。 |
-| [zyfzsi/NinebotDash](https://github.com/zyfzsi/NinebotDash) | 九款表盘参考 1.3.8 的布局与动效。战机导航参考 1.4.0/1.4.1 的公开交互说明，路线匹配与渲染独立实现。仪表使用本项目的绘制代码，流萤主题使用原版角色图层。 |
+| [zyfzsi/NinebotDash](https://github.com/zyfzsi/NinebotDash/tree/v1.5.2) | 十款仪表的绘制和动效改编自 Fancy 的 v1.5.2（`6f69fda`），按 [GPL-3.0](LICENSES/NinebotDash-GPL-3.0.txt) 保留。DashX 提供地图、车辆数据和胎压图层，流萤·萨姆沿用原版角色图层。 |
 | [xmz28/CarWithin](https://github.com/xmz28/CarWithin) | iOS 本机 CarPlay 接收模块改编自 v1.0.6，来源与许可证见 `ios/CarWithinReceiver`。地图视频解码器改编自 v1.0.6 的 `App/TailingH264Decoder.swift`（源自 xmz28/ninebot_pro）。双端工程组织参考；Android 版复用提交 `2ae5355` 的 Five-inch UDP 协议、AVC 封装和 EGL 编码器输入实现（NinebotProtocol、Avc、GpuEncoderSurface）。 |
 | [ZaNgVVB/carwithin](https://github.com/ZaNgVVB/carwithin) | iOS 上游注明的车辆 BLE 配对、认证及 ANT BMS 读取来源。 |
 | [xmz28/ninebot_pro](https://github.com/xmz28/ninebot_pro) | 五寸仪表 UDP 视频分片与心跳协议。 |
 | [shj56166/OpenNinebot](https://github.com/shj56166/OpenNinebot) | 原厂电池、胎压胎温和 V2 仪表车速（0x26）的遥测字段参考。 |
 | [lswlc33/maibms](https://github.com/lswlc33/maibms) | ANT BMS 帧结构、校验和字段解析。MIT 声明保留在源文件及 LICENSES 目录。 |
 
-代码采用 [GNU AGPL-3.0-only](COPYING)。第三方角色图层、标识等素材的权利归其各自权利人所有。
+DashX 自有代码采用 [GNU AGPL-3.0-only](COPYING)。第三方代码按各自许可保留，角色图层和标识等素材的权利归各自权利人所有。

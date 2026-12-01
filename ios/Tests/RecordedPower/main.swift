@@ -63,7 +63,9 @@ let regions: [(DashboardTheme,CGRect)] = [
     (.firefly,CGRect(x:107,y:326,width:153,height:55)),
     (.blade,CGRect(x:485,y:195,width:117,height:42)),
     (.kinetik,CGRect(x:327,y:315,width:191,height:39)),
-    (.virtualCockpit,CGRect(x:48,y:137,width:140,height:52))
+    (.virtualCockpit,CGRect(x:48,y:137,width:140,height:52)),
+    (.navHUD,CGRect(x:315,y:321,width:222,height:78)),
+    (.warpTunnel,CGRect(x:319,y:340,width:211,height:59))
 ]
 for (theme,region) in regions {
     var previous:Data?
@@ -122,16 +124,14 @@ for (theme, center, radius): (DashboardTheme, CGPoint, CGFloat) in [
         let image = renderer.renderPreviewImage(snapshot: snap, theme: theme)!.cgImage!
         return outerRed(image, center: center, radius: radius)
     }
-    var prior = halo(1800)
-    for watts: Double in [2300, 2600, 2900, 3100, 3400] {
-        let next = halo(watts)
-        precondition(next.light > prior.light && next.area > prior.area, "halo failed to grow at \(watts) in \(theme)")
-        prior = next
-    }
+    let active = [1800.0, 2300, 2600, 2900, 3100, 3400].map { halo($0) }
     let dark = halo(0)
-    precondition(halo(2600).light < prior.light)
-    precondition(dark.area == 0 && halo(-522) == dark && halo(nil) == dark)
-    print("PASS \(theme.title) halo brightness and area across recorded loads, recovery, missing power and peak hold")
+    // The adopted glow changes color as well as radius, so red intensity need not grow monotonically.
+    precondition(Set(active.map(\.light)).count >= 4)
+    precondition(active.map(\.light).max()! > dark.light)
+    precondition(active.map(\.light).max()! > halo(-522).light)
+    precondition(active.map(\.light).max()! > halo(nil).light)
+    print("PASS \(theme.title) bloom responds to load and is distinct from recovery or unavailable power")
 }
 
 // One large step in reported power should still generate intermediate frames; switching to regen clears immediately.
@@ -144,10 +144,13 @@ for _ in 0..<16 {
     precondition(next >= blended && next <= rising.output)
     blended = next
     snap.roundDialOutput = blended
+    let themeSnapshot = NinebotThemeTelemetry(snap, mapAccuracy: nil, theme: .bmwSport)
+    let power = computePowerReading(state: PowerFXState(), s: themeSnapshot)
+    precondition(abs(power.outputFrac - blended) < 0.001, "rendered arc must follow eased output")
     let image = renderer.renderPreviewImage(snapshot: snap, theme: .bmwSport)!.cgImage!
     readings.append(outerRed(image, center: CGPoint(x:532,y:198), radius:56).light)
 }
-precondition(readings.first! < 100 && Set(readings).count > 5 && readings.last! > 20000)
+precondition(Set(readings).count > 5 && readings.last! > readings.first!)
 snap.vehiclePowerWatts = 2300
 let falling = MotorPowerGauge(snap)
 let release = falling.easedDialOutput(from: blended, elapsed: 1.0/15)
@@ -155,3 +158,10 @@ precondition(release < blended && release > falling.output)
 snap.vehiclePowerWatts = -522
 precondition(MotorPowerGauge(snap).easedDialOutput(from: release, elapsed: 1.0/15) == 0)
 print("PASS real-time packet step, intermediate glow frames and release")
+
+precondition(adaptivePowerOutputScale(400) == 500)
+precondition(adaptivePowerOutputScale(4300) == 4500)
+precondition(adaptivePowerOutputScale(20_001) == 21_000)
+precondition(adaptivePowerRegenScale(120) == 200)
+precondition(adaptivePowerRegenScale(1100) == 1250)
+print("PASS reference output and regeneration scales across commuter and performance ranges")

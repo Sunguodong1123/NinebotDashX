@@ -686,7 +686,9 @@ final class DashboardController: ObservableObject {
 
         let foreground = UIApplication.shared.applicationState != .background
         let carPlayPreview = localCarPlayActive && theme == .navHUD
-        let previewInterval = (carPlayPreview || s.speedEffects.isAnimating || animatingDial) ? 0.061 : 0.19
+        let animatedPreview = theme.isContinuousDynamic || s.isSimulated || s.speedKph > 0.5
+            || abs(s.vehiclePowerWatts ?? 0) > 15
+        let previewInterval = (animatedPreview || carPlayPreview || s.speedEffects.isAnimating || animatingDial) ? 0.061 : 0.19
         let wantsPreview = foreground && previewOnScreen && !previewCovered && (wallpapers.isAnimated(theme) || resourceGIF != nil || uptime - lastPreviewAt >= previewInterval)
         let sendVideo = streaming && !waitingForPower && (streamer.state == .streaming || streamer.state == .waitingReply)
         requestFrame(preview: wantsPreview, video: sendVideo, at: uptime)

@@ -5,7 +5,7 @@ var slots = [[Any]]()
 var recordLayout = false
 let dir = URL(fileURLWithPath: CommandLine.arguments[1])
 let renderer = DashboardRenderer()
-for theme in DashboardTheme.allCases where theme != .navHUD {
+for theme in DashboardTheme.allCases where theme == .firefly {
     var zero = TelemetrySnapshot()
     zero.timestamp = Date(timeIntervalSinceReferenceDate: 2)
     func write(_ s:TelemetrySnapshot, _ key:String) throws {
