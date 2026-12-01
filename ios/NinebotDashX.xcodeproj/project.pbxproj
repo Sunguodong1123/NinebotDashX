@@ -34,6 +34,7 @@
 		A100000000000000000009 /* DashCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000009; };
 		A10000000000000000000A /* TelemetryModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000A; };
 		A10000000000000000000B /* SpeedFusion.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000B; };
+		A1000000000000000000F3 /* InertialSpeedEstimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000F3; };
 		A1000000000000000C13E7 /* StationarySpeedFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000C13E7; };
 		A1000000000000000C14E8 /* AccelerationDisplayFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000C14E8; };
 		A10000000000000000000C /* NinebotStreamer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000C; };
@@ -124,6 +125,9 @@
 		62B9395BB0C57F4869539052 /* TrackProTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFA6A5CB1FA27A6BDB2516A8; };
 		ACF386031EF12936F25074CA /* VirtualCockpitTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FB9A331D8A12CD7887E08E7; };
 		98B4C94CA809FA09D99161BC /* WarpTunnelTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19BFDC65E7ED73AD9A212FD6; };
+		4273D3B20EED5768CD4F54F2 /* ReactiveLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FD3542C53567C2F73E30E47; };
+		F513AC581C02CA345C45E840 /* ReactiveThemeCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B16FA7989314CDAA626FF58; };
+		09ED932AFA4582E76CF5359D /* ReactiveWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85721F1346AB497AB4869B68; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -155,6 +159,7 @@
 		B100000000000000000009 /* DashCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashCanvas.swift; sourceTree = "<group>"; };
 		B10000000000000000000A /* TelemetryModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TelemetryModels.swift; sourceTree = "<group>"; };
 		B10000000000000000000B /* SpeedFusion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeedFusion.swift; sourceTree = "<group>"; };
+		B1000000000000000000F3 /* InertialSpeedEstimator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InertialSpeedEstimator.swift; sourceTree = "<group>"; };
 		B1000000000000000C13E7 /* StationarySpeedFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StationarySpeedFilter.swift; sourceTree = "<group>"; };
 		B1000000000000000C14E8 /* AccelerationDisplayFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccelerationDisplayFilter.swift; sourceTree = "<group>"; };
 		B10000000000000000000C /* NinebotStreamer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotStreamer.swift; sourceTree = "<group>"; };
@@ -247,6 +252,9 @@
 		BFA6A5CB1FA27A6BDB2516A8 /* TrackProTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/TrackProTheme.swift; sourceTree = "<group>"; };
 		6FB9A331D8A12CD7887E08E7 /* VirtualCockpitTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/VirtualCockpitTheme.swift; sourceTree = "<group>"; };
 		19BFDC65E7ED73AD9A212FD6 /* WarpTunnelTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/WarpTunnelTheme.swift; sourceTree = "<group>"; };
+		0FD3542C53567C2F73E30E47 /* ReactiveLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/ReactiveLayout.swift; sourceTree = "<group>"; };
+		5B16FA7989314CDAA626FF58 /* ReactiveThemeCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/ReactiveThemeCore.swift; sourceTree = "<group>"; };
+		85721F1346AB497AB4869B68 /* ReactiveWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/ReactiveWidgets.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -290,6 +298,9 @@
 				B41D04E33305BF5DE10BD58C /* NinebotThemeRenderer.swift */,
 				C6CBF534208D1DD2C603AB2F /* NinebotThemeTelemetry.swift */,
 				BC39310326CD32671EC3625E /* PowerFXTheme.swift */,
+				85721F1346AB497AB4869B68 /* ReactiveWidgets.swift */,
+				5B16FA7989314CDAA626FF58 /* ReactiveThemeCore.swift */,
+				0FD3542C53567C2F73E30E47 /* ReactiveLayout.swift */,
 				100A0F4D6E80EEFD0933F8C0 /* SharedThemeComponents.swift */,
 				BFA6A5CB1FA27A6BDB2516A8 /* TrackProTheme.swift */,
 				6FB9A331D8A12CD7887E08E7 /* VirtualCockpitTheme.swift */,
@@ -365,6 +376,7 @@
 				B100000000000000000009 /* DashCanvas.swift */,
 				B10000000000000000000A /* TelemetryModels.swift */,
 				B10000000000000000000B /* SpeedFusion.swift */,
+				B1000000000000000000F3 /* InertialSpeedEstimator.swift */,
 				B1000000000000000C13E7 /* StationarySpeedFilter.swift */,
 				B1000000000000000C14E8 /* AccelerationDisplayFilter.swift */,
 				B10000000000000000000C /* NinebotStreamer.swift */,
@@ -492,6 +504,9 @@
 				E4B479D6EBDA6A81A5BA8F53 /* NinebotThemeRenderer.swift in Sources */,
 				5164C6B5251413AB1C74013D /* NinebotThemeTelemetry.swift in Sources */,
 				86960680CFB5263CDD8F9F70 /* PowerFXTheme.swift in Sources */,
+				09ED932AFA4582E76CF5359D /* ReactiveWidgets.swift in Sources */,
+				F513AC581C02CA345C45E840 /* ReactiveThemeCore.swift in Sources */,
+				4273D3B20EED5768CD4F54F2 /* ReactiveLayout.swift in Sources */,
 				3796C3C551639390F83CCEBC /* SharedThemeComponents.swift in Sources */,
 				62B9395BB0C57F4869539052 /* TrackProTheme.swift in Sources */,
 				ACF386031EF12936F25074CA /* VirtualCockpitTheme.swift in Sources */,
@@ -566,6 +581,7 @@
 				A100000000000000000009 /* DashCanvas.swift in Sources */,
 				A10000000000000000000A /* TelemetryModels.swift in Sources */,
 				A10000000000000000000B /* SpeedFusion.swift in Sources */,
+				A1000000000000000000F3 /* InertialSpeedEstimator.swift in Sources */,
 				A1000000000000000C13E7 /* StationarySpeedFilter.swift in Sources */,
 				A1000000000000000C14E8 /* AccelerationDisplayFilter.swift in Sources */,
 				A10000000000000000000C /* NinebotStreamer.swift in Sources */,
@@ -651,7 +667,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 72;
+				CURRENT_PROJECT_VERSION = 78;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_BITCODE = NO;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -678,7 +694,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 72;
+				CURRENT_PROJECT_VERSION = 78;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_BITCODE = NO;
 				GENERATE_INFOPLIST_FILE = NO;

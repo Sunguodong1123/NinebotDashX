@@ -11,6 +11,40 @@ func pixels(_ image: CGImage, width w: Int = 106, height h: Int = 60) -> [UInt8]
     return rgba
 }
 
+func changedPixels(_ first: CGImage, _ second: CGImage) -> (bounds: CGRect, count: Int)? {
+    let w = first.width, h = first.height
+    precondition(second.width == w && second.height == h)
+    let a = pixels(first, width: w, height: h)
+    let b = pixels(second, width: w, height: h)
+    var x0 = w, x1 = -1, y0 = h, y1 = -1
+    var count = 0
+    for y in 0..<h {
+        for x in 0..<w {
+            let index = (y*w + x)*4
+            if a[index] == b[index] && a[index+1] == b[index+1] && a[index+2] == b[index+2] { continue }
+            count += 1
+            x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y)
+        }
+    }
+    guard count > 0 else { return nil }
+    return (CGRect(x: x0, y: y0, width: x1-x0+1, height: y1-y0+1), count)
+}
+
+func nosPixelLimit(for theme: DashboardTheme) -> Int {
+    theme == .virtualCockpit ? 7_500 : 5_000
+}
+
+func verifyNOS(_ base: CGImage, _ empty: CGImage, _ full: CGImage, theme: DashboardTheme) {
+    guard let first = changedPixels(base, empty), let second = changedPixels(base, full),
+          let fill = changedPixels(empty, full) else {
+        preconditionFailure("\(theme): missing NOS value or fill")
+    }
+    for change in [first, second, fill] {
+        precondition(change.count < nosPixelLimit(for: theme) && change.bounds.minY >= 48,
+                     "\(theme): NOS changed \(change.count) pixels at \(change.bounds)")
+    }
+}
+
 DispatchQueue.global(qos: .userInitiated).async {
     precondition(!Thread.isMainThread)
     let renderer = DashboardRenderer()
@@ -19,7 +53,7 @@ DispatchQueue.global(qos: .userInitiated).async {
     snapshot.vehiclePowerWatts = 538
     snapshot.timestamp = Date(timeIntervalSinceReferenceDate: 10)
     var tireSnapshot = snapshot
-    tireSnapshot.stockVehicle.tires.frontPressureBar = 2.44
+    tireSnapshot.stockVehicle.tires.frontPressureBar = 3.10
     tireSnapshot.stockVehicle.tires.rearTemperatureC = 29.7
     let raw = Data(#"{"schema":1,"revision":1,"themes":{"virtualCockpit":{"slots":{"329,218":{"dx":18,"color":"FF2244"}},"needleGlow":20}}}"#.utf8)
     let style = try! ThemeResources.parse(raw).themes["virtualCockpit"]!
@@ -39,40 +73,91 @@ DispatchQueue.global(qos: .userInitiated).async {
             precondition(error < 8, "\(theme): frame mismatch \(error)")
             let withTires = renderer.renderPreviewImage(snapshot: tireSnapshot, theme: theme, style: active)!.cgImage!
             precondition(withTires.width == preview.width && withTires.height == preview.height)
-            let frame = theme.tireReadingsFrame
-            let dashboard = CGRect(x: 0, y: 0, width: preview.width, height: preview.height)
-            precondition(dashboard.contains(frame))
-            let tirePixels = pixels(withTires.cropping(to: frame)!)
-            precondition(tirePixels != pixels(preview.cropping(to: frame)!), "\(theme): missing tire readings")
-            let unpaintedTireAreas = [
-                CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: 2),
-                CGRect(x: frame.midX - 1, y: frame.minY, width: 2, height: frame.height)
-            ]
-            let outsideTires = [
-                CGRect(x: 0, y: 0, width: dashboard.width, height: frame.minY),
-                CGRect(x: 0, y: frame.minY, width: frame.minX, height: frame.height),
-                CGRect(x: frame.maxX, y: frame.minY, width: dashboard.maxX - frame.maxX, height: frame.height),
-                CGRect(x: 0, y: frame.maxY, width: dashboard.width, height: dashboard.maxY - frame.maxY)
-            ]
-            for area in outsideTires + unpaintedTireAreas {
-                let oldArea = preview.cropping(to: area)!
-                let newArea = withTires.cropping(to: area)!
-                precondition(pixels(newArea, width: newArea.width, height: newArea.height) ==
-                             pixels(oldArea, width: oldArea.width, height: oldArea.height),
-                             "\(theme): tire readings changed existing instrument pixels")
+            var alerted = tireSnapshot
+            // Both values print as 3.1 bar. Only the warning changes the glyphs.
+            alerted.stockVehicle.tires.frontPressureBar = 3.12
+            let warning = renderer.renderPreviewImage(snapshot: alerted, theme: theme, style: active)!.cgImage!
+            guard let tireInk = changedPixels(withTires, warning)?.bounds else {
+                preconditionFailure("\(theme): missing tire readings or warning")
+            }
+            let maxAlertHeight = theme == .firefly ? DashboardTheme.fireflyTireReadingsFrame.height : 28
+            precondition(tireInk.width < 95 && tireInk.height <= maxAlertHeight && tireInk.minY > 48,
+                         "\(theme): tire warning changed layout or drew twice \(tireInk)")
+            if theme == .firefly {
+                precondition(DashboardTheme.fireflyTireReadingsFrame.contains(tireInk), "\(theme): tire fallback moved")
+            } else {
+                precondition(!CGRect(x: 324, y: 438, width: 200, height: 39).contains(tireInk),
+                             "\(theme): still uses the generic tire strip")
             }
             precondition(renderer.render(snapshot: tireSnapshot, theme: theme, into: target, style: active))
             let tiresProjected = renderer.previewFrame(from: target)!.cgImage!
-            precondition(pixels(tiresProjected.cropping(to: frame)!) == tirePixels,
+            precondition(pixels(tiresProjected.cropping(to: tireInk)!) == pixels(withTires.cropping(to: tireInk)!),
                          "\(theme): different tire readings in projection")
+            var nos = tireSnapshot
+            nos.stockVehicle.nosPercent = 0
+            let emptyNOS = renderer.renderPreviewImage(snapshot: nos, theme: theme, style: active)!.cgImage!
+            precondition(renderer.render(snapshot: nos, theme: theme, into: target, style: active))
+            let emptyProjected = renderer.previewFrame(from: target)!.cgImage!
+            nos.stockVehicle.nosPercent = 100
+            let fullNOS = renderer.renderPreviewImage(snapshot: nos, theme: theme, style: active)!.cgImage!
+            precondition(renderer.render(snapshot: nos, theme: theme, into: target, style: active))
+            let fullProjected = renderer.previewFrame(from: target)!.cgImage!
+            verifyNOS(withTires, emptyNOS, fullNOS, theme: theme)
+            verifyNOS(tiresProjected, emptyProjected, fullProjected, theme: theme)
+            if theme == .virtualCockpit {
+                let crest = CGRect(x: 424, y: 48, width: 1, height: 24)
+                let stroke = changedPixels(withTires.cropping(to: crest)!, fullNOS.cropping(to: crest)!)
+                precondition((stroke?.count ?? 0) >= 6, "Virtual Cockpit NOS outer arc is too thin")
+            }
+            if theme == .hyperdrive {
+                // Full NOS should trace the sides and top of the speed dial.
+                let rim = [CGRect(x: 70, y: 226, width: 22, height: 58),
+                           CGRect(x: 234, y: 78, width: 34, height: 10),
+                           CGRect(x: 410, y: 226, width: 22, height: 58)]
+                for area in rim {
+                    precondition(changedPixels(withTires.cropping(to: area)!, fullNOS.cropping(to: area)!) != nil,
+                                 "Hyperdrive NOS does not follow the speed dial at \(area)")
+                }
+            }
+            let tireRegion = pixels(withTires.cropping(to: tireInk)!)
+            for frame in [emptyNOS, fullNOS, emptyProjected, fullProjected] {
+                precondition(pixels(frame.cropping(to: tireInk)!) == tireRegion,
+                             "\(theme): NOS obscured the tire readings")
+            }
+            let afterTires = renderer.renderPreviewImage(snapshot: snapshot, theme: theme, style: active)!.cgImage!
+            precondition(pixels(afterTires) == ref, "\(theme): stale tire layout after samples expire")
             if theme == .virtualCockpit {
                 let base = renderer.renderPreviewImage(snapshot:snapshot,theme:theme)!.cgImage!
                 precondition(pixels(base) != ref, "Style did not change the rendered dashboard")
             }
-            print("\(theme.rawValue): mean pixel difference \(error)")
+            print("\(theme.rawValue): mean pixel difference \(error), tire warning at \(tireInk)")
         }
     }
     print("PASS live tire readings in preview and projection for every dashboard theme")
+    print("PASS NOS empty and full levels preserve dashboard geometry and tire readings in all themes")
+
+    var burst = tireSnapshot
+    burst.stockVehicle.nosPercent = 89
+    burst.stockVehicle.nosReleaseStartedAt = 99.8
+    let lowerGlowRows: [(DashboardTheme, Int)] = [(.virtualCockpit, 451), (.warpTunnel, 463), (.firefly, 460)]
+    for (theme, y) in lowerGlowRows {
+        let quiet = renderer.renderPreviewImage(snapshot: burst, theme: theme)!.cgImage!
+        var active = burst
+        active.nosGlowIntensity = 1
+        let glow = renderer.renderPreviewImage(snapshot: active, theme: theme)!.cgImage!
+        for x in [29, 797] {
+            let sample = CGRect(x: x, y: y, width: 20, height: 4)
+            let before = pixels(quiet.cropping(to: sample)!, width: 20, height: 4)
+            let after = pixels(glow.cropping(to: sample)!, width: 20, height: 4)
+            let redRise = stride(from: 0, to: after.count, by: 4).reduce(0.0) { sum, i in
+                let red = Double(after[i]) - Double(before[i])
+                let other = Double(after[i+1]) + Double(after[i+2]) - Double(before[i+1]) - Double(before[i+2])
+                return sum + red - other / 2
+            } / Double(after.count / 4)
+            precondition(redRise > 35, "\(theme): lower cards hid the NOS release glow at x=\(x)")
+        }
+    }
+    print("PASS unobscured NOS release glow around the lower cards")
 
     var parked = TelemetrySnapshot()
     parked.timestamp = Date(timeIntervalSinceReferenceDate: 240)
@@ -105,10 +190,10 @@ DispatchQueue.global(qos: .userInitiated).async {
         }
     }
     let outside = [
-        CGRect(x: 0, y: 0, width: 848, height: 49),
-        CGRect(x: 0, y: 49, width: 12, height: 216),
-        CGRect(x: 230, y: 49, width: 618, height: 216),
-        CGRect(x: 0, y: 265, width: 848, height: 215)
+        CGRect(x: 0, y: 0, width: 848, height: 48),
+        CGRect(x: 0, y: 48, width: 4, height: 220),
+        CGRect(x: 232, y: 48, width: 616, height: 220),
+        CGRect(x: 0, y: 268, width: 848, height: 212)
     ]
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
@@ -208,6 +293,11 @@ DispatchQueue.global(qos: .userInitiated).async {
     let phoneWithTires = renderer.renderPreviewImage(snapshot: tireSnapshot, theme: .navHUD, guidance: live)!.cgImage!
     precondition(pixels(phoneWithTires.cropping(to: viewport)!) == pixels(phone.cropping(to: viewport)!),
                  "Tire readings changed the map's size or placement")
+    var withNOS = snapshot
+    withNOS.stockVehicle.nosPercent = 100
+    let phoneWithNOS = renderer.renderPreviewImage(snapshot: withNOS, theme: .navHUD, guidance: live)!.cgImage!
+    precondition(pixels(phoneWithNOS.cropping(to: viewport)!) == pixels(phone.cropping(to: viewport)!),
+                 "NOS obscured the CarPlay map")
     var composed: CVPixelBuffer?
     precondition(CVPixelBufferCreate(nil, 848, 480, kCVPixelFormatType_32BGRA, nil, &composed) == kCVReturnSuccess)
     precondition(renderer.render(snapshot: snapshot, theme: .navHUD, into: composed!, guidance: live))
@@ -225,16 +315,12 @@ DispatchQueue.global(qos: .userInitiated).async {
         let disabledPreview = preview(frame, showsNavigation: false)
         let hidden = pixels(disabledPreview.cropping(to: viewport)!)
         precondition(pixels(enabledPreview.cropping(to: viewport)!) != hidden)
-        precondition(stride(from: 0, to: hidden.count, by: 4).allSatisfy { index in
-            hidden[index..<(index + 3)].allSatisfy { $0 == 0 }
-        })
+        let idle = preview(GuidanceFrame(), showsNavigation: false)
+        precondition(pixels(disabledPreview) == pixels(idle), "Hidden navigation changed the riding theme")
         precondition(renderer.render(snapshot: snapshot, theme: .navHUD, into: composed!,
                                      guidance: frame, showsNavigation: false))
         let disabledProjection = renderer.previewFrame(from: composed!)!.cgImage!
         precondition(pixels(disabledProjection.cropping(to: viewport)!) == hidden)
-        for area in outside {
-            precondition(pixels(disabledPreview.cropping(to: area)!) == pixels(enabledPreview.cropping(to: area)!))
-        }
     }
     print("PASS turning navigation off clears the map panel in preview and projection")
     for theme in DashboardTheme.allCases where theme != .navHUD {
@@ -250,6 +336,50 @@ DispatchQueue.global(qos: .userInitiated).async {
                      pixels(projectedBaseline.cropping(to: viewport)!))
     }
     print("PASS CarPlay picture is exclusive to the navigation dashboard")
+    for theme in DashboardTheme.allCases where theme != .firefly {
+        let flat = GuidanceFrame.preview(mode: .flat, elapsed: 10)
+        let simple = GuidanceFrame.preview(mode: .simple, elapsed: 10)
+        let phone = renderer.renderPreviewImage(snapshot: snapshot, theme: theme, guidance: flat)!.cgImage!
+        let simplified = renderer.renderPreviewImage(snapshot: snapshot, theme: theme, guidance: simple)!.cgImage!
+        precondition(pixels(phone.cropping(to: viewport)!) != pixels(simplified.cropping(to: viewport)!),
+                     "\(theme): cycling map did not mount")
+        for area in outside {
+            precondition(pixels(phone.cropping(to: area)!) == pixels(simplified.cropping(to: area)!),
+                         "\(theme): cycling map drew outside its own slot")
+        }
+        precondition(renderer.render(snapshot: snapshot, theme: theme, into: composed!, guidance: simple))
+        let video = renderer.previewFrame(from: composed!)!.cgImage!
+        precondition(pixels(video.cropping(to: viewport)!) == pixels(simplified.cropping(to: viewport)!),
+                     "\(theme): cycling map disagreed in preview and projection")
+        let navWithNOS = renderer.renderPreviewImage(snapshot: withNOS, theme: theme, guidance: simple)!.cgImage!
+        guard let change = changedPixels(simplified, navWithNOS) else {
+            preconditionFailure("\(theme): NOS missing when cycling navigation is visible")
+        }
+        precondition(change.count < nosPixelLimit(for: theme), "\(theme): NOS changed the cycling layout")
+        precondition(pixels(navWithNOS.cropping(to: viewport)!) == pixels(simplified.cropping(to: viewport)!),
+                     "\(theme): NOS obscured the cycling map")
+        if theme == .virtualCockpit {
+            let stockPanel = CGRect(x: 616, y: 48, width: 228, height: 220)
+            precondition(changedPixels(navWithNOS.cropping(to: stockPanel)!,
+                                       simplified.cropping(to: stockPanel)!) == nil,
+                         "Virtual Cockpit NOS entered the stock display area")
+            var release = withNOS
+            release.stockVehicle.nosReleaseStartedAt = 99.8
+            release.nosGlowIntensity = 1
+            let pulsing = renderer.renderPreviewImage(snapshot: release, theme: theme, guidance: simple)!.cgImage!
+            for protected in [viewport, stockPanel] {
+                precondition(changedPixels(pulsing.cropping(to: protected)!,
+                                           simplified.cropping(to: protected)!) == nil,
+                             "Virtual Cockpit release glow obscured a protected panel")
+            }
+        }
+        if theme == .hyperdrive {
+            let header = CGRect(x: 230, y: 48, width: 385, height: 30)
+            precondition(changedPixels(navWithNOS.cropping(to: header)!, simplified.cropping(to: header)!) == nil,
+                         "Hyperdrive NOS crossed the ride timer")
+        }
+    }
+    print("PASS cycling map and projection in all ten synchronized themes")
     print("PASS decoded BGRA to dashboard preview and projection with upright map and intact telemetry")
     print("PASS fixed car map, free cruise pin, portrait and landscape sharing, preview and projection")
     print("PASS off-main drawing, shared projection frames and hot style changes")

@@ -196,12 +196,15 @@ func computePowerReading(state: PowerFXState, s: NinebotThemeTelemetry) -> Power
     return reading
 }
 
-func splitPowerValue(_ watts: Double?) -> PowerValueText {
+func splitPowerValue(_ watts: Double?, percentage: PowerPercentDisplay?, compact: Bool = true) -> PowerValueText {
+    if let percentage {
+        return PowerValueText(value: watts.map { percentage.text(for: $0) } ?? "--", unit: "W%")
+    }
     guard let w = watts else {
         return PowerValueText(value: "--", unit: "W")
     }
     let rounded = roundInt(w)
-    if iMax(rounded, -rounded) >= 1000 {
+    if compact && iMax(rounded, -rounded) >= 1000 {
         return PowerValueText(value: fmt1(toDouble(rounded) / 1000.0), unit: "kW")
     }
     return PowerValueText(value: "\(rounded)", unit: "W")

@@ -8,6 +8,49 @@ public final class Regression {
     static byte[] hex(String s){byte[] b=new byte[s.length()/2];for(int i=0;i<b.length;i++)b[i]=(byte)Integer.parseInt(s.substring(i*2,i*2+2),16);return b;}
     static byte[] ascii(String s){return s.getBytes(StandardCharsets.UTF_8);}
     static void same(byte[] actual,String expected){check(Arrays.equals(actual,hex(expected)),"wire vector");}
+    private static void verifyNos() {
+        Ride ride = new Ride();
+        check(!ride.readNos(hex("6401"), 1000) && ride.nosPercent(1000) == null, "NOS requires authentication");
+        ride.authenticated = true;
+        ride.reading(0xbd, 800, 1000);
+        check(ride.readNos(hex("6401"), 1000) && ride.nosPercent(1000) == 100
+              && !ride.nosReleasing(1000), "first NOS value is not a release");
+        check(ride.readNos(hex("5001"), 1500) && ride.nosReleasing(1500)
+              && ride.nosGlowIntensity(1500) == 0, "recent charge drop with fresh drive power starts release");
+        Ride snapshot = ride.snapshot(1670, 80);
+        check(snapshot.nosPercent(1670) == 80 && snapshot.nosReleasing(1670)
+              && snapshot.nosGlowIntensity(1670) > .99, "snapshot carries the release onset and glow");
+        check(ride.readNos(hex("5001"), 1800) && ride.nosReleasing(1800), "unchanged charge preserves active release");
+        ride.reading(0xbd, 900, 2050);
+        check(ride.readNos(hex("4001"), 2100) && ride.nosGlowIntensity(2720) > .99,
+              "another drop extends release without restarting the pulse");
+        check(!ride.nosReleasing(3300) && ride.nosGlowIntensity(3300) == 0
+              && ride.nosPercent(4599) == 64 && ride.nosPercent(4600) == null, "power and NOS expire independently");
+        ride.reading(0xbd, 300, 3650);
+        check(ride.readNos(hex("3001"), 3700) && !ride.nosReleasing(3700), "drop over a long gap");
+        ride.reading(0xbd, 300, 3750);
+        check(ride.readNos(hex("2801"), 3800) && ride.nosReleasing(3800), "new charge drop after reconnecting samples");
+        check(ride.readNos(hex("2901"), 3900) && !ride.nosReleasing(3900), "refill clears release");
+        check(ride.readNos(hex("2801"), 4000) && ride.nosReleasing(4000), "second release");
+        ride.reading(0xbd, 0, 4010);
+        check(!ride.nosReleasing(4010) && ride.nosPercent(4010) == 40, "zero power clears only release");
+        check(ride.readNos(hex("0001"), 4100) && ride.nosPercent(4100) == 0
+              && !ride.nosReleasing(4100), "valid zero charge under zero power");
+        check(!ride.readNos(hex("ff00"), 4200) && ride.nosPercent(4200) == null
+              && !ride.readNos(hex("6501"), 4250) && !ride.readNos(hex("010100"), 4300),
+              "reject values outside the OEM range and malformed lengths");
+        ride.readNos(hex("6401"), 4500);
+        ride.clearVehicle();
+        check(ride.snapshot(4500, 80).nosPercent(4500) == null, "disconnect clears NOS");
+
+        Ride.AccelerationDisplayFilter display = new Ride.AccelerationDisplayFilter();
+        check(Ride.demo(80000, 80, display, 0).nosPercent(80000) == 100, "demo starts full");
+        Ride releasing = Ride.demo(83000, 80, display, 3000);
+        check(releasing.nosPercent(83000) == 79 && releasing.nosReleasing(83000) && releasing.power > 0,
+              "demo release consumes charge under drive power");
+        Ride refill = Ride.demo(84800, 80, display, 4800);
+        check(refill.nosPercent(84800) == 42 && !refill.nosReleasing(84800), "demo ends release before refill");
+    }
     public static void main(String[] args)throws Exception{
         Ride.AccelerationDisplayFilter gauge = new Ride.AccelerationDisplayFilter();
         long sample = 0;
@@ -81,32 +124,44 @@ public final class Regression {
         Ride.TireReadings missing=Ride.TireReadings.EMPTY;
         check(missing.frontPressureText.equals("—")&&missing.rearPressureText.equals("—")
             &&missing.frontTemperatureText.equals("—")&&missing.rearTemperatureText.equals("—"),"stable empty tire groups");
-        check(Ride.TireReadings.decode(null)==null&&Ride.TireReadings.decode(new byte[6])==null
-            &&Ride.TireReadings.decode(new byte[11])==null,"exact ten-byte tire payload");
+        check(Ride.TireReadings.decode(null)==null&&Ride.TireReadings.decode(new byte[6])==null,
+            "minimum ten-byte tire payload");
+        Ride.TireReadings extended=Ride.TireReadings.decode(hex("00008278464100000000ffff"));
+        check(extended!=null&&extended.frontPressure==tires.frontPressure&&extended.rearPressure==tires.rearPressure
+            &&extended.frontTemperature==tires.frontTemperature&&extended.rearTemperature==tires.rearTemperature,
+            "trailing bytes do not replace tire samples");
+        double na=Double.NaN;
+        check(Ride.TireReadings.alertLevel(na,na)==0&&Ride.TireReadings.alertLevel(1.85,51)==0
+            &&Ride.TireReadings.alertLevel(3.10,na)==0,"tire alerts ignore missing samples and include safe bounds");
+        check(Ride.TireReadings.alertLevel(1.84,na)==1&&Ride.TireReadings.alertLevel(1.55,na)==1
+            &&Ride.TireReadings.alertLevel(3.35,na)==1&&Ride.TireReadings.alertLevel(na,52)==1,"amber tire alerts");
+        check(Ride.TireReadings.alertLevel(1.54,na)==2&&Ride.TireReadings.alertLevel(3.36,na)==2
+            &&Ride.TireReadings.alertLevel(na,62)==2&&Ride.TireReadings.alertLevel(3.20,62)==2,"red tire alerts");
         Ride tireRide=new Ride();
         tireRide.authenticated=true;
         tireRide.tireReading(tires,1000);
-        check(tireRide.snapshot(60999,80).tires==tires&&tireRide.snapshot(61000,80).tires==null,"tire expiry");
-        tireRide.tireReading(front,63000);
-        check(tireRide.snapshot(63000,80).tires==front,"partial update replaces stale wheel");
-        Ride livePreview=tireRide.previewSnapshot(63000,80,true);
+        check(tireRide.snapshot(75999,80).tires==tires&&tireRide.snapshot(76000,80).tires==null,"tire expiry");
+        tireRide.tireReading(front,78000);
+        check(tireRide.snapshot(78000,80).tires==front,"partial update replaces stale wheel");
+        Ride livePreview=tireRide.previewSnapshot(78000,80,true);
         check(livePreview.tires==front&&!livePreview.showsTireExample(),"preview never fills missing live fields with examples");
-        tireRide.tireReading(Ride.TireReadings.decode(new byte[10]),64000);
-        check(tireRide.snapshot(64000,80).tires==null,"empty reply clears displayed data");
-        tireRide.tireReading(tires,65000);
+        tireRide.tireReading(Ride.TireReadings.decode(new byte[10]),79000);
+        check(tireRide.snapshot(79000,80).tires==null,"empty reply clears displayed data");
+        tireRide.tireReading(tires,80000);
         tireRide.clearVehicle();
-        check(tireRide.snapshot(65000,80).tires==null,"tire data cleared on disconnect");
-        Ride demo=Ride.demo(65000,80,new Ride.AccelerationDisplayFilter());
+        check(tireRide.snapshot(80000,80).tires==null,"tire data cleared on disconnect");
+        Ride demo=Ride.demo(80000,80,new Ride.AccelerationDisplayFilter(),0);
         check(demo.demo&&!demo.authenticated&&demo.tires.frontPressureText.equals(tires.frontPressureText)
             &&demo.tires.rearPressureText.equals(tires.rearPressureText)
             &&demo.tires.frontTemperatureText.equals(tires.frontTemperatureText)
             &&demo.tires.rearTemperatureText.equals(tires.rearTemperatureText),"simulated front and rear tire readings");
-        check(tireRide.snapshot(65001,80).tires==null&&new Ride().snapshot(65001,80).tires==null,"demo tires isolated from live snapshots");
-        Ride phonePreview=tireRide.previewSnapshot(65001,80,true);
+        check(tireRide.snapshot(80001,80).tires==null&&new Ride().snapshot(80001,80).tires==null,"demo tires isolated from live snapshots");
+        Ride phonePreview=tireRide.previewSnapshot(80001,80,true);
         check(phonePreview.showsTireExample()&&!phonePreview.demo&&!phonePreview.authenticated&&phonePreview.tires==demo.tires
-            &&phonePreview.speed==tireRide.snapshot(65001,80).speed,"ordinary preview shows tire examples without simulating the ride");
-        check(tireRide.previewSnapshot(65001,80,false).tires==null&&tireRide.snapshot(65001,80).tires==null,
+            &&phonePreview.speed==tireRide.snapshot(80001,80).speed,"ordinary preview shows tire examples without simulating the ride");
+        check(tireRide.previewSnapshot(80001,80,false).tires==null&&tireRide.snapshot(80001,80).tires==null,
             "preview examples isolated from connected preview and cast");
+        verifyNos();
         check(DashboardStatusTheme.luminance(0xff000000)==0&&DashboardStatusTheme.luminance(0xffffffff)==255
             &&DashboardStatusTheme.luminance(0xffff0000)==53&&DashboardStatusTheme.luminance(0xff00ff00)==182
             &&DashboardStatusTheme.luminance(0xff0000ff)==18,"integer frame luminance");
@@ -141,6 +196,11 @@ public final class Regression {
         check(hybrid.snapshot(1500,80).speed==0,"parked wheel jitter");
         hybrid.gps(2000,24.5,0,0); hybrid.reading(0x26,24,2000);
         check(hybrid.snapshot(2100,80).speed==24.25,"fractional blend");
+        hybrid.predictPhoneSpeed(26, 2100, 2000);
+        check(hybrid.snapshot(2100,80).speed==25 && hybrid.peak==24.25,
+              "prediction smooths only the GPS share of displayed speed");
+        check(hybrid.snapshot(2350,80).speed==24.25,
+              "mixed display returns to the measured blend when prediction expires");
         hybrid.gps(2500,28,0,0);
         check(hybrid.snapshot(2800,80).speed==24,"repeated frame cannot confirm GPS");
         hybrid.reading(0x26,24,2950); hybrid.gps(3000,29,0,0);
@@ -180,6 +240,6 @@ public final class Regression {
         check(packets.size()==3&&(packets.get(0)[17]&16)!=0&&(packets.get(2)[17]&8)!=0,"video boundaries");
         java.io.ByteArrayOutputStream copy=new java.io.ByteArrayOutputStream();
         for(byte[] p:packets)copy.write(p,20,p.length-20);check(Arrays.equals(copy.toByteArray(),large),"packet payloads");
-        System.out.println("PASS · ride timing, sample freshness, Gen2 trip, OEM tires and status colors, iOS crypto fixtures, heartbeat, AVC and UDP.");
+        System.out.println("PASS · ride timing, sample freshness, Gen2 trip, OEM tires and NOS, status colors, iOS crypto fixtures, heartbeat, AVC and UDP.");
     }
 }

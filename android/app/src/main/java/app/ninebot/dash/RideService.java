@@ -5,8 +5,16 @@ import android.app.*;
 import android.bluetooth.*;
 import android.content.*;
 import android.content.pm.*;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.location.*;
 import android.os.*;
+import com.zyfzsi.ninebotdash.core.telemetry.SpeedFusionEngine;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 
 /** Runs projection after the UI is backgrounded. Audio playback is owned by the user's music app. */
 public final class RideService extends Service {
@@ -23,9 +31,9 @@ public final class RideService extends Service {
             RideNavigation.get(RideService.this).locate(location);
             long stamp=location.getElapsedRealtimeNanos()/1000000;
             long now=SystemClock.elapsedRealtime();
-            if(now-stamp>=2500||!location.hasSpeed()||location.hasAccuracy()&&location.getAccuracy()>60
+            if(now-stamp>=Ride.GPS_SPEED_LIFETIME||!location.hasSpeed()||location.hasAccuracy()&&location.getAccuracy()>60
                 ||location.hasSpeedAccuracy()&&location.getSpeedAccuracyMetersPerSecond()>3)return;
-            ride.gps(stamp,location.getSpeed()*3.6,location.hasBearing()?location.getBearing():Double.NaN,location.hasAltitude()?location.getAltitude():Double.NaN,now);
+            reportGps(RideService.this,location,now);
         }
         public void onStatusChanged(String p,int s,Bundle b){} public void onProviderEnabled(String p){}public void onProviderDisabled(String p){}
     };
@@ -56,7 +64,10 @@ public final class RideService extends Service {
             if(!pair){
                 lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"NinebotDashX:projection");lock.acquire();
                 if(location)RideNavigation.get(this).compass.enable(this);
-                if(location&&locations.isProviderEnabled(LocationManager.GPS_PROVIDER))locations.requestLocationUpdates(LocationManager.GPS_PROVIDER,500,0,gps);
+                if(location&&locations.isProviderEnabled(LocationManager.GPS_PROVIDER)){
+                    locations.requestLocationUpdates(LocationManager.GPS_PROVIDER,500,0,gps);
+                    SpeedMotion.get(this).enable(this);
+                }
             }
             if(address!=null&&!address.isEmpty())connect(pair);else if(!pair)startVideo();else throw new IllegalStateException("请选择车辆");
         }catch(Exception e){fail(e.getMessage());}
@@ -107,9 +118,193 @@ public final class RideService extends Service {
         epoch++;wants=false;main.removeCallbacksAndMessages(null);
         if(cast!=null){cast.finish();cast=null;}if(vehicle!=null){vehicle.close();vehicle=null;}
         RideNavigation.get(this).compass.disable(this);
+        SpeedMotion.get(this).disable(this);
         if(locations!=null)locations.removeUpdates(gps);if(lock!=null&&lock.isHeld())lock.release();lock=null;
         ride.pause(SystemClock.elapsedRealtime());active=false;pairing=false;stopForeground(STOP_FOREGROUND_REMOVE);
     }
     public void onDestroy(){halt();super.onDestroy();}
     public IBinder onBind(Intent i){return null;}
+
+    static void reportGps(Context owner, Location fix, long now) {
+        Ride current = ride;
+        long stamp = fix.getElapsedRealtimeNanos() / 1_000_000;
+        double course = fix.hasBearing() ? fix.getBearing() : Double.NaN;
+        double altitude = fix.hasAltitude() ? fix.getAltitude() : Double.NaN;
+        if (current.gps(stamp, fix.getSpeed() * 3.6, course, altitude, now)) {
+            SpeedMotion.get(owner).gps(current, fix, stamp, now);
+        }
+    }
+
+    // The preview and service share one sensor subscription. Raw GPS remains the source
+    // for speed arbitration and recording, even while a predicted value is on screen.
+    static final class SpeedMotion implements SensorEventListener {
+        static final String ENABLED_KEY = "speedMotion";
+        static final String SENSITIVITY_KEY = "speedMotionLagMillis";
+        private static final int SENSOR_PERIOD_US = 20_000;
+        private static final long SENSOR_LIFETIME_NS = 250_000_000;
+        private static SpeedMotion instance;
+
+        enum Sensitivity {
+            LIGHT("轻度", 800), STANDARD("标准", 1400), AGGRESSIVE("激进", 2000);
+
+            final String label;
+            final int lagMillis;
+
+            Sensitivity(String label, int lagMillis) {
+                this.label = label;
+                this.lagMillis = lagMillis;
+            }
+
+            static Sensitivity fromPreferences(SharedPreferences prefs) {
+                int lag = prefs.getInt(SENSITIVITY_KEY, STANDARD.lagMillis);
+                for (Sensitivity level : values()) {
+                    if (level.lagMillis == lag) return level;
+                }
+                return STANDARD;
+            }
+        }
+
+        static synchronized SpeedMotion get(Context context) {
+            if (instance == null) instance = new SpeedMotion(context.getApplicationContext());
+            return instance;
+        }
+
+        private final SensorManager sensors;
+        private final SpeedFusionEngine fusion = new SpeedFusionEngine();
+        private final Set<Context> owners = Collections.newSetFromMap(new IdentityHashMap<>());
+        private final float[] rotation = new float[9];
+        private boolean enabled;
+        private HandlerThread thread;
+        private long startedAt, rotationAt = -1, gyroAt = -1, lastFix = -1, motionAt = -1;
+        private double gyroRate;
+        private Ride target;
+        private Location lastLocation;
+
+        private SpeedMotion(Context context) {
+            sensors = context.getSystemService(SensorManager.class);
+            SharedPreferences prefs = context.getSharedPreferences("dash", 0);
+            enabled = prefs.getBoolean(ENABLED_KEY, true);
+            setSensitivity(Sensitivity.fromPreferences(prefs));
+        }
+
+        synchronized void setSensitivity(Sensitivity level) {
+            fusion.setGpsInternalLagSeconds(level.lagMillis / 1000.0);
+        }
+
+        synchronized void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+            updateSensors();
+        }
+
+        synchronized void enable(Context owner) {
+            if (owners.add(owner)) updateSensors();
+        }
+
+        synchronized void disable(Context owner) {
+            if (owners.remove(owner)) updateSensors();
+        }
+
+        private void updateSensors() {
+            if (!enabled || owners.isEmpty()) {
+                stopSensors();
+                return;
+            }
+            if (thread != null || sensors == null) return;
+            Sensor orientation = sensors.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR);
+            if (orientation == null) orientation = sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
+            Sensor acceleration = sensors.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION);
+            Sensor gyro = sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+            if (orientation == null || acceleration == null || gyro == null) return;
+
+            thread = new HandlerThread("DashX Speed Motion");
+            thread.start();
+            Handler handler = new Handler(thread.getLooper());
+            startedAt = SystemClock.elapsedRealtimeNanos();
+            if (!sensors.registerListener(this, orientation, SENSOR_PERIOD_US, handler)
+                    || !sensors.registerListener(this, acceleration, SENSOR_PERIOD_US, handler)
+                    || !sensors.registerListener(this, gyro, SENSOR_PERIOD_US, handler)) {
+                stopSensors();
+            }
+        }
+
+        private void stopSensors() {
+            if (thread == null) return;
+            sensors.unregisterListener(this);
+            thread.quitSafely();
+            thread = null;
+            rotationAt = gyroAt = -1;
+            resetFusion(null);
+        }
+
+        private void resetFusion(Ride ride) {
+            if (target != null) target.clearPhoneSpeedPrediction();
+            fusion.reset();
+            target = ride;
+            lastFix = motionAt = -1;
+            lastLocation = null;
+        }
+
+        synchronized void gps(Ride ride, Location fix, long stamp, long now) {
+            if (thread == null || ride != RideService.ride) return;
+            if (target != ride || (lastFix >= 0 && stamp - lastFix >= Ride.GPS_SPEED_LIFETIME)) {
+                resetFusion(ride);
+            }
+            if (stamp <= lastFix) return;
+            lastFix = stamp;
+            lastLocation = new Location(fix);
+            anchorGps(lastLocation, now);
+        }
+
+        private void anchorGps(Location fix, long now) {
+            double accuracy = fix.hasSpeedAccuracy() ? fix.getSpeedAccuracyMetersPerSecond() : 1;
+            Double course = fix.hasBearing() ? (double) fix.getBearing() : null;
+            double courseAccuracy = fix.hasBearingAccuracy() ? fix.getBearingAccuracyDegrees() : -1;
+            fusion.ingestGPSSpeed(fix.getSpeed(), accuracy, (now - lastFix) / 1000.0,
+                                  now / 1000.0, course, courseAccuracy);
+        }
+
+        @Override public synchronized void onSensorChanged(SensorEvent event) {
+            long stamp = event.timestamp;
+            if (thread == null || stamp < startedAt || event.values.length < 3) return;
+            float x = event.values[0], y = event.values[1], z = event.values[2];
+            if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(z)) return;
+            switch (event.sensor.getType()) {
+                case Sensor.TYPE_GAME_ROTATION_VECTOR:
+                case Sensor.TYPE_ROTATION_VECTOR:
+                    SensorManager.getRotationMatrixFromVector(rotation, event.values);
+                    rotationAt = stamp;
+                    break;
+                case Sensor.TYPE_GYROSCOPE:
+                    gyroRate = Math.hypot(Math.hypot(x, y), z);
+                    gyroAt = stamp;
+                    break;
+                case Sensor.TYPE_LINEAR_ACCELERATION:
+                    double ax = rotation[0] * x + rotation[1] * y + rotation[2] * z;
+                    double ay = rotation[3] * x + rotation[4] * y + rotation[5] * z;
+                    long now = stamp / 1_000_000;
+                    if (target == null || target != RideService.ride || lastLocation == null || now < lastFix
+                            || now - lastFix >= Ride.GPS_SPEED_LIFETIME
+                            || !freshSensor(stamp, rotationAt) || !freshSensor(stamp, gyroAt)
+                            || stamp <= motionAt || !Double.isFinite(ax) || !Double.isFinite(ay)) return;
+                    if (motionAt >= 0 && stamp - motionAt >= SENSOR_LIFETIME_NS) {
+                        // Resume with the current fix after stale motion rather than reusing old velocity.
+                        target.clearPhoneSpeedPrediction();
+                        fusion.reset();
+                        anchorGps(lastLocation, now);
+                    }
+                    motionAt = stamp;
+                    fusion.ingestHorizontalWorldAccel(ax, ay, gyroRate, stamp / 1_000_000_000.0);
+                    target.predictPhoneSpeed(fusion.getSpeedKmh(), now, lastFix);
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        private static boolean freshSensor(long stamp, long sample) {
+            return sample >= 0 && Math.abs(stamp - sample) < SENSOR_LIFETIME_NS;
+        }
+
+        @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+    }
 }

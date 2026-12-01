@@ -2,7 +2,7 @@ import CoreLocation
 import CoreMotion
 import Foundation
 
-/// GPS + 50Hz IMU speed fusion with simple latency compensation.
+/// GPS + 50 Hz inertial speed estimation with GPS latency compensation.
 /// Provides phone motion and timestamped GPS fixes to the dashboard.
 final class SpeedFusionEngine: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published private(set) var speedKph: Double = 0
@@ -16,28 +16,40 @@ final class SpeedFusionEngine: NSObject, ObservableObject, CLLocationManagerDele
     var onHeading: ((Double) -> Void)?
     var onLocation: ((CLLocation) -> Void)?
     var onLog: ((String) -> Void)?
+    var usesInertialSpeed = true {
+        didSet {
+            guard oldValue != usesInertialSpeed else { return }
+            publishSpeed(at: Date(), uptime: ProcessInfo.processInfo.systemUptime)
+        }
+    }
+    var gpsInternalLagSeconds: Double {
+        get { estimator.gpsInternalLagSeconds }
+        set { estimator.gpsInternalLagSeconds = newValue.isFinite ? newValue : 1.4 }
+    }
 
+    private static let gpsTimeout: TimeInterval = 2.5
+    private static let motionTimeout: TimeInterval = 0.5
     private let locationManager = CLLocationManager()
     private let motionManager = CMMotionManager()
-    private var rawGPSSpeedKph: Double = 0
-    private var lastGPSAt: Date?
-    func speedFix(at now: Date) -> (kph: Double, time: TimeInterval)? {
-        guard let lastGPSAt, (0..<2.5).contains(now.timeIntervalSince(lastGPSAt)) else { return nil }
-        return (rawGPSSpeedKph, lastGPSAt.timeIntervalSinceReferenceDate)
-    }
+    // The estimator also supplies signed acceleration when inertial speed display is disabled.
+    private let estimator = InertialSpeedEstimator()
+    private var lastGPSLocation: CLLocation?
+    private var lastIMUAt: TimeInterval?
     private var accelerationDisplay = AccelerationDisplayFilter()
+    private var stationaryFilter = StationarySpeedFilter()
     private var fusionTimer: Timer?
     private var running = false
-    /// IMU-integrated speed offset, resynced to GPS continuously.
-    private var imuSpeedKph: Double = 0
-    private var lastIMUAt: TimeInterval?
-    private var stationaryFilter = StationarySpeedFilter()
+
+    func speedFix(at now: Date) -> (kph: Double, time: TimeInterval)? {
+        guard let fix = freshGPSLocation(at: now) else { return nil }
+        return (fix.speed * 3.6, fix.timestamp.timeIntervalSinceReferenceDate)
+    }
 
     override init() {
         super.init()
         locationManager.delegate = self
         locationManager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
-        locationManager.activityType = .otherNavigation
+        locationManager.activityType = .automotiveNavigation
         locationManager.distanceFilter = kCLDistanceFilterNone
     }
 
@@ -70,9 +82,9 @@ final class SpeedFusionEngine: NSObject, ObservableObject, CLLocationManagerDele
         locationManager.stopUpdatingLocation()
         locationManager.stopUpdatingHeading()
         motionManager.stopDeviceMotionUpdates()
-        lastGPSAt = nil
+        lastGPSLocation = nil
         lastIMUAt = nil
-        imuSpeedKph = 0
+        estimator.reset()
         speedKph = 0
         hasGPSFix = false
         stationaryFilter = StationarySpeedFilter()
@@ -99,22 +111,32 @@ final class SpeedFusionEngine: NSObject, ObservableObject, CLLocationManagerDele
             onLog?("GPS 定位权限已就绪（车载高敏模式 + 50Hz 惯导融合）")
         case .denied, .restricted:
             locationReady = false
-            lastGPSAt = nil
+            lastGPSLocation = nil
             hasGPSFix = false
+            speedKph = 0
             onLog?("未获得定位权限，请在系统设置中开启位置权限以读取 GPS 速度")
         default: break
         }
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let latest = locations.last, latest.horizontalAccuracy >= 0, latest.horizontalAccuracy < 40 else { return }
-        onLocation?(latest)
+        guard running, let latest = locations.last, (0..<40).contains(latest.horizontalAccuracy) else { return }
         hasGPSFix = true
         altitudeMeters = latest.verticalAccuracy >= 0 ? latest.altitude : nil
-        guard latest.speed.isFinite, (0...300).contains(latest.speed * 3.6), latest.speedAccuracy <= 3,
-              lastGPSAt.map({ latest.timestamp > $0 }) ?? true else { return }
-        rawGPSSpeedKph = latest.speed * 3.6
-        lastGPSAt = latest.timestamp
+        let now = Date()
+        let uptime = ProcessInfo.processInfo.systemUptime
+        let fixAge = now.timeIntervalSince(latest.timestamp)
+        if (0..<Self.gpsTimeout).contains(fixAge),
+           (0...300).contains(latest.speed * 3.6), latest.speedAccuracy <= 3,
+           lastGPSLocation.map({ latest.timestamp > $0.timestamp }) ?? true {
+            if freshGPSLocation(at: now) == nil {
+                estimator.reset()
+            }
+            lastGPSLocation = latest
+            ingestGPSSpeed(latest, fixAge: fixAge, uptime: uptime)
+            publishSpeed(at: now, uptime: uptime)
+        }
+        onLocation?(latest)
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateHeading heading: CLHeading) {
@@ -124,47 +146,92 @@ final class SpeedFusionEngine: NSObject, ObservableObject, CLLocationManagerDele
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        lastGPSAt = nil
+        lastGPSLocation = nil
         hasGPSFix = false
+        speedKph = 0
     }
 
     private func tick() {
         guard running else { return }
-        let gpsKph = speedFix(at: Date())?.kph
+        let now = Date()
         let uptime = ProcessInfo.processInfo.systemUptime
-        let motion = motionManager.deviceMotion.flatMap { sample in
-            (0..<0.5).contains(uptime - sample.timestamp) ? sample : nil
-        }
-        if let motion {
-            let dt = min(0.1, max(0, motion.timestamp - (lastIMUAt ?? motion.timestamp)))
-            lastIMUAt = motion.timestamp
-            // forward accel: project user acceleration onto gravity-corrected forward axis.
-            // xArbitraryZVertical: z vertical, x/y horizontal but arbitrary heading.
-            let ux = motion.userAcceleration.x, uy = motion.userAcceleration.y
-            let horizontal = (ux * ux + uy * uy).squareRoot()
-            // sign: use direction of travel estimate; simple heuristic — assume accel forward unless braking peak
-            let signedG = horizontal * (ux + uy >= 0 ? 1 : -1)
-            // Core Motion already reports userAcceleration in G.
-            longitudinalG = accelerationDisplay.update(signedG, at: motion.timestamp)
-            // integrate IMU speed, anchored to GPS
-            if stationaryFilter.shouldZeroInertialSpeed(gpsKph: gpsKph, horizontalAccelerationG: horizontal) {
-                imuSpeedKph = 0
-            } else {
-                imuSpeedKph = max(0, imuSpeedKph + signedG * dt * 3.6)
-                if let gpsKph {
-                    imuSpeedKph += (gpsKph - imuSpeedKph) * min(1, dt * 2.0)
+        if let motion = motionManager.deviceMotion, (0..<Self.motionTimeout).contains(uptime - motion.timestamp) {
+            if motion.timestamp > (lastIMUAt ?? -.infinity) {
+                if let lastIMUAt, motion.timestamp - lastIMUAt >= Self.motionTimeout {
+                    resetEstimatorForMotionGap(at: now, uptime: uptime)
                 }
+                lastIMUAt = motion.timestamp
+                ingestMotion(motion)
+                longitudinalG = accelerationDisplay.update(estimator.forwardG, at: motion.timestamp)
+                leanAngleDeg = motion.attitude.roll * 180 / .pi
             }
-            // lean estimate from gravity in device x-plane
-            let gx = motion.gravity.x
-            leanAngleDeg = atan2(gx, motion.gravity.z) * 180 / .pi
-        } else {
-            accelerationDisplay = AccelerationDisplayFilter()
-            longitudinalG = 0
+        } else if lastIMUAt != nil {
+            resetEstimatorForMotionGap(at: now, uptime: uptime)
             lastIMUAt = nil
-            imuSpeedKph = gpsKph ?? 0
+            longitudinalG = 0
         }
-        speedKph = stationaryFilter.update(gpsKph: gpsKph, inertialKph: motion == nil ? nil : imuSpeedKph)
+        publishSpeed(at: now, uptime: uptime)
+    }
+
+    private func freshGPSLocation(at now: Date) -> CLLocation? {
+        guard let lastGPSLocation,
+              (0..<Self.gpsTimeout).contains(now.timeIntervalSince(lastGPSLocation.timestamp)) else { return nil }
+        return lastGPSLocation
+    }
+
+    private func ingestGPSSpeed(_ location: CLLocation, fixAge: TimeInterval, uptime: TimeInterval) {
+        estimator.ingestGPSSpeed(
+            gpsSpeedMps: location.speed,
+            speedAccuracyMps: location.speedAccuracy,
+            fixAgeSeconds: fixAge,
+            uptime: uptime,
+            courseDegrees: location.course >= 0 ? location.course : nil,
+            courseAccuracyDeg: location.courseAccuracy
+        )
+    }
+
+    private func resetEstimatorForMotionGap(at now: Date, uptime: TimeInterval) {
+        estimator.reset()
+        accelerationDisplay = AccelerationDisplayFilter()
+        if let location = freshGPSLocation(at: now) {
+            ingestGPSSpeed(location, fixAge: now.timeIntervalSince(location.timestamp), uptime: uptime)
+        }
+    }
+
+    private func publishSpeed(at now: Date, uptime: TimeInterval) {
+        let gpsKph = speedFix(at: now)?.kph
+        let gpsOnlySpeed = stationaryFilter.update(gpsKph: gpsKph, inertialKph: nil)
+        let hasRecentMotion = lastIMUAt.map { (0..<Self.motionTimeout).contains(uptime - $0) } ?? false
+        speedKph = usesInertialSpeed && gpsKph != nil && hasRecentMotion ? estimator.speedKmh : gpsOnlySpeed
+    }
+
+    // Device-to-world projection from NinebotDash v1.6.0, commit 4ed3b90 (GPL-3.0-only).
+    private func ingestMotion(_ motion: CMDeviceMotion) {
+        let rotation = motion.rotationRate
+        let rotationMagnitude = hypot(hypot(rotation.x, rotation.y), rotation.z)
+        let ax = -motion.userAcceleration.x * 9.80665
+        let ay = -motion.userAcceleration.y * 9.80665
+        let az = -motion.userAcceleration.z * 9.80665
+        let matrix = motion.attitude.rotationMatrix
+        let gravity = motion.gravity
+        // Choose the transform that maps gravity closest to vertical in the horizontal reference frame.
+        let gzTranspose = matrix.m13 * gravity.x + matrix.m23 * gravity.y + matrix.m33 * gravity.z
+        let gzDirect = matrix.m31 * gravity.x + matrix.m32 * gravity.y + matrix.m33 * gravity.z
+        let worldX: Double
+        let worldY: Double
+        if abs(gzTranspose + 1) <= abs(gzDirect + 1) {
+            worldX = matrix.m11 * ax + matrix.m21 * ay + matrix.m31 * az
+            worldY = matrix.m12 * ax + matrix.m22 * ay + matrix.m32 * az
+        } else {
+            worldX = matrix.m11 * ax + matrix.m12 * ay + matrix.m13 * az
+            worldY = matrix.m21 * ax + matrix.m22 * ay + matrix.m23 * az
+        }
+        estimator.ingestHorizontalWorldAccel(
+            axMps2: worldX,
+            ayMps2: worldY,
+            rotationRateMag: rotationMagnitude,
+            uptime: motion.timestamp
+        )
     }
 }
 
@@ -215,9 +282,9 @@ final class DemoRideSimulator {
                 (b.speed-a.speed)/(3.6*9.81*duration))
     }
 
-    func snapshot(into s: inout TelemetrySnapshot) {
+    func snapshot(into s: inout TelemetrySnapshot, at now: TimeInterval) {
         guard active else { return }
-        let t = ProcessInfo.processInfo.systemUptime - startedAt
+        let t = max(0, now - startedAt)
         let reading = Self.reading(at: t)
         let speed = reading.speed
         let dt = min(1, max(0, t - previousTime))
@@ -245,6 +312,17 @@ final class DemoRideSimulator {
         s.batteryCellDeltaV = 0.012
         s.vehicleRangeKm = Double(s.batteryPercent ?? 0) * 0.72
         s.stockVehicle.tires = .example
+        let phase = t.truncatingRemainder(dividingBy: 56)
+        let secondsFromRelease = phase - 2
+        let releaseDuration = 2.8
+        if (0..<releaseDuration).contains(secondsFromRelease) {
+            s.stockVehicle.nosPercent = 100 - Int((58 * secondsFromRelease / releaseDuration).rounded())
+            s.stockVehicle.nosReleaseStartedAt = now - secondsFromRelease
+        } else {
+            s.stockVehicle.nosPercent = secondsFromRelease < 0
+                ? 100 : min(100, 42 + Int((secondsFromRelease - releaseDuration) * 1.2))
+            s.stockVehicle.nosReleaseStartedAt = nil
+        }
         s.isSimulated = true
         s.hasGPSFix = true
     }

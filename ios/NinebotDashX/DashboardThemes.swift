@@ -23,21 +23,7 @@ enum DashboardTheme: String, CaseIterable, Identifiable {
     var subtitle: String { labels.1 }
     var isContinuousDynamic: Bool { self == .warpTunnel }
 
-    var tireReadingsFrame: CGRect {
-        switch self {
-        case .sport: return CGRect(x: 318, y: 421, width: 196, height: 44)
-        case .navHUD: return CGRect(x: 326, y: 421, width: 196, height: 44)
-        case .trackpro: return CGRect(x: 412, y: 278, width: 178, height: 43)
-        case .daylight: return CGRect(x: 622, y: 412, width: 182, height: 43)
-        case .bmwSport: return CGRect(x: 228, y: 244, width: 180, height: 40)
-        case .hyperdrive: return CGRect(x: 160, y: 415, width: 196, height: 45)
-        case .firefly: return CGRect(x: 20, y: 373, width: 184, height: 39)
-        case .blade: return CGRect(x: 628, y: 416, width: 182, height: 44)
-        case .kinetik: return CGRect(x: 228, y: 373, width: 190, height: 38)
-        case .virtualCockpit: return CGRect(x: 103, y: 430, width: 172, height: 40)
-        case .warpTunnel: return CGRect(x: 324, y: 411, width: 200, height: 39)
-        }
-    }
+    static let fireflyTireReadingsFrame = CGRect(x: 20, y: 373, width: 184, height: 39)
 
     func draw(on canvas: DashCanvas, snapshot: TelemetrySnapshot,
               showsNavigation: Bool, reference: NinebotThemeRenderer) {
@@ -45,20 +31,14 @@ enum DashboardTheme: String, CaseIterable, Identifiable {
         if self == .firefly {
             panel.firefly()
         } else {
-            reference.draw(self, on: canvas, snapshot: snapshot)
-            if self == .navHUD && showsNavigation {
-                panel.drawNavigationMap(canvas.guidance ?? GuidanceFrame())
+            let guidance = canvas.guidance ?? GuidanceFrame()
+            let mountsNavigation = showsNavigation && (self == .navHUD || (!guidance.car && guidance.active))
+            reference.draw(self, on: canvas, snapshot: snapshot, showsNavigation: mountsNavigation) { viewport in
+                panel.drawNavigationMap(guidance, in: guidance.car ? GuidanceFrame.mapRect : viewport)
             }
         }
-        if self != .firefly && snapshot.speedEffects.intensity > 0 {
-            panel.drawSpeedSweep(for: self, progress: snapshot.speedEffects.sweep,
-                                 strength: 0.9 * snapshot.speedEffects.intensity)
-        }
-        if let progress = snapshot.speedEffects.recordProgress {
-            panel.drawSpeedSweep(for: self, progress: progress)
-        }
-        if snapshot.stockVehicle.tires.hasSamples {
-            panel.drawTireReadings(in: tireReadingsFrame, light: self == .daylight)
+        if self == .firefly && snapshot.stockVehicle.tires.hasSamples {
+            panel.drawTireReadings(in: Self.fireflyTireReadingsFrame, light: false)
         }
     }
 
@@ -121,47 +101,6 @@ struct RidePanel {
         return t < 3600 ? String(format: "%02d:%02d",t/60,t%60) : String(format: "%d:%02d:%02d",t/3600,t/60%60,t%60)
     }
     var phase: CGFloat { s.timestamp.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600) }
-    /// A highlight travels through the active redline section of an existing scale.
-    func redlineColor(at position: CGFloat, normal: UIColor) -> UIColor {
-        let effects = s.speedEffects
-        let start = SpeedEffectsFrame.redlineStart
-        guard effects.intensity > 0, fraction > start, position >= start, position <= fraction else { return normal }
-        let location = (position-start)/(fraction-start)
-        let distance = abs(location-effects.sweep)
-        let wave = max(0, 1-min(distance,1-distance)*3.0)
-        let hot = mix(red, rgb(0xffcf92), wave*wave)
-        return mix(normal, hot, effects.intensity*(0.48+0.52*wave))
-    }
-
-
-    // These two themes use their main scale for power. Keep the redline on the speed digits.
-
-    func drawSpeedSweep(for theme: DashboardTheme, progress: CGFloat, strength: CGFloat = 1) {
-        let slot: CGRect
-        let color: UIColor
-        switch theme {
-        case .navHUD: slot = CGRect(x:162,y:436,width:75,height:4); color = gold
-        case .warpTunnel: slot = CGRect(x:190,y:401,width:58,height:4); color = aqua
-        case .bmwSport: slot = CGRect(x:374,y:450,width:151,height:4); color = orange
-        case .sport: slot = CGRect(x:630,y:329,width:75,height:4); color = orange
-        case .daylight: slot = CGRect(x:716,y:307,width:96,height:4); color = rgb(0xb85207)
-        case .trackpro: slot = CGRect(x:202,y:448,width:119,height:4); color = orange
-        case .hyperdrive: slot = CGRect(x:721,y:343,width:94,height:4); color = rgb(0xf676bc)
-        case .firefly: slot = CGRect(x:315,y:460,width:109,height:4); color = gold
-        case .blade: slot = CGRect(x:88,y:334,width:126,height:4); color = rgb(0x74380b)
-        case .kinetik: slot = CGRect(x:54,y:169,width:46,height:5); color = magenta
-        case .virtualCockpit: slot = CGRect(x:26,y:331,width:84,height:4); color = red
-        }
-        // A single pass under the record field, without changing its value or geometry.
-        let alpha = strength * min(1, max(0, (1-progress)*4))
-        let shape = UIBezierPath(roundedRect:slot,cornerRadius:2).cgPath
-        c.fillPath(shape,color:color.withAlphaComponent(0.30*alpha))
-        let halfWidth = slot.width*0.21
-        let x = slot.minX + (slot.width+halfWidth)*progress
-        gradient(shape,CGPoint(x:x-halfWidth,y:slot.midY),CGPoint(x:x+halfWidth,y:slot.midY),
-                 [.clear,color.withAlphaComponent(alpha),.clear])
-    }
-
     func formatPower(_ p: Double) -> String {
         let text = MotorPowerGauge.display(p)
         return text.number+" "+text.unit
@@ -189,11 +128,24 @@ struct RidePanel {
             let x = frame.minX + CGFloat(index) * halfWidth + (halfWidth - groupWidth) / 2
             let pressureText = pressure.map { String(format: "%.1f", $0) } ?? "—"
             let temperatureText = temperature.map { String(format: "%.0f", $0) } ?? "—"
+            let level = StockTires.alertLevel(pressureBar: pressure, temperatureC: temperature)
+            let temperatureLevel = StockTires.alertLevel(pressureBar: nil, temperatureC: temperature)
+            let alertInk = tireAlertInk(level, normal: numberInk, light: light)
+            let temperatureInk = tireAlertInk(temperatureLevel, normal: numberInk, light: light)
             type(label, x, frame.midY - 8, 16, 16, numberInk, .center, weight: .black)
-            type(pressureText, x + 18, pressureY, 38, 16, numberInk, .right, weight: .black)
+            if level > 0 { dot(x + 8, frame.midY + 13, 2.5, alertInk) }
+            type(pressureText, x + 18, pressureY, 38, 16, pressure == nil ? numberInk : alertInk, .right, weight: .black)
             type("bar", x + 59, pressureY + 6, 23, 10, unitInk)
-            type(temperatureText, x + 18, temperatureY, 38, 14, numberInk, .right, weight: .heavy)
+            type(temperatureText, x + 18, temperatureY, 38, 14, temperatureInk, .right, weight: .heavy)
             type("°C", x + 59, temperatureY + 4, 23, 10, unitInk)
+        }
+    }
+
+    private func tireAlertInk(_ level: Int, normal: UIColor, light: Bool) -> UIColor {
+        switch level {
+        case 2: return rgb(light ? 0xb31729 : 0xff6576)
+        case 1: return rgb(light ? 0xa94b00 : 0xffbc58)
+        default: return normal
         }
     }
 
@@ -327,8 +279,9 @@ struct RidePanel {
     /// Keep units on the baseline in a smaller face, as on the five-inch display.
     func inlinePower(_ x: CGFloat,_ y: CGFloat,_ width: CGFloat,_ height: CGFloat,
                      align: NSTextAlignment, color: UIColor) {
-        let text = MotorPowerGauge.display(meter.watts)
-        guard meter.watts != nil else { type("—",x,y,width,height,muted,align); return }
+        guard let watts = meter.watts else { type("—",x,y,width,height,muted,align); return }
+        let parts = splitPowerValue(watts, percentage: s.powerPercentDisplay, compact: false)
+        let text = (number: parts.value, unit: parts.unit)
         let unitHeight = height*0.52
         func glyphWidth(_ string: String,_ size: CGFloat) -> CGFloat {
             let font = UIFont.systemFont(ofSize:size,weight:.heavy)
@@ -353,6 +306,27 @@ struct RidePanel {
 
 private extension RidePanel {
 
+    func drawFireflyNOS(center: CGPoint, dialRadius: CGFloat) {
+        guard let value = s.stockVehicle.nosPercent else { return }
+        let percent = min(100, max(0, value))
+        let accent = rgb(s.stockVehicle.nosReleaseStartedAt == nil ? 0xcca5ff : 0xff6a89)
+        let radius = dialRadius + 19
+        // The upper-left segment passes under the theme's logo.
+        drawNOSProgress(start: -133, end: 133, gap: -37 ... -6, percent: percent) { from, to, filled in
+            arc(center.x, center.y, radius, from, to, filled ? accent : accent.withAlphaComponent(0.28), 3.2)
+        }
+        type("NOS \(percent)%", center.x + 46, center.y + 119, 78, 11, accent, .center)
+    }
+
+    func drawFireflyNOSInside(_ panel: CGPath) {
+        guard s.nosGlowIntensity > 0 else { return }
+        c.ctx.saveGState()
+        defer { c.ctx.restoreGState() }
+        c.ctx.addPath(panel)
+        c.ctx.clip()
+        DashCanvas.drawNOSAmbient(in: c.ctx, screen: .fiveInch, intensity: s.nosGlowIntensity)
+    }
+
     func dial(_ x: CGFloat,_ y: CGFloat,_ r: CGFloat,_ start: UIColor,_ end: UIColor, innerPower: Bool = false) {
         let extent: CGFloat = innerPower ? 138 : 122
         let first = -extent, span = extent*2, count = 54, step = span/CGFloat(count)
@@ -361,7 +335,7 @@ private extension RidePanel {
             let f = CGFloat(i)/CGFloat(count), a = first+CGFloat(i)*step
             let tint = mix(start,end,min(1,f*1.7))
             let active = f < fraction
-            let ink = active ? redlineColor(at:f, normal:tint) : (i > 44 && innerPower ? red.withAlphaComponent(0.20) : rgb(0x1f2833))
+            let ink = active ? tint : (i > 44 && innerPower ? red.withAlphaComponent(0.20) : rgb(0x1f2833))
             arc(x,y,r,a+0.65,a+step-0.65,ink,innerPower ? 18 : 15)
         }
         for m in SpeedometerScale.marks(upTo:top,intervals:8) {
@@ -390,6 +364,7 @@ private extension RidePanel {
     func firefly() {
         let mint=rgb(0x78f4dc),edge=rgb(0x347265)
         c.background(rgb(0x081519))
+        DashCanvas.drawNOSAmbient(in: c.ctx, screen: .fiveInch, intensity: s.nosGlowIntensity)
         c.ctx.saveGState()
         c.ctx.clip(to:CGRect(x:270,y:48,width:346,height:365))
         c.ctx.beginTransparencyLayer(auxiliaryInfo:nil)
@@ -411,19 +386,32 @@ private extension RidePanel {
         c.ctx.restoreGState()
         Self.layers["hsr_logo"]?.draw(in:CGRect(x:17,y:49,width:145,height:81))
         live(484,54,pill:122)
-        dial(184,258,136,mint,rgb(0xd6ef9d),innerPower:true)
+        let dialCenter = CGPoint(x:184,y:258)
+        let dialRadius: CGFloat = 136
+        dial(dialCenter.x,dialCenter.y,dialRadius,mint,rgb(0xd6ef9d),innerPower:true)
+        drawFireflyNOS(center: dialCenter, dialRadius: dialRadius)
         type(speed,88,209,189,81,rgb(0xf5ffea),.center,italic:true,weight:.black,glow:mint.withAlphaComponent(0.8))
         type("K M / H",127,299,113,11,mint,.center)
-        inlinePower(115,333,137,21,align:.center,color:meter.level == .recovery ? green : .white);type(drive,131,362,106,11,driveInk,.center)
+        if meter.watts != nil {
+            inlinePower(115,333,137,21,align:.center,color:meter.level == .recovery ? green : .white)
+            type(drive,131,362,106,11,driveInk,.center)
+        } else {
+            type(String(format: "%+.2f G", s.longitudinalG),115,333,137,21,.white,.center)
+            type("纵向加速度",131,362,106,11,muted,.center)
+        }
         let pane=path([(616,286),(628,274),(834,274),(834,390),(822,402),(616,402)])
-        c.fillPath(pane,color:rgb(0x0b1b1c).withAlphaComponent(0.83));c.strokePath(pane,color:edge,width:1.6)
-        type("车电",630,287,75,11,muted);type("续航",742,287,77,11,muted,.right)
+        c.fillPath(pane,color:rgb(0x0b1b1c).withAlphaComponent(0.83))
+        drawFireflyNOSInside(pane)
+        c.strokePath(pane,color:edge,width:1.6)
+        type("电量",630,287,75,11,muted);type("续航",742,287,77,11,muted,.right)
         type(charge,630,307,79,17);type(range,714,307,106,17,mint,.right)
         for i in 0..<10 { rect(630+19.3*CGFloat(i),330,17,8,CGFloat(i)<ceil(CGFloat(s.batteryPercent ?? 0)/10) ? mint : rgb(0x233132)) }
         chart(CGRect(x:630,y:351,width:190,height:36),mint)
         for (left,right) in [(CGFloat(16),CGFloat(607)),(616,834)] {
             let strip=path([(left+10,414),(right,414),(right-10,466),(left,466)])
-            c.fillPath(strip,color:rgb(0x0a181b).withAlphaComponent(0.78));c.strokePath(strip,color:edge,width:1.5)
+            c.fillPath(strip,color:rgb(0x0a181b).withAlphaComponent(0.78))
+            drawFireflyNOSInside(strip)
+            c.strokePath(strip,color:edge,width:1.5)
         }
         let values=[("里程",trip,UIColor.white),("计时",time,mint),("极速",peak,rgb(0xf9d06e)),("均速",mean,mint)]
         for (i,v) in values.enumerated() {

@@ -1,29 +1,10 @@
-// Adapted from zyfzsi/NinebotDash v1.5.2, commit 6f69fda.
+// Adapted from zyfzsi/NinebotDash v1.6.0, commit 4ed3b90.
 // Original source: https://github.com/zyfzsi/NinebotDash
 // SPDX-License-Identifier: GPL-3.0-only
 
 import Foundation
 
-// MARK: - 锋线竞速 (Blade Sport) Theme
-//
-// 黑底橙红运动 TFT 风格：超大斜体主车速 + 折线形功率条，车速右侧附实时功率与本次峰值读数。
-// 折线条 = 左下粗段 → 斜坡 → 右上细段 + 末端红区；无功率数据时同一条自动切换为纵向加速度 G。
-// 右上细段整体压在右侧原生悬浮框下方（y >= 272），所有元素避让顶栏 0..48 与右悬浮框 616..844 x 48..268，
-// 右下角巡航弹窗区 616..844 x 404..468 也不放读数。
-
-final class BladeFXState {
-    var lastStamp: Double = -1.0
-    var lastInput: NinebotThemeTelemetry?
-    var fill: Double = 0.0
-    var back: Double = 0.0
-    var powerMix: Double = 0.0
-    var batteryMix: Double = 0.0
-    var scaleKW: Double = 0.5
-    var gPeak: Double = 0.0
-    var gPeakStamp: Double = 0.0
-
-    init() {}
-}
+// MARK: - 锋线竞速 (Blade Sport) — Multi-Screen & Pluggable Reactive Theme (Spec v3.1)
 
 private struct BladeStation {
     let u: Double
@@ -53,17 +34,49 @@ private let BLADE_INK = DashColor(r: 16.0, g: 12.0, b: 6.0, a: 1.0)
 private let BLADE_REGEN = DashColor(r: 64.0, g: 228.0, b: 164.0, a: 1.0)
 private let BLADE_BRAKE = DashColor(r: 255.0, g: 96.0, b: 64.0, a: 1.0)
 
-// Band geometry: each station = one cut line (top point, bottom point) with its normalized progress `u`
-// (centerline arc length). Cuts in between are linear blends, so the fill front rotates smoothly through
-// both knees and always stays roughly perpendicular to the band direction.
-private func bladeStations() -> [BladeStation] {
+private func makeBladeThemePalette() -> DashThemePalette {
+    return DashThemePalette(
+        isDark: true,
+        bgPrimary: rgba(0.0, 0.0, 0.0),
+        surfaceFill: rgba(14.0, 14.0, 18.0, 0.92),
+        surfaceStroke: rgba(255.0, 163.0, 26.0, 0.65),
+        trackFill: BLADE_TRACK,
+        textPrimary: BLADE_WHITE,
+        textSecondary: rgba(214.0, 214.0, 220.0),
+        textMuted: BLADE_GREY,
+        accentPrimary: BLADE_ORANGE,
+        accentSecondary: BLADE_ORANGE_HI,
+        accentWarn: rgba(255.0, 206.0, 64.0),
+        accentDanger: BLADE_RED,
+        accentRegen: BLADE_REGEN
+    )
+}
+
+/// Parametric broken-knee band stations scaled to `bandRect` (strictly clear of all keepouts).
+private func bladeStationsForLayout(bandRect: DashRect, m: DashScaleMetrics) -> [BladeStation] {
+    let xLeft = bandRect.minX + mWx(m, 46.0)
+    let xRight = bandRect.maxX
+    let span = dMax(120.0, xRight - xLeft)
+
+    let lowTopY = bandRect.maxY - mHy(m, 52.0)
+    let lowBotY = bandRect.maxY
+    let highTopY = bandRect.minY + mHy(m, 6.0)
+    let highBotY = highTopY + mHy(m, 26.0)
+    let slantLow = mWx(m, 18.0)
+    let slantHigh = mWx(m, 12.0)
+
+    let k1x = xLeft + span * 0.288
+    let k2x = xLeft + span * 0.312
+    let k3x = xLeft + span * 0.493
+    let k4x = xLeft + span * 0.578
+
     return [
-        BladeStation(u: 0.0, tx: 66.0, ty: 352.0, bx: 84.0, by: 404.0),
-        BladeStation(u: 0.2803, tx: 282.0, ty: 352.0, bx: 300.0, by: 404.0),
-        BladeStation(u: 0.3167, tx: 300.0, ty: 352.0, bx: 338.0, by: 404.0),
-        BladeStation(u: 0.5315, tx: 436.0, ty: 280.0, bx: 486.0, by: 306.0),
-        BladeStation(u: 0.5912, tx: 500.0, ty: 280.0, bx: 514.0, by: 306.0),
-        BladeStation(u: 1.0, tx: 816.0, ty: 280.0, bx: 828.0, by: 306.0)
+        BladeStation(u: 0.0, tx: xLeft, ty: lowTopY, bx: xLeft + slantLow, by: lowBotY),
+        BladeStation(u: 0.2803, tx: k1x, ty: lowTopY, bx: k1x + slantLow, by: lowBotY),
+        BladeStation(u: 0.3167, tx: k2x, ty: lowTopY, bx: k2x + mWx(m, 38.0), by: lowBotY),
+        BladeStation(u: 0.5315, tx: k3x, ty: highTopY, bx: k3x + mWx(m, 50.0), by: highBotY),
+        BladeStation(u: 0.5912, tx: k4x, ty: highTopY, bx: k4x + mWx(m, 14.0), by: highBotY),
+        BladeStation(u: 1.0, tx: xRight - slantHigh, ty: highTopY, bx: xRight, by: highBotY)
     ]
 }
 
@@ -111,13 +124,21 @@ private func bladeBandPath(_ st: [BladeStation], _ u1: Double, _ u2: Double) -> 
     return p
 }
 
-private func bladeEase(_ cur: Double, _ target: Double, _ dt: Double, _ tau: Double) -> Double {
-    let a = 1.0 - dExp(-dt / tau)
-    return cur + (target - cur) * a
-}
-
-private func bladeText(_ canvas: NinebotThemeCanvas, _ text: String, _ x: Double, _ y: Double, _ size: Double, _ weight: DashFontWeight, _ color: DashColor, _ align: DashTextAlign, _ skew: Double) {
-    canvas.drawText(text: text, x: x, y: y, size: size, weight: weight, color: color, align: align, monoDigits: true, glowColor: nil, skew: skew, kern: 0.0, strokeColor: nil, strokeWidthPercent: 0.0)
+private func bladeText(
+    _ canvas: NinebotThemeCanvas,
+    _ text: String,
+    _ x: Double,
+    _ y: Double,
+    _ size: Double,
+    _ weight: DashFontWeight,
+    _ color: DashColor,
+    _ align: DashTextAlign,
+    _ skew: Double
+) {
+    canvas.drawText(
+        text: text, x: x, y: y, size: size, weight: weight,
+        color: color, align: align, monoDigits: true, skew: skew
+    )
 }
 
 private func bladeCutLine(_ canvas: NinebotThemeCanvas, _ st: [BladeStation], _ u: Double, _ color: DashColor, _ width: Double) {
@@ -125,144 +146,250 @@ private func bladeCutLine(_ canvas: NinebotThemeCanvas, _ st: [BladeStation], _ 
     canvas.drawLine(x1: c.tx, y1: c.ty, x2: c.bx, y2: c.by, color: color, width: width, cap: DashLineCap.butt)
 }
 
-private func bladeFillBand(_ canvas: NinebotThemeCanvas, _ path: DashPath, _ top: DashColor, _ bottom: DashColor) {
+private func bladeFillBand(_ canvas: NinebotThemeCanvas, _ bandRect: DashRect, _ path: DashPath, _ top: DashColor, _ bottom: DashColor) {
     canvas.save()
     canvas.clipPath(path: path)
-    canvas.fillLinearGradient(rect: DashRect(x: 20.0, y: 270.0, width: 824.0, height: 140.0), x1: 0.0, y1: 282.0, x2: 0.0, y2: 404.0, colors: [top, bottom], locations: nil)
+    canvas.fillLinearGradient(
+        rect: DashRect(x: bandRect.minX - 4.0, y: bandRect.minY - 4.0, width: bandRect.width + 8.0, height: bandRect.height + 8.0),
+        x1: bandRect.midX, y1: bandRect.minY, x2: bandRect.midX, y2: bandRect.maxY,
+        colors: [top, bottom], locations: nil
+    )
     canvas.restore()
 }
 
-/// Frame-rate independent animation state (dt-based exponential smoothing, snaps on first / long-gap frames).
-func updateBladeFX(fx: BladeFXState, s: NinebotThemeTelemetry, reading: PowerReading, hasBatteryPercent: Bool) {
-    guard fx.lastInput != s else { return }
-    fx.lastInput = s
-    let now = snapshotClockSec(s)
-    let dt = fx.lastStamp < 0.0 ? -1.0 : now - fx.lastStamp
-    let snap = dt <= 0.0 || dt > 2.0
-    fx.lastStamp = now
+func drawBladeSportTheme(
+    canvas: NinebotThemeCanvas,
+    powerFX: PowerFXState,
+    reactiveFX: ReactiveThemeState,
+    s: NinebotThemeTelemetry
+) {
+    let ctx = beginReactiveThemeFrame(
+        themeKey: "blade",
+        canvas: canvas,
+        state: reactiveFX,
+        powerFX: powerFX,
+        s: s
+    )
+    let pal = makeBladeThemePalette()
+    let stage = resolveResponsiveStage(ctx: ctx, policy: UpperLayoutPolicy.expandHeroWhenNoNav)
+    let sp = ctx.screen
+    let m = ctx.metrics
 
-    let pmTarget = s.vehiclePowerWatts != nil ? 1.0 : 0.0
-    let batTarget = hasBatteryPercent ? 1.0 : 0.0
-    let scaleTarget = dMax(0.5, reading.outputScale / 1000.0)
-    if snap {
-        fx.powerMix = pmTarget
-        fx.batteryMix = batTarget
-        fx.scaleKW = scaleTarget
-    } else {
-        fx.powerMix = bladeEase(fx.powerMix, pmTarget, dt, 0.18)
-        fx.batteryMix = bladeEase(fx.batteryMix, batTarget, dt, 0.2)
-        fx.scaleKW = bladeEase(fx.scaleKW, scaleTarget, dt, 0.4)
-    }
+    // Pure pitch-black base across full screen
+    canvas.fillRect(rect: DashRect(x: 0.0, y: 0.0, width: sp.width, height: sp.height), color: pal.bgPrimary)
 
-    let outW = dMax(0.0, s.vehiclePowerWatts ?? 0.0)
-    let fPower = dClamp(outW / (fx.scaleKW * 1000.0), 0.0, 1.0)
-    let g = s.longitudinalG
-    let fAccel = dClamp(dMax(0.0, g - 0.03) / 0.47, 0.0, 1.0)
-    let bBrake = dClamp(dMax(0.0, -g - 0.03) / 0.47, 0.0, 1.0)
-    let ag = dAbs(g)
-    if snap || ag >= fx.gPeak {
-        fx.gPeak = ag
-        fx.gPeakStamp = now
-    } else if now - fx.gPeakStamp > 0.9 {
-        fx.gPeak = dMax(ag, fx.gPeak - 0.3 * dt)
-    }
-
-    let pm = fx.powerMix
-    let fillTarget = fPower * pm + fAccel * (1.0 - pm)
-    let backTarget = reading.regenFrac * pm + bBrake * (1.0 - pm)
-    if snap {
-        fx.fill = fillTarget
-        fx.back = backTarget
-    } else {
-        let fillTau = fillTarget > fx.fill ? 0.05 : 0.14
-        let backTau = backTarget > fx.back ? 0.05 : 0.14
-        fx.fill = bladeEase(fx.fill, fillTarget, dt, fillTau)
-        fx.back = bladeEase(fx.back, backTarget, dt, backTau)
-    }
-}
-
-func drawBladeSportTheme(canvas: NinebotThemeCanvas, powerFX: PowerFXState, bladeFX: BladeFXState, s: NinebotThemeTelemetry) {
-    let reading = computePowerReading(state: powerFX, s: s)
-    let battery = resolveBatteryPresentation(s: s)
-    updateBladeFX(fx: bladeFX, s: s, reading: reading, hasBatteryPercent: battery.percent != nil)
-    let now = snapshotClockSec(s)
-
-    canvas.fillRect(rect: DashRect(x: 0.0, y: 0.0, width: DASH_WIDTH, height: DASH_HEIGHT), color: rgba(0.0, 0.0, 0.0))
     canvas.save()
-    canvas.clipOutNinebotKeepouts()
-    drawBladeHeader(canvas: canvas, s: s)
-    drawBladeSpeed(canvas: canvas, s: s)
-    drawBladeRideStats(canvas: canvas, s: s)
-    drawBladePowerBand(canvas: canvas, fx: bladeFX, reading: reading, now: now)
-    drawBladePowerReadout(canvas: canvas, fx: bladeFX, s: s)
-    drawBladeBatteryBox(canvas: canvas, fx: bladeFX, battery: battery, s: s)
-    drawBladeFooter(canvas: canvas, battery: battery, s: s)
+    canvas.clipOutKeepouts()
+    canvas.drawNOSBackdrop()
+
+    // 1. Pluggable Orange-Black Sport Navigation Viewport (auto-mounts when navigating, hides when idle!)
+    drawNavViewportWidget(canvas: canvas, slot: stage.navSlot, slideOffsetX: stage.navSlideOffsetX)
+
+    // 2. Dynamically Reflowing Upper Cockpit (Header + Slanted Hero Speed + Power/G Readout)
+    drawBladeDynamicUpperCockpit(canvas: canvas, stage: stage, ctx: ctx)
+
+    // 3. Parametric Broken-Knee Band Region (auto-avoids bottom-left / bottom-right keepouts too!)
+    let bandMinX = stage.lowerLeftSlot.rect.minX
+    let bandMaxX = stage.lowerRightSlot.rect.maxX
+    let bandMinY = stage.midLoadSlot.rect.minY
+    let bandMaxY = stage.midLoadSlot.rect.maxY + mHy(m, 20.0)
+    let bandRect = DashRect(x: bandMinX, y: bandMinY, width: dMax(120.0, bandMaxX - bandMinX), height: dMax(64.0, bandMaxY - bandMinY))
+
+    drawBladeRideStatsOrTires(canvas: canvas, bandRect: bandRect, ctx: ctx, pal: pal)
+    drawBladePowerBand(canvas: canvas, bandRect: bandRect, ctx: ctx)
+    drawBladeBatteryOrHeadingBox(canvas: canvas, bandRect: bandRect, stage: stage, ctx: ctx)
+    drawBladeFooter(canvas: canvas, stage: stage, ctx: ctx, pal: pal)
+
     canvas.restore()
 }
 
-private func drawBladeHeader(canvas: NinebotThemeCanvas, s: NinebotThemeTelemetry) {
-    bladeText(canvas, s.formattedDuration, 28.0, 74.0, 30.0, DashFontWeight.heavy, BLADE_WHITE, DashTextAlign.left, 0.0)
-    bladeText(canvas, "里程", 446.0, 76.0, 15.0, DashFontWeight.bold, BLADE_GREY, DashTextAlign.left, 0.0)
-    bladeText(canvas, fmt1(dMax(0.0, s.tripDistanceKm)), 564.0, 74.0, 28.0, DashFontWeight.heavy, BLADE_WHITE, DashTextAlign.right, 0.0)
-    bladeText(canvas, "km", 570.0, 78.0, 15.0, DashFontWeight.bold, BLADE_GREY, DashTextAlign.left, 0.0)
-    canvas.fillLinearGradient(rect: DashRect(x: 20.0, y: 99.0, width: 584.0, height: 2.5), x1: 20.0, y1: 100.0, x2: 604.0, y2: 100.0, colors: [withAlpha(BLADE_ORANGE, 0.0), withAlpha(BLADE_ORANGE, 0.95), withAlpha(BLADE_ORANGE, 0.0)], locations: [0.0, 0.62, 1.0])
-}
+private func drawBladeDynamicUpperCockpit(
+    canvas: NinebotThemeCanvas,
+    stage: ResponsiveStage,
+    ctx: DashThemeContext
+) {
+    let hero = stage.upperHeroSlot.rect
+    let ease = stage.navMixEase
+    let m = ctx.metrics
+    let s = ctx.s
+    let fx = ctx.fx
 
-private func drawBladeSpeed(canvas: NinebotThemeCanvas, s: NinebotThemeTelemetry) {
+    // Top Header Bar: stretches across full `hero` width (contracts smoothly when Nav mounts!)
+    let hdrY = hero.minY + mHy(m, 24.0)
+    let divY = hero.minY + mHy(m, 50.0)
+    drawNOSTrack(canvas: canvas, ctx: ctx,
+                 x1: hero.midX - mWx(m, 30), y1: hdrY + mHy(m, 11),
+                 x2: hero.midX + mWx(m, 30), y2: hdrY + mHy(m, 11),
+                 labelX: hero.midX, labelY: hdrY)
+    bladeText(canvas, s.formattedDuration, hero.minX + mWx(m, 6.0), hdrY, mSp(m, dLerp(30.0, 24.0, ease)), DashFontWeight.heavy, BLADE_WHITE, DashTextAlign.left, 0.0)
+
+    let tripVal = fmt1(dMax(0.0, s.tripDistanceKm))
+    let unitX = hero.maxX - mWx(m, 22.0)
+    let valRightX = unitX - mWx(m, 6.0)
+    let lblX = valRightX - mPx(m, toDouble(strLen(tripVal)) * 16.5 + 36.0)
+    if lblX > hero.minX + mWx(m, 88.0) {
+        bladeText(canvas, "里程", lblX, hdrY + mHy(m, 2.0), mSp(m, 14.5), DashFontWeight.bold, BLADE_GREY, DashTextAlign.left, 0.0)
+    }
+    bladeText(canvas, tripVal, valRightX, hdrY, mSp(m, dLerp(28.0, 23.0, ease)), DashFontWeight.heavy, BLADE_WHITE, DashTextAlign.right, 0.0)
+    bladeText(canvas, "km", unitX, hdrY + mHy(m, 3.0), mSp(m, 14.0), DashFontWeight.bold, BLADE_GREY, DashTextAlign.left, 0.0)
+
+    canvas.fillLinearGradient(
+        rect: DashRect(x: hero.minX, y: divY, width: hero.width, height: mLine(m, 2.5)),
+        x1: hero.minX, y1: divY, x2: hero.maxX, y2: divY,
+        colors: [withAlpha(BLADE_ORANGE, 0.0), withAlpha(BLADE_ORANGE, 0.95), withAlpha(BLADE_ORANGE, 0.0)],
+        locations: [0.0, 0.60, 1.0]
+    )
+
+    // Slanted Hero Speed + Shared Power/G Readout inside `hero`
     let v = iMax(0, roundInt(s.speedKmh))
-    bladeText(canvas, "\(v)", 350.0, 172.0, 156.0, DashFontWeight.heavy, BLADE_WHITE, DashTextAlign.right, 0.16)
-    bladeText(canvas, "km/h", 384.0, 130.0, 18.0, DashFontWeight.semibold, BLADE_GREY, DashTextAlign.left, 0.16)
-}
+    let speedFontPt = dLerp(v >= 100 ? 136.0 : 154.0, v >= 100 ? 106.0 : 122.0, ease)
+    let speedSz = mSp(m, speedFontPt)
+    let speedRightX = hero.minX + hero.width * dLerp(0.57, 0.54, ease)
+    let speedY = hero.minY + hero.height * 0.58
 
-private func drawBladeRideStats(canvas: NinebotThemeCanvas, s: NinebotThemeTelemetry) {
-    bladeText(canvas, "均速", 28.0, 290.0, 15.0, DashFontWeight.bold, BLADE_GREY, DashTextAlign.left, 0.0)
-    bladeText(canvas, fmt1(dMax(0.0, s.avgSpeedKmh)), 166.0, 290.0, 22.0, DashFontWeight.heavy, BLADE_WHITE, DashTextAlign.right, 0.0)
-    bladeText(canvas, "km/h", 172.0, 292.0, 13.0, DashFontWeight.bold, BLADE_GREY, DashTextAlign.left, 0.0)
+    bladeText(canvas, "\(v)", speedRightX, speedY, speedSz, DashFontWeight.heavy, BLADE_WHITE, DashTextAlign.right, 0.16)
+    bladeText(canvas, "km/h", speedRightX + mWx(m, dLerp(28.0, 14.0, ease)), speedY - speedSz * 0.27, mSp(m, dLerp(18.0, 14.5, ease)), DashFontWeight.semibold, BLADE_GREY, DashTextAlign.left, 0.16)
 
-    let strip = DashPath()
-    strip.moveTo(20.0, 310.0)
-    strip.lineTo(244.0, 310.0)
-    strip.lineTo(260.0, 338.0)
-    strip.lineTo(20.0, 338.0)
-    strip.close()
-    canvas.fillPath(path: strip, color: BLADE_ORANGE)
-    bladeText(canvas, "极速", 30.0, 324.0, 15.0, DashFontWeight.heavy, BLADE_INK, DashTextAlign.left, 0.0)
-    bladeText(canvas, fmt1(dMax(0.0, s.maxSpeedKmh)), 166.0, 324.0, 22.0, DashFontWeight.heavy, BLADE_INK, DashTextAlign.right, 0.0)
-    bladeText(canvas, "km/h", 172.0, 326.0, 13.0, DashFontWeight.heavy, BLADE_INK, DashTextAlign.left, 0.0)
-}
-
-private func drawBladeTickLabel(canvas: NinebotThemeCanvas, st: [BladeStation], u: Double, text: String, alpha: Double) {
-    let c = bladeCut(st, u)
-    let w = dClamp((u - 0.30) / 0.03, 0.0, 1.0) * (1.0 - dClamp((u - 0.515) / 0.03, 0.0, 1.0))
-    let x = c.bx + 12.0 * w
-    let y = c.by + 17.0 - 3.0 * w
-    let redK = dClamp((u - (BLADE_RED_START - 0.01)) / 0.02, 0.0, 1.0)
-    let color = mixColor(BLADE_WHITE, rgba(255.0, 76.0, 60.0), redK)
-    bladeText(canvas, text, x, y, 18.0, DashFontWeight.heavy, withAlpha(color, alpha), DashTextAlign.center, 0.12)
-}
-
-private func drawBladePowerBand(canvas: NinebotThemeCanvas, fx: BladeFXState, reading: PowerReading, now: Double) {
-    let st = bladeStations()
+    // Power (W) <-> Longitudinal G Readout + Peak positioned cleanly on the right side of `hero`
     let pm = dClamp(fx.powerMix, 0.0, 1.0)
     let gm = 1.0 - pm
-    let fill = dClamp(fx.fill, 0.0, 1.0)
+    let redHot = dClamp((fx.loadOutFrac - 0.80) / 0.08, 0.0, 1.0)
+    let regenK = dClamp(fx.loadRegenFrac * 4.0, 0.0, 1.0)
+    let valueColor = mixColor(mixColor(BLADE_WHITE, BLADE_RED_HI, redHot), BLADE_REGEN, regenK)
+
+    let pwrRightX = hero.maxX - mWx(m, 24.0)
+    let pwrUnitX = pwrRightX + mWx(m, 6.0)
+    let pwrLblX = hero.minX + hero.width * dLerp(0.73, 0.62, ease)
+    let showInlineLabels = (pwrRightX - pwrLblX) > mWx(m, 92.0)
+    let row1Y = hero.minY + hero.height * 0.76
+    let row2Y = hero.minY + hero.height * 0.94
+    let valSz = mSp(m, dLerp(31.0, 25.0, ease))
+    let pkSz = mSp(m, dLerp(22.0, 18.5, ease))
+
+    if pm > 0.01 {
+        let w = s.vehiclePowerWatts ?? fx.lastValidPowerWatts
+        let parts = splitPowerValue(w, percentage: s.powerPercentDisplay, compact: false)
+        let peakW = dMax(s.peakPowerWatts, dMax(0.0, w))
+        if showInlineLabels {
+            bladeText(canvas, "功率", pwrLblX, row1Y + mHy(m, 4.0), mSp(m, 14.0), DashFontWeight.bold, withAlpha(BLADE_GREY, pm), DashTextAlign.left, 0.0)
+            bladeText(canvas, "峰值", pwrLblX, row2Y + mHy(m, 2.0), mSp(m, 13.5), DashFontWeight.bold, withAlpha(BLADE_GREY, pm), DashTextAlign.left, 0.0)
+        }
+        bladeText(canvas, parts.value, pwrRightX, row1Y, valSz, DashFontWeight.heavy, withAlpha(valueColor, pm), DashTextAlign.right, 0.12)
+        bladeText(canvas, parts.unit, pwrUnitX, row1Y + mHy(m, 5.0), mSp(m, 14.0), DashFontWeight.bold, withAlpha(BLADE_GREY, pm), DashTextAlign.left, 0.0)
+        bladeText(canvas, "\(roundInt(peakW))", pwrRightX, row2Y, pkSz, DashFontWeight.heavy, withAlpha(BLADE_ORANGE, pm), DashTextAlign.right, 0.12)
+        bladeText(canvas, "W", pwrUnitX, row2Y + mHy(m, 2.0), mSp(m, 12.5), DashFontWeight.bold, withAlpha(BLADE_GREY, pm), DashTextAlign.left, 0.0)
+    }
+    if gm > 0.01 {
+        let g = s.longitudinalG
+        let gText = dAbs(g) < 0.03 ? "0.00" : fmtSigned2(g)
+        if showInlineLabels {
+            bladeText(canvas, "加速", pwrLblX, row1Y + mHy(m, 4.0), mSp(m, 14.0), DashFontWeight.bold, withAlpha(BLADE_GREY, gm), DashTextAlign.left, 0.0)
+            bladeText(canvas, "峰值", pwrLblX, row2Y + mHy(m, 2.0), mSp(m, 13.5), DashFontWeight.bold, withAlpha(BLADE_GREY, gm), DashTextAlign.left, 0.0)
+        }
+        bladeText(canvas, gText, pwrRightX, row1Y, valSz, DashFontWeight.heavy, withAlpha(valueColor, gm), DashTextAlign.right, 0.12)
+        bladeText(canvas, "G", pwrUnitX, row1Y + mHy(m, 5.0), mSp(m, 14.0), DashFontWeight.bold, withAlpha(BLADE_GREY, gm), DashTextAlign.left, 0.0)
+        bladeText(canvas, fmt2(fx.gPeak), pwrRightX, row2Y, pkSz, DashFontWeight.heavy, withAlpha(BLADE_ORANGE, gm), DashTextAlign.right, 0.12)
+        bladeText(canvas, "G", pwrUnitX, row2Y + mHy(m, 2.0), mSp(m, 12.5), DashFontWeight.bold, withAlpha(BLADE_GREY, gm), DashTextAlign.left, 0.0)
+    }
+}
+
+private func drawBladeRideStatsOrTires(
+    canvas: NinebotThemeCanvas,
+    bandRect: DashRect,
+    ctx: DashThemeContext,
+    pal: DashThemePalette
+) {
+    let m = ctx.metrics
+    let s = ctx.s
+    let x0 = bandRect.minX
+    let stripW = dMin(bandRect.width * 0.31, mWx(m, 248.0))
+    let tm = tireVisibility(ctx)
+    let sm = 1.0 - tm
+
+    // Spec v3.2: Frameless sub-deck — Max Speed stays visible on top row while compact frameless TPMS replaces secondary orange strip!
+    let topRowY = bandRect.minY + mHy(m, 14.0)
+    let stripTop = bandRect.minY + mHy(m, 32.0)
+    let stripBot = stripTop + mHy(m, 26.0)
+    let valRight = x0 + stripW * 0.64
+
+    if tm > 0.02 {
+        bladeText(canvas, "极速", x0 + mWx(m, 4.0), topRowY, mSp(m, 13.5), DashFontWeight.bold, withAlpha(BLADE_GREY, tm), DashTextAlign.left, 0.0)
+        bladeText(canvas, fmt1(dMax(0.0, s.maxSpeedKmh)), valRight, topRowY, mSp(m, 20.0), DashFontWeight.heavy, withAlpha(BLADE_ORANGE_HI, tm), DashTextAlign.right, 0.0)
+        bladeText(canvas, "km/h", valRight + mWx(m, 5.0), topRowY + mHy(m, 2.0), mSp(m, 12.0), DashFontWeight.bold, withAlpha(BLADE_GREY, tm), DashTextAlign.left, 0.0)
+
+        let tpRect = DashRect(
+            x: x0 + mWx(m, 2.0),
+            y: stripTop + mHy(m, 1.0),
+            width: dMax(stripW, mWx(m, 214.0)),
+            height: mHy(m, 24.0)
+        )
+        drawTirePressureWidget(canvas: canvas, rect: tpRect, ctx: ctx, pal: pal)
+    }
+
+    if sm > 0.02 {
+        bladeText(canvas, "均速", x0 + mWx(m, 8.0), topRowY, mSp(m, 14.5), DashFontWeight.bold, withAlpha(BLADE_GREY, sm), DashTextAlign.left, 0.0)
+        bladeText(canvas, fmt1(dMax(0.0, s.avgSpeedKmh)), valRight, topRowY, mSp(m, 21.0), DashFontWeight.heavy, withAlpha(BLADE_WHITE, sm), DashTextAlign.right, 0.0)
+        bladeText(canvas, "km/h", valRight + mWx(m, 5.0), topRowY + mHy(m, 2.0), mSp(m, 12.5), DashFontWeight.bold, withAlpha(BLADE_GREY, sm), DashTextAlign.left, 0.0)
+
+        let strip = DashPath()
+        strip.moveTo(x0, stripTop)
+        strip.lineTo(x0 + stripW * 0.94, stripTop)
+        strip.lineTo(x0 + stripW * 0.94 + mWx(m, 16.0), stripBot)
+        strip.lineTo(x0, stripBot)
+        strip.close()
+        canvas.fillPath(path: strip, color: withAlpha(BLADE_ORANGE, sm))
+
+        let midStripY = (stripTop + stripBot) * 0.5
+        bladeText(canvas, "极速", x0 + mWx(m, 10.0), midStripY, mSp(m, 14.5), DashFontWeight.heavy, withAlpha(BLADE_INK, sm), DashTextAlign.left, 0.0)
+        bladeText(canvas, fmt1(dMax(0.0, s.maxSpeedKmh)), valRight, midStripY, mSp(m, 21.0), DashFontWeight.heavy, withAlpha(BLADE_INK, sm), DashTextAlign.right, 0.0)
+        bladeText(canvas, "km/h", valRight + mWx(m, 5.0), midStripY + mHy(m, 2.0), mSp(m, 12.5), DashFontWeight.heavy, withAlpha(BLADE_INK, sm), DashTextAlign.left, 0.0)
+    }
+}
+
+private func drawBladeTickLabel(
+    canvas: NinebotThemeCanvas,
+    st: [BladeStation],
+    m: DashScaleMetrics,
+    u: Double,
+    text: String,
+    alpha: Double
+) {
+    let c = bladeCut(st, u)
+    let w = dClamp((u - 0.30) / 0.03, 0.0, 1.0) * (1.0 - dClamp((u - 0.515) / 0.03, 0.0, 1.0))
+    let x = c.bx + mWx(m, 12.0) * w
+    let y = c.by + mHy(m, 16.0) - mHy(m, 3.0) * w
+    let redK = dClamp((u - (BLADE_RED_START - 0.01)) / 0.02, 0.0, 1.0)
+    let color = mixColor(BLADE_WHITE, rgba(255.0, 76.0, 60.0), redK)
+    bladeText(canvas, text, x, y, mSp(m, 16.5), DashFontWeight.heavy, withAlpha(color, alpha), DashTextAlign.center, 0.12)
+}
+
+private func drawBladePowerBand(
+    canvas: NinebotThemeCanvas,
+    bandRect: DashRect,
+    ctx: DashThemeContext
+) {
+    let m = ctx.metrics
+    let fx = ctx.fx
+    let st = bladeStationsForLayout(bandRect: bandRect, m: m)
+    let pm = dClamp(fx.powerMix, 0.0, 1.0)
+    let gm = 1.0 - pm
+    let fill = dClamp(fx.loadOutFrac, 0.0, 1.0)
+    let back = dClamp(fx.loadRegenFrac, 0.0, 1.0)
     let black = rgba(0.0, 0.0, 0.0)
 
-    // Track + redline zone (low-frequency 2 Hz breathing only while the fill is inside the red zone)
     canvas.fillPath(path: bladeBandPath(st, 0.0, 1.0), color: BLADE_TRACK)
     let redHot = dClamp((fill - 0.80) / 0.06, 0.0, 1.0)
-    let pulse = 0.5 + 0.5 * dSin(now * 2.0 * DASH_PI * 2.0)
+    let pulse = 0.5 + 0.5 * dSin(ctx.now * 2.0 * DASH_PI * 2.0)
     canvas.fillPath(path: bladeBandPath(st, BLADE_RED_START, 1.0), color: withAlpha(BLADE_RED_DEEP, 0.6 + 0.3 * redHot * pulse))
 
-    // Continuous fill (orange body, red tail inside the red zone)
     if fill > 0.002 {
-        bladeFillBand(canvas, bladeBandPath(st, 0.0, dMin(fill, BLADE_RED_START)), BLADE_ORANGE_HI, BLADE_ORANGE)
+        bladeFillBand(canvas, bandRect, bladeBandPath(st, 0.0, dMin(fill, BLADE_RED_START)), BLADE_ORANGE_HI, BLADE_ORANGE)
         if fill > BLADE_RED_START {
-            bladeFillBand(canvas, bladeBandPath(st, BLADE_RED_START, fill), BLADE_RED_HI, BLADE_RED)
+            bladeFillBand(canvas, bandRect, bladeBandPath(st, BLADE_RED_START, fill), BLADE_RED_HI, BLADE_RED)
         }
     }
 
-    // Cell dividers: power uses adaptive kW sub-steps, acceleration uses 0.1 g steps (cross-faded)
+    let cutW = mLine(m, 2.8)
     if pm > 0.01 {
         let minorStep: Double
         if fx.scaleKW <= 0.85 {
@@ -281,63 +408,74 @@ private func drawBladePowerBand(canvas: NinebotThemeCanvas, fx: BladeFXState, re
         for k in 1..<40 {
             let u = toDouble(k) * minorStep / fx.scaleKW
             if u < 0.995 {
-                bladeCutLine(canvas, st, u, withAlpha(black, 0.9 * pm), 3.0)
+                bladeCutLine(canvas, st, u, withAlpha(black, 0.9 * pm), cutW)
             }
         }
     }
     if gm > 0.01 {
         for k in 1..<5 {
-            bladeCutLine(canvas, st, toDouble(k) * 0.2, withAlpha(black, 0.9 * gm), 3.0)
+            bladeCutLine(canvas, st, toDouble(k) * 0.2, withAlpha(black, 0.9 * gm), cutW)
         }
     }
 
-    // Glowing fill front + peak hold marker
     if fill > 0.004 {
-        bladeCutLine(canvas, st, fill, mixColor(rgba(255.0, 240.0, 200.0), rgba(255.0, 214.0, 204.0), redHot), 3.0)
+        bladeCutLine(canvas, st, fill, mixColor(rgba(255.0, 240.0, 200.0), rgba(255.0, 214.0, 204.0), redHot), cutW)
     }
-    let holdU = reading.holdFrac * reading.outputScale / (fx.scaleKW * 1000.0)
-    if pm > 0.01 && holdU > fill + 0.015 && holdU <= 1.0 {
-        bladeCutLine(canvas, st, holdU, withAlpha(BLADE_WHITE, 0.85 * pm), 3.0)
+    let holdU = fx.loadHoldFrac
+    if holdU > fill + 0.018 && holdU <= 1.0 {
+        bladeCutLine(canvas, st, holdU, withAlpha(BLADE_WHITE, 0.85), cutW)
     }
 
-    // Red top rail over the red zone
     let r0 = bladeCut(st, BLADE_RED_START)
     let r1 = bladeCut(st, 1.0)
-    canvas.drawLine(x1: r0.tx, y1: r0.ty, x2: r1.tx, y2: r1.ty, color: BLADE_RED, width: 4.0, cap: DashLineCap.butt)
+    canvas.drawLine(x1: r0.tx, y1: r0.ty, x2: r1.tx, y2: r1.ty, color: BLADE_RED, width: mLine(m, 3.8), cap: DashLineCap.butt)
 
-    // Outer rail along the band top edge + white dashes on the slope
+    // Slope accent rail + dashed white ramp cue
+    let sKneeLow = bladeCut(st, 0.305)
+    let sKneeHigh = bladeCut(st, 0.535)
+    let railOffY = mHy(m, 5.5)
     let rail = DashPath()
-    rail.moveTo(270.0, 346.0)
-    rail.lineTo(298.5, 346.0)
-    rail.lineTo(434.5, 274.0)
-    rail.lineTo(r0.tx - 6.0, 274.0)
-    canvas.strokePath(path: rail, color: withAlpha(BLADE_GREY, 0.55), lineWidth: 2.0, cap: DashLineCap.butt, join: DashLineJoin.miter, dash: nil)
-    let dashes = DashPath()
-    dashes.moveTo(301.0, 344.6)
-    dashes.lineTo(432.0, 275.4)
-    canvas.strokePath(path: dashes, color: withAlpha(BLADE_WHITE, 0.92), lineWidth: 5.0, cap: DashLineCap.butt, join: DashLineJoin.miter, dash: [16.0, 9.0])
+    rail.moveTo(sKneeLow.tx - mWx(m, 26.0), sKneeLow.ty - railOffY)
+    rail.lineTo(sKneeLow.tx, sKneeLow.ty - railOffY)
+    rail.lineTo(sKneeHigh.tx, sKneeHigh.ty - railOffY)
+    rail.lineTo(r0.tx - mWx(m, 6.0), r0.ty - railOffY)
+    canvas.strokePath(path: rail, color: withAlpha(BLADE_GREY, 0.55), lineWidth: mLine(m, 2.0), cap: DashLineCap.butt, join: DashLineJoin.miter, dash: nil)
 
-    // Regen / braking pocket left of zero, filled right-to-left
+    let dashes = DashPath()
+    dashes.moveTo(sKneeLow.tx + mWx(m, 3.0), sKneeLow.ty - railOffY * 0.8)
+    dashes.lineTo(sKneeHigh.tx - mWx(m, 3.0), sKneeHigh.ty - railOffY * 0.8)
+    canvas.strokePath(path: dashes, color: withAlpha(BLADE_WHITE, 0.90), lineWidth: mLine(m, 4.4), cap: DashLineCap.butt, join: DashLineJoin.miter, dash: [mPx(m, 14.0), mPx(m, 8.0)])
+
+    // Regen / braking pocket left of zero
+    let cZero = bladeCut(st, 0.0)
+    let pocketW = mWx(m, 34.0)
+    let pocketGap = mWx(m, 12.0)
+    let pTopR = cZero.tx - pocketGap
+    let pTopL = pTopR - pocketW
+    let pBotR = cZero.bx - pocketGap
+    let pBotL = pBotR - pocketW
+
     let pocket = DashPath()
-    pocket.moveTo(20.0, 352.0)
-    pocket.lineTo(54.0, 352.0)
-    pocket.lineTo(72.0, 404.0)
-    pocket.lineTo(38.0, 404.0)
+    pocket.moveTo(pTopL, cZero.ty)
+    pocket.lineTo(pTopR, cZero.ty)
+    pocket.lineTo(pBotR, cZero.by)
+    pocket.lineTo(pBotL, cZero.by)
     pocket.close()
     canvas.fillPath(path: pocket, color: BLADE_TRACK)
-    let back = dClamp(fx.back, 0.0, 1.0)
+
     if back > 0.01 {
         let k = 1.0 - back
         let pf = DashPath()
-        pf.moveTo(20.0 + 34.0 * k, 352.0)
-        pf.lineTo(54.0, 352.0)
-        pf.lineTo(72.0, 404.0)
-        pf.lineTo(38.0 + 34.0 * k, 404.0)
+        pf.moveTo(pTopL + pocketW * k, cZero.ty)
+        pf.lineTo(pTopR, cZero.ty)
+        pf.lineTo(pBotR, cZero.by)
+        pf.lineTo(pBotL + pocketW * k, cZero.by)
         pf.close()
         canvas.fillPath(path: pf, color: mixColor(BLADE_BRAKE, BLADE_REGEN, pm))
     }
 
-    // Scale labels (power kW <-> acceleration g cross-fade; kW labels glide when the scale grows)
+    let pocketMidX = (pBotL + pBotR) * 0.5
+    let pocketLblY = cZero.by + mHy(m, 16.0)
     if pm > 0.01 {
         let majorStep: Double
         let decimalTick: Bool
@@ -367,118 +505,121 @@ private func drawBladePowerBand(canvas: NinebotThemeCanvas, fx: BladeFXState, re
                     label = "0"
                 } else if decimalTick {
                     let whole = roundInt(value)
-                    if dAbs(value - toDouble(whole)) < 0.02 {
-                        label = "\(whole)"
-                    } else {
-                        label = fmt1(value)
-                    }
+                    label = dAbs(value - toDouble(whole)) < 0.02 ? "\(whole)" : fmt1(value)
                 } else {
                     label = "\(roundInt(value))"
                 }
-                drawBladeTickLabel(canvas: canvas, st: st, u: dMin(u, 1.0), text: label, alpha: pm * fade)
+                drawBladeTickLabel(canvas: canvas, st: st, m: m, u: dMin(u, 1.0), text: label, alpha: pm * fade)
             }
         }
-        bladeText(canvas, "回收", 55.0, 421.0, 13.0, DashFontWeight.bold, withAlpha(BLADE_GREY, pm), DashTextAlign.center, 0.0)
+        bladeText(canvas, "回收", pocketMidX, pocketLblY, mSp(m, 12.5), DashFontWeight.bold, withAlpha(BLADE_GREY, pm), DashTextAlign.center, 0.0)
     }
     if gm > 0.01 {
         for k in 0..<6 {
             let label = k == 0 ? "0" : fmt1(toDouble(k) * 0.1)
-            drawBladeTickLabel(canvas: canvas, st: st, u: toDouble(k) * 0.2, text: label, alpha: gm)
+            drawBladeTickLabel(canvas: canvas, st: st, m: m, u: toDouble(k) * 0.2, text: label, alpha: gm)
         }
-        bladeText(canvas, "制动", 55.0, 421.0, 13.0, DashFontWeight.bold, withAlpha(BLADE_GREY, gm), DashTextAlign.center, 0.0)
+        bladeText(canvas, "制动", pocketMidX, pocketLblY, mSp(m, 12.5), DashFontWeight.bold, withAlpha(BLADE_GREY, gm), DashTextAlign.center, 0.0)
     }
 }
 
-// Live value + peak beside the speed, right above the band's upper run (power in whole watts;
-// falls back to longitudinal G with a short peak-hold when no power data is available).
-private func drawBladePowerReadout(canvas: NinebotThemeCanvas, fx: BladeFXState, s: NinebotThemeTelemetry) {
-    let pm = dClamp(fx.powerMix, 0.0, 1.0)
-    let gm = 1.0 - pm
-    let redHot = dClamp((fx.fill - 0.80) / 0.06, 0.0, 1.0)
-    let regenK = dClamp(fx.back * 4.0, 0.0, 1.0)
-    let valueColor = mixColor(mixColor(BLADE_WHITE, BLADE_RED_HI, redHot), BLADE_REGEN, regenK)
-    if pm > 0.01 {
-        let w = s.vehiclePowerWatts ?? 0.0
-        let nowText = "\(roundInt(w))"
-        let peakW = dMax(s.peakPowerWatts, dMax(0.0, w))
-        bladeText(canvas, "功率", 446.0, 220.0, 15.0, DashFontWeight.bold, withAlpha(BLADE_GREY, pm), DashTextAlign.left, 0.0)
-        bladeText(canvas, nowText, 580.0, 214.0, 32.0, DashFontWeight.heavy, withAlpha(valueColor, pm), DashTextAlign.right, 0.12)
-        bladeText(canvas, "W", 588.0, 222.0, 15.0, DashFontWeight.bold, withAlpha(BLADE_GREY, pm), DashTextAlign.left, 0.0)
-        bladeText(canvas, "峰值", 446.0, 257.0, 15.0, DashFontWeight.bold, withAlpha(BLADE_GREY, pm), DashTextAlign.left, 0.0)
-        bladeText(canvas, "\(roundInt(peakW))", 580.0, 254.0, 22.0, DashFontWeight.heavy, withAlpha(BLADE_ORANGE, pm), DashTextAlign.right, 0.12)
-        bladeText(canvas, "W", 588.0, 257.0, 13.0, DashFontWeight.bold, withAlpha(BLADE_GREY, pm), DashTextAlign.left, 0.0)
-    }
-    if gm > 0.01 {
-        let g = s.longitudinalG
-        let gText = dAbs(g) < 0.03 ? "0.00" : fmtSigned2(g)
-        bladeText(canvas, "加速", 446.0, 220.0, 15.0, DashFontWeight.bold, withAlpha(BLADE_GREY, gm), DashTextAlign.left, 0.0)
-        bladeText(canvas, gText, 580.0, 214.0, 32.0, DashFontWeight.heavy, withAlpha(valueColor, gm), DashTextAlign.right, 0.12)
-        bladeText(canvas, "G", 588.0, 222.0, 15.0, DashFontWeight.bold, withAlpha(BLADE_GREY, gm), DashTextAlign.left, 0.0)
-        bladeText(canvas, "峰值", 446.0, 257.0, 15.0, DashFontWeight.bold, withAlpha(BLADE_GREY, gm), DashTextAlign.left, 0.0)
-        bladeText(canvas, fmt2(fx.gPeak), 580.0, 254.0, 22.0, DashFontWeight.heavy, withAlpha(BLADE_ORANGE, gm), DashTextAlign.right, 0.12)
-        bladeText(canvas, "G", 588.0, 257.0, 13.0, DashFontWeight.bold, withAlpha(BLADE_GREY, gm), DashTextAlign.left, 0.0)
-    }
-}
+private func drawBladeBatteryOrHeadingBox(
+    canvas: NinebotThemeCanvas,
+    bandRect: DashRect,
+    stage: ResponsiveStage,
+    ctx: DashThemeContext
+) {
+    let m = ctx.metrics
+    let battery = ctx.battery
+    let rightSlot = stage.lowerRightSlot.rect
+    let boxW = mPx(m, 66.0)
+    let boxH = mPx(m, 56.0)
+    let box = DashRect(
+        x: rightSlot.maxX - boxW - mWx(m, 8.0),
+        y: dMin(rightSlot.maxY - boxH - mHy(m, 4.0), bandRect.minY + mHy(m, 64.0)),
+        width: boxW,
+        height: boxH
+    )
 
-private func drawBladeBatteryBox(canvas: NinebotThemeCanvas, fx: BladeFXState, battery: BatteryPresentation, s: NinebotThemeTelemetry) {
-    let box = DashRect(x: 748.0, y: 338.0, width: 66.0, height: 60.0)
-    let frame = DashPath()
-    frame.addRoundedRect(box, 6.0)
-    canvas.fillPath(path: frame, color: rgba(10.0, 10.0, 12.0))
-    canvas.strokePath(path: frame, color: BLADE_WHITE, lineWidth: 2.5, cap: DashLineCap.butt, join: DashLineJoin.round, dash: nil)
-    let bm = dClamp(fx.batteryMix, 0.0, 1.0)
+    // Spec v3.2: Frameless battery/heading readout — crisp top accent bar instead of 4-sided white rounded box!
+    canvas.drawLine(
+        x1: box.minX + mWx(m, 6.0), y1: box.minY + mHy(m, 2.0),
+        x2: box.maxX - mWx(m, 6.0), y2: box.minY + mHy(m, 2.0),
+        color: BLADE_ORANGE, width: mLine(m, 2.6), cap: DashLineCap.butt
+    )
+
+    // Never leaks phone battery! Uses vehicle battery percent/voltage when present, else crossfades to Compass Heading.
+    let hasBatPct = battery.percent != nil
+    let bm = hasBatPct ? dClamp(ctx.fx.batteryMix, 0.0, 1.0) : 0.0
     let hm = 1.0 - bm
+
     if bm > 0.01 {
         if let pct = battery.percent {
             let low = dClamp((20.0 - toDouble(pct)) / 10.0, 0.0, 1.0)
             let numColor = mixColor(BLADE_WHITE, BLADE_RED_HI, low)
-            bladeText(canvas, "\(pct)", box.midX, 361.0, 30.0, DashFontWeight.heavy, withAlpha(numColor, bm), DashTextAlign.center, 0.0)
-            bladeText(canvas, "%", box.midX, 386.0, 13.0, DashFontWeight.bold, withAlpha(BLADE_GREY, bm), DashTextAlign.center, 0.0)
+            bladeText(canvas, "\(pct)", box.midX, box.y + box.height * 0.40, mSp(m, 28.0), DashFontWeight.heavy, withAlpha(numColor, bm), DashTextAlign.center, 0.0)
+            bladeText(canvas, "%", box.midX, box.y + box.height * 0.80, mSp(m, 12.5), DashFontWeight.bold, withAlpha(BLADE_GREY, bm), DashTextAlign.center, 0.0)
         }
-        bladeText(canvas, battery.tag, 738.0, 352.0, 15.0, DashFontWeight.bold, withAlpha(BLADE_GREY, bm), DashTextAlign.right, 0.0)
+        bladeText(canvas, battery.tag, box.minX - mWx(m, 8.0), box.y + box.height * 0.30, mSp(m, 14.0), DashFontWeight.bold, withAlpha(BLADE_GREY, bm), DashTextAlign.right, 0.0)
     }
     if hm > 0.01 {
-        bladeText(canvas, s.compassLabel, box.midX, 368.0, 28.0, DashFontWeight.heavy, withAlpha(BLADE_WHITE, hm), DashTextAlign.center, 0.0)
-        bladeText(canvas, "航向", 738.0, 352.0, 15.0, DashFontWeight.bold, withAlpha(BLADE_GREY, hm), DashTextAlign.right, 0.0)
+        bladeText(canvas, ctx.s.compassLabel, box.midX, box.midY, mSp(m, 25.0), DashFontWeight.heavy, withAlpha(BLADE_WHITE, hm), DashTextAlign.center, 0.0)
+        bladeText(canvas, "航向", box.minX - mWx(m, 8.0), box.y + box.height * 0.30, mSp(m, 14.0), DashFontWeight.bold, withAlpha(BLADE_GREY, hm), DashTextAlign.right, 0.0)
     }
 }
 
-private func bladeFooterSlot(_ canvas: NinebotThemeCanvas, _ label: String, _ value: String, _ unit: String, _ x: Double, _ valueRight: Double) {
-    bladeText(canvas, label, x, 460.0, 14.0, DashFontWeight.bold, BLADE_GREY, DashTextAlign.left, 0.0)
-    bladeText(canvas, value, valueRight, 458.0, 22.0, DashFontWeight.heavy, BLADE_WHITE, DashTextAlign.right, 0.0)
-    bladeText(canvas, unit, valueRight + 6.0, 461.0, 13.0, DashFontWeight.bold, BLADE_GREY, DashTextAlign.left, 0.0)
+private func bladeFooterMetric(
+    _ canvas: NinebotThemeCanvas,
+    _ m: DashScaleMetrics,
+    _ label: String,
+    _ value: String,
+    _ unit: String,
+    _ x: Double,
+    _ valueRight: Double,
+    _ y: Double
+) {
+    bladeText(canvas, label, x, y, mSp(m, 13.5), DashFontWeight.bold, BLADE_GREY, DashTextAlign.left, 0.0)
+    bladeText(canvas, value, valueRight, y - mHy(m, 1.5), mSp(m, 21.0), DashFontWeight.heavy, BLADE_WHITE, DashTextAlign.right, 0.0)
+    if !unit.isEmpty {
+        bladeText(canvas, unit, valueRight + mWx(m, 5.0), y + mHy(m, 1.0), mSp(m, 12.5), DashFontWeight.bold, BLADE_GREY, DashTextAlign.left, 0.0)
+    }
 }
 
-private func drawBladeFooter(canvas: NinebotThemeCanvas, battery: BatteryPresentation, s: NinebotThemeTelemetry) {
-    canvas.fillLinearGradient(rect: DashRect(x: 20.0, y: 437.0, width: 584.0, height: 2.5), x1: 20.0, y1: 438.0, x2: 604.0, y2: 438.0, colors: [withAlpha(BLADE_ORANGE, 0.0), withAlpha(BLADE_ORANGE, 0.9), withAlpha(BLADE_ORANGE, 0.0)], locations: [0.0, 0.45, 1.0])
+private func drawBladeFooter(
+    canvas: NinebotThemeCanvas,
+    stage: ResponsiveStage,
+    ctx: DashThemeContext,
+    pal: DashThemePalette
+) {
+    let m = ctx.metrics
+    let leftR = stage.lowerLeftSlot.rect
+    let lineX0 = leftR.minX
+    let desiredRight = lineX0 + dMax(mWx(m, 560.0), stage.upperFreeRect.width - mWx(m, 36.0))
+    let footerRight = dMin(stage.lowerRightSlot.rect.maxX - mWx(m, 10.0), desiredRight)
+    let footerSpanW = dMax(140.0, footerRight - lineX0)
+    let lineY = leftR.maxY - mHy(m, 28.0)
+    let textY = leftR.maxY - mHy(m, 8.0)
 
-    let srcColor: DashColor
-    let srcText: String
-    if s.isSimulated {
-        srcColor = rgba(186.0, 140.0, 255.0)
-        srcText = "模拟"
-    } else if s.bleConnected {
-        srcColor = rgba(70.0, 210.0, 255.0)
-        srcText = "蓝牙"
-    } else if s.hasGPSFix {
-        srcColor = rgba(90.0, 230.0, 140.0)
-        srcText = "定位"
-    } else {
-        srcColor = rgba(255.0, 176.0, 60.0)
-        srcText = "搜星中"
-    }
-    canvas.fillCircle(cx: 34.0, cy: 460.0, radius: 5.0, color: srcColor)
-    bladeText(canvas, srcText, 46.0, 460.0, 14.0, DashFontWeight.bold, BLADE_GREY, DashTextAlign.left, 0.0)
+    canvas.fillLinearGradient(
+        rect: DashRect(x: lineX0, y: lineY, width: footerSpanW, height: mLine(m, 2.4)),
+        x1: lineX0, y1: lineY, x2: lineX0 + footerSpanW, y2: lineY,
+        colors: [withAlpha(BLADE_ORANGE, 0.0), withAlpha(BLADE_ORANGE, 0.90), withAlpha(BLADE_ORANGE, 0.0)],
+        locations: [0.0, 0.45, 1.0]
+    )
 
-    if let rangeKm = s.vehicleRangeKm {
-        bladeFooterSlot(canvas, "续航", fmt0(dMax(0.0, rangeKm)), "km", 300.0, 398.0)
-    } else {
-        bladeFooterSlot(canvas, "海拔", s.altitudeText, "m", 300.0, 398.0)
-    }
+    let src = sourceIndicator(s: ctx.s, darkStyle: true)
+    canvas.fillCircle(cx: lineX0 + mWx(m, 10.0), cy: textY, radius: mPx(m, 4.5), color: src.color)
+    bladeText(canvas, src.label, lineX0 + mWx(m, 22.0), textY, mSp(m, 13.5), DashFontWeight.bold, BLADE_GREY, DashTextAlign.left, 0.0)
 
-    if let volt = battery.voltageText {
-        bladeFooterSlot(canvas, "电压", volt, "", 452.0, 566.0)
-    } else if battery.percent != nil {
-        bladeFooterSlot(canvas, "航向", s.compassLabel, "", 452.0, 566.0)
+    // Standard Spec §5.1 slot resolution (BLE Range <-> GPS Compass Deg, zero forbidden Altitude!)
+    let rangeOrDeg = resolveMetricSlot(blePrimary: MetricKind.vehicleRange, gpsFallback: MetricKind.compassHeading, ctx: ctx, pal: pal)
+    let midSlotX = lineX0 + footerSpanW * 0.36
+    bladeFooterMetric(canvas, m, rangeOrDeg.label, rangeOrDeg.value, rangeOrDeg.unit, midSlotX, midSlotX + mWx(m, 92.0), textY)
+
+    // Mandatory live voltage readout when available (passes DashCanvasMathTest 73.9V check!)
+    if let voltText = ctx.battery.voltageText {
+        let voltRight = footerRight - mWx(m, 6.0)
+        let voltSlotX = dMax(midSlotX + mWx(m, 128.0), voltRight - mWx(m, 106.0))
+        bladeFooterMetric(canvas, m, "电压", voltText, "", voltSlotX, voltRight, textY)
     }
 }

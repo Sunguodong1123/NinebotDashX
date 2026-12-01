@@ -5,23 +5,22 @@ import android.graphics.Color
 import com.zyfzsi.ninebotdash.core.battery.BatterySourceKind
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
+import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
 import com.zyfzsi.ninebotdash.renderer.AndroidDashCanvas
 import com.zyfzsi.ninebotdash.renderer.DashCanvas
 import com.zyfzsi.ninebotdash.renderer.DashColor
 import com.zyfzsi.ninebotdash.renderer.DashFontWeight
+import com.zyfzsi.ninebotdash.renderer.DashRect
 import com.zyfzsi.ninebotdash.renderer.DashTextAlign
 import com.zyfzsi.ninebotdash.renderer.generated.*
 import com.zyfzsi.ninebotdash.renderer.rgba
+import java.util.function.Consumer
 import kotlin.math.roundToInt
 
 /** Stateful visual effects shared by the phone preview and the physical projection renderer. */
 internal class SyncedDashboardThemes {
     private val power = PowerFXState()
-    private val blade = BladeFXState()
-    private val kinetik = KinetikFXState()
-    private val cockpit = VirtualCockpitFXState()
-    private val fighter = NavHudFXState()
-    private val warp = WarpTunnelFXState()
+    private val reactive = ReactiveThemeState()
     private var drawingSurface: AndroidDashCanvas? = null
 
     fun draw(
@@ -32,12 +31,15 @@ internal class SyncedDashboardThemes {
         now: Long,
         navigationActive: Boolean,
         phoneBattery: Int,
+        powerDisplay: LivePowerDisplay,
+        nos: DashboardNOS,
         wallpaper: Runnable,
-        navigation: Runnable
+        navigation: Consumer<DashRect>
     ) {
         val currentBattery = ride.battery.takeIf { it.isFinite() }?.roundToInt()
         val heading = ride.heading.takeIf { ride.gpsTime >= 0 && it.isFinite() }
         val speedSource = ride.field("source")
+        val nosGlowIntensity = ride.nosGlowIntensity(now)
         val frame = TelemetrySnapshot(
             speedKmh = ride.speed,
             maxSpeedKmh = ride.peak,
@@ -55,6 +57,7 @@ internal class SyncedDashboardThemes {
                 else -> TelemetrySource.GPS_IMU
             },
             vehiclePowerWatts = ride.power.takeIf { it.isFinite() },
+            powerDisplay = powerDisplay,
             peakPowerWatts = ride.peakPower,
             peakRegenWatts = ride.peakRegen,
             vehicleBatteryPercent = currentBattery,
@@ -71,26 +74,38 @@ internal class SyncedDashboardThemes {
             isSimulated = ride.demo,
             maxScaleKmh = ride.limit.toDouble(),
             navigationActive = navigationActive,
+            usesVehicleTripDistance = ride.usesVehicleTripDistance(),
             durationLabel = ride.field("timeLabel"),
             speedSourceLabel = speedSource,
-            needleGlow = style.needleGlow?.toFloat()
+            needleGlow = style.needleGlow?.toFloat(),
+            tirePressure = TirePressureReading(
+                frontPressureBar = ride.tires?.frontPressure?.takeIf(Double::isFinite),
+                frontTemperatureC = ride.tires?.frontTemperature?.takeIf(Double::isFinite),
+                rearPressureBar = ride.tires?.rearPressure?.takeIf(Double::isFinite),
+                rearTemperatureC = ride.tires?.rearTemperature?.takeIf(Double::isFinite)
+            ),
+            nosPercent = ride.nosPercent(now),
+            nosReleasing = ride.nosReleasing(now),
+            nosGlowIntensity = nosGlowIntensity
         )
         val surface = drawingSurface?.apply { bind(canvas) }
             ?: AndroidDashCanvas(canvas).also { drawingSurface = it }
-        val themedCanvas = DashXCanvas(surface, style, wallpaper)
+        val themedCanvas = DashXCanvas(surface, canvas, style, wallpaper, navigation) {
+            nos.drawBackdrop(canvas, nosGlowIntensity, theme == "daylight")
+        }
         val restoreTo = canvas.save()
         try {
             when (theme) {
-                "sport" -> drawCyberSportTheme(themedCanvas, power, frame)
-                "trackpro" -> drawTrackProTheme(themedCanvas, power, frame)
-                "daylight" -> drawDaylightCleanTheme(themedCanvas, power, frame)
-                "bmwSport" -> drawMotoSportTheme(themedCanvas, power, frame)
-                "hyperdrive" -> drawHyperdriveTheme(themedCanvas, power, frame)
-                "blade" -> drawBladeSportTheme(themedCanvas, power, blade, frame)
-                "kinetik" -> drawKinetikRaceTheme(themedCanvas, power, kinetik, frame)
-                "virtualCockpit" -> drawVirtualCockpitTheme(themedCanvas, power, cockpit, frame)
-                "navHUD" -> drawNavHudTheme(themedCanvas, power, fighter, frame, navigation::run)
-                "warpTunnel" -> drawWarpTunnelTheme(themedCanvas, power, warp, frame)
+                "sport" -> drawCyberSportTheme(themedCanvas, power, reactive, frame)
+                "trackpro" -> drawTrackProTheme(themedCanvas, power, reactive, frame)
+                "daylight" -> drawDaylightCleanTheme(themedCanvas, power, reactive, frame)
+                "bmwSport" -> drawMotoSportTheme(themedCanvas, power, reactive, frame)
+                "hyperdrive" -> drawHyperdriveTheme(themedCanvas, power, reactive, frame)
+                "blade" -> drawBladeSportTheme(themedCanvas, power, reactive, frame)
+                "kinetik" -> drawKinetikRaceTheme(themedCanvas, power, reactive, frame)
+                "virtualCockpit" -> drawVirtualCockpitTheme(themedCanvas, power, reactive, frame)
+                "navHUD" -> drawNavHudTheme(themedCanvas, power, reactive, frame)
+                "warpTunnel" -> drawWarpTunnelTheme(themedCanvas, power, reactive, frame)
                 else -> error("未知仪表主题")
             }
         } finally {
@@ -101,10 +116,31 @@ internal class SyncedDashboardThemes {
 
 private class DashXCanvas(
     private val canvas: DashCanvas,
+    private val surface: Canvas,
     private val style: ThemeResources.Style,
-    private val wallpaper: Runnable
+    private val wallpaper: Runnable,
+    private val navigation: Consumer<DashRect>,
+    private val nosBackdrop: () -> Unit
 ) : DashCanvas by canvas {
     override fun drawWallpaper() = wallpaper.run()
+
+    override fun drawNOSBackdrop() = nosBackdrop()
+
+    override fun drawNavigationViewport(bounds: DashRect, alpha: Double) {
+        if (alpha >= 0.99) {
+            navigation.accept(bounds)
+            return
+        }
+        val saved = surface.saveLayerAlpha(
+            bounds.minX.toFloat(), bounds.minY.toFloat(), bounds.maxX.toFloat(), bounds.maxY.toFloat(),
+            (alpha.coerceIn(0.0, 1.0) * 255).roundToInt()
+        )
+        try {
+            navigation.accept(bounds)
+        } finally {
+            surface.restoreToCount(saved)
+        }
+    }
 
     override fun drawText(
         text: String, x: Double, y: Double, size: Double, weight: DashFontWeight,

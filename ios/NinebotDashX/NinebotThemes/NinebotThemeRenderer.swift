@@ -1,4 +1,4 @@
-// Adapted from zyfzsi/NinebotDash v1.5.2, commit 6f69fda.
+// Adapted from zyfzsi/NinebotDash v1.5.2 and v1.6.0, commits 6f69fda and 4ed3b90.
 // Original source: https://github.com/zyfzsi/NinebotDash
 // SPDX-License-Identifier: GPL-3.0-only
 
@@ -15,15 +15,14 @@ final class NinebotThemeRenderer {
     private let colorSpace = CGColorSpaceCreateDeviceRGB()
     private let powerFX = PowerFXState()
     private let cockpitPowerFX = PowerFXState()
-    private let bladeFX = BladeFXState()
-    private let kinetikFX = KinetikFXState()
-    private let cockpitFX = VirtualCockpitFXState()
-    private let navHudFX = NavHudFXState()
-    private let warpFX = WarpTunnelFXState()
+    private let reactiveFX = ReactiveThemeState()
 
-    func draw(_ theme: DashboardTheme, on canvas: DashCanvas, snapshot: TelemetrySnapshot) {
+    func draw(_ theme: DashboardTheme, on canvas: DashCanvas, snapshot: TelemetrySnapshot,
+              showsNavigation: Bool = false, drawNavigation: ((CGRect) -> Void)? = nil) {
         frameLock.withLock {
-            let s = NinebotThemeTelemetry(snapshot, mapAccuracy: canvas.guidance?.accuracy, theme: theme)
+            let s = NinebotThemeTelemetry(snapshot, mapAccuracy: canvas.guidance?.accuracy,
+                                          theme: theme, showsNavigation: showsNavigation)
+            let screen = DashScreenProfile.fiveInch
             canvas.ctx.saveGState()
             defer { canvas.ctx.restoreGState() }
             if let wallpaper = canvas.wallpaper {
@@ -35,18 +34,20 @@ final class NinebotThemeRenderer {
                                            height: canvas.size.height - headerHeight))
             }
             let target = NinebotThemeGraphics(ctx: canvas.ctx, colorSpace: colorSpace, fontProvider: self,
-                                              showsWallpaper: canvas.wallpaper != nil, theme: theme, style: canvas.themeStyle)
+                                              showsWallpaper: canvas.wallpaper != nil, theme: theme,
+                                              style: canvas.themeStyle, screen: screen, navigation: drawNavigation,
+                                              nosGlowIntensity: snapshot.nosGlowIntensity)
             switch theme {
-            case .sport: drawCyberSportTheme(canvas: target, powerFX: powerFX, s: s)
-            case .trackpro: drawTrackProTheme(canvas: target, powerFX: powerFX, s: s)
-            case .daylight: drawDaylightCleanTheme(canvas: target, powerFX: powerFX, s: s)
-            case .bmwSport: drawMotoSportTheme(canvas: target, powerFX: powerFX, s: s)
-            case .hyperdrive: drawHyperdriveTheme(canvas: target, powerFX: powerFX, s: s)
-            case .blade: drawBladeSportTheme(canvas: target, powerFX: powerFX, bladeFX: bladeFX, s: s)
-            case .kinetik: drawKinetikRaceTheme(canvas: target, powerFX: powerFX, kinetikFX: kinetikFX, s: s)
-            case .virtualCockpit: drawVirtualCockpitTheme(canvas: target, powerFX: cockpitPowerFX, cockpitFX: cockpitFX, s: s)
-            case .navHUD: drawNavHudTheme(canvas: target, powerFX: powerFX, navHudFX: navHudFX, s: s)
-            case .warpTunnel: drawWarpTunnelTheme(canvas: target, powerFX: powerFX, warpFX: warpFX, s: s)
+            case .sport: drawCyberSportTheme(canvas: target, powerFX: powerFX, reactiveFX: reactiveFX, s: s)
+            case .trackpro: drawTrackProTheme(canvas: target, powerFX: powerFX, reactiveFX: reactiveFX, s: s)
+            case .daylight: drawDaylightCleanTheme(canvas: target, powerFX: powerFX, reactiveFX: reactiveFX, s: s)
+            case .bmwSport: drawMotoSportTheme(canvas: target, powerFX: powerFX, reactiveFX: reactiveFX, s: s)
+            case .hyperdrive: drawHyperdriveTheme(canvas: target, powerFX: powerFX, reactiveFX: reactiveFX, s: s)
+            case .blade: drawBladeSportTheme(canvas: target, powerFX: powerFX, reactiveFX: reactiveFX, s: s)
+            case .kinetik: drawKinetikRaceTheme(canvas: target, powerFX: powerFX, reactiveFX: reactiveFX, s: s)
+            case .virtualCockpit: drawVirtualCockpitTheme(canvas: target, powerFX: cockpitPowerFX, reactiveFX: reactiveFX, s: s)
+            case .navHUD: drawNavHudTheme(canvas: target, powerFX: powerFX, reactiveFX: reactiveFX, s: s)
+            case .warpTunnel: drawWarpTunnelTheme(canvas: target, powerFX: powerFX, reactiveFX: reactiveFX, s: s)
             case .firefly: break
             }
         }
@@ -92,19 +93,49 @@ private final class NinebotThemeGraphics: NinebotThemeCanvas {
     private let showsWallpaper: Bool
     private let theme: DashboardTheme
     private let style: ThemeStyle
+    private let navigation: ((CGRect) -> Void)?
+    private let nosGlowIntensity: Double
+    let screen: DashScreenProfile
 
     init(ctx: CGContext, colorSpace: CGColorSpace, fontProvider: NinebotThemeRenderer,
-         showsWallpaper: Bool, theme: DashboardTheme, style: ThemeStyle) {
+         showsWallpaper: Bool, theme: DashboardTheme, style: ThemeStyle, screen: DashScreenProfile,
+         navigation: ((CGRect) -> Void)?, nosGlowIntensity: Double) {
         self.ctx = ctx
         self.colorSpace = colorSpace
         self.fontProvider = fontProvider
         self.showsWallpaper = showsWallpaper
         self.theme = theme
         self.style = style
+        self.screen = screen
+        self.navigation = navigation
+        self.nosGlowIntensity = nosGlowIntensity
+    }
+
+    func drawNOSBackdrop() {
+        DashCanvas.drawNOSAmbient(in: ctx, screen: screen, intensity: nosGlowIntensity,
+                                  light: theme == .daylight)
+    }
+
+    func drawNavigation(in rect: DashRect, alpha: Double) {
+        guard let navigation else { return }
+        let bounds = cgRect(rect)
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.clip(to: bounds)
+        if alpha >= 0.999 {
+            navigation(bounds)
+            return
+        }
+        ctx.setAlpha(CGFloat(alpha))
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        navigation(bounds)
+        ctx.endTransparencyLayer()
     }
 
     func save() { ctx.saveGState() }
     func restore() { ctx.restoreGState() }
+    func translate(dx: Double, dy: Double) { ctx.translateBy(x: dx, y: dy) }
+    func scale(sx: Double, sy: Double) { ctx.scaleBy(x: sx, y: sy) }
 
     func clipRect(rect: DashRect) {
         ctx.clip(to: cgRect(rect))
@@ -124,12 +155,11 @@ private final class NinebotThemeGraphics: NinebotThemeCanvas {
         ctx.clip()
     }
 
-    func clipOutNinebotKeepouts() {
+    func clipOutKeepouts() {
         let p = CGMutablePath()
-        p.addRect(CGRect(x: 0, y: 48,
-                         width: CGFloat(DashboardRenderer.width),
-                         height: CGFloat(DashboardRenderer.height) - 48))
-        p.addRect(cgRect(NINEBOT_RIGHT_BOX))
+        p.addRect(CGRect(x: 0, y: screen.topInset, width: screen.width,
+                         height: screen.height - screen.topInset - screen.bottomInset))
+        if let keepout = screen.floatingKeepout { p.addRect(cgRect(keepout)) }
         ctx.addPath(p)
         ctx.clip(using: .evenOdd)
     }
@@ -345,9 +375,9 @@ private final class NinebotThemeGraphics: NinebotThemeCanvas {
         kern: Double,
         horizontal: Bool
     ) {
-        // The original DashX cockpit uses the top-left speed position as its saved style key.
-        let slot = textStyle(x: x, y: y) ?? (theme == .virtualCockpit && x == 420 && y == 256
-            ? style.slots?["329,218"] : nil)
+        // The cockpit's gradient digits use the saved speed style when navigation moves the dial.
+        let speedStyle = theme == .virtualCockpit ? style.slots?["329,218"] : nil
+        let slot = textStyle(x: x, y: y) ?? speedStyle
         let x = x + Double(slot?.dx ?? 0)
         let y = y + Double(slot?.dy ?? 0)
         let colors = styleColor(slot).map { Array(repeating: $0, count: colors.count) } ?? colors

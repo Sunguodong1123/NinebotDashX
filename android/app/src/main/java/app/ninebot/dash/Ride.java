@@ -7,6 +7,12 @@ final class Ride {
     static final int GEN2_TRIP_DISTANCE = 0xb9;
     static final int GEN2_RUNNING_TIME = 0xba;
     static final int GEN2_READ_LENGTH = 2;
+    static final int NOS_REGISTER = 0x5e;
+    private static final long NOS_LIFETIME = 2500;
+    private static final long NOS_DECREASE_WINDOW = 1600;
+    private static final long NOS_POWER_WINDOW = 1250;
+    private static final long NOS_RELEASE_HOLD = 1250;
+    static final long GPS_SPEED_LIFETIME = 2500;
     private static final long GEN2_TRIP_LIFETIME = 9_000;
     double speed, peak, km, heading, altitude, g, peakPower, peakRegen;
     double power=Double.NaN, battery=Double.NaN, range=Double.NaN;
@@ -16,11 +22,15 @@ final class Ride {
     private double gen2DistanceKm;
     private long gen2RunningMillis;
     private long gen2DistanceAt = -1, gen2RunningAt = -1;
+    private int nosRemaining;
+    private long nosAt = -1, nosReleaseStartedAt = -1, nosReleaseUntil = -1;
     boolean moving, demo, authenticated;
     private boolean hybrid = true, wheelMoving, high;
     private long wheelAt = -1, lastFix = -1, aboveSince = -1, belowSince = -1;
     private long lastSpeedEvent = -1, previousExpiry = -1, historyAt = -1;
     private double phoneSpeed, wheelSpeed, previousSpeed;
+    private long phoneSpeedPredictionAt = -1, phoneSpeedPredictionFixAt = -1;
+    private double phoneSpeedPrediction;
     private Source source = Source.WAITING;
 
     private final AccelerationDisplayFilter accelerationDisplay = new AccelerationDisplayFilter();
@@ -83,7 +93,7 @@ final class Ride {
     }
     static final class TireReadings {
         static final int LENGTH=10;
-        static final long LIFETIME=60_000;
+        static final long LIFETIME=75_000;
         private static final TireReadings EXAMPLE=new TireReadings(2.4,2.6,25,30);
         static final TireReadings EMPTY=new TireReadings(Double.NaN,Double.NaN,Double.NaN,Double.NaN);
         final double frontPressure, rearPressure, frontTemperature, rearTemperature;
@@ -101,13 +111,26 @@ final class Ride {
         }
 
         static TireReadings decode(byte[] data) {
-            if(data==null||data.length!=LENGTH)return null;
+            if(data==null||data.length<LENGTH)return null;
             return new TireReadings(pressure(data[3]),pressure(data[2]),temperature(data[5]),temperature(data[4]));
+        }
+
+        // NinebotDash v1.6.0 TPMS display thresholds.
+        static int alertLevel(double pressureBar, double temperatureC) {
+            if ((Double.isFinite(pressureBar) && (pressureBar < 1.55 || pressureBar > 3.35))
+                    || (Double.isFinite(temperatureC) && temperatureC >= 62)) {
+                return 2;
+            }
+            if ((Double.isFinite(pressureBar) && (pressureBar < 1.85 || pressureBar > 3.10))
+                    || (Double.isFinite(temperatureC) && temperatureC >= 52)) {
+                return 1;
+            }
+            return 0;
         }
 
         private static double pressure(byte value) {
             int raw=value&255;
-            return raw==0?Double.NaN:raw*.02;
+            return raw==0?Double.NaN:raw/50.0;
         }
 
         private static double temperature(byte value) {
@@ -123,7 +146,7 @@ final class Ride {
             return Double.isFinite(temperature)?fmt("%.0f",temperature):"—";
         }
 
-        private boolean hasSample() {
+        boolean hasSample() {
             return Double.isFinite(frontPressure)||Double.isFinite(rearPressure)
                 ||Double.isFinite(frontTemperature)||Double.isFinite(rearTemperature);
         }
@@ -132,7 +155,7 @@ final class Ride {
         return stamp >= 0 && now >= stamp && now - stamp < lifetime;
     }
     private void selectSpeed(long now) {
-        boolean gps = fresh(now, gpsTime, 2500);
+        boolean gps = fresh(now, gpsTime, GPS_SPEED_LIFETIME);
         boolean wheel = hybrid && fresh(now, wheelAt, 1500);
         if (!wheel || !gps) {
             resetBand();
@@ -141,7 +164,7 @@ final class Ride {
             return;
         }
         if (lastFix != gpsTime) {
-            if (lastFix >= 0 && gpsTime - lastFix >= 2500) resetBand();
+            if (lastFix >= 0 && gpsTime - lastFix >= GPS_SPEED_LIFETIME) resetBand();
             lastFix = gpsTime;
             aboveSince = phoneSpeed >= 25 ? (aboveSince < 0 ? gpsTime : aboveSince) : -1;
             belowSince = phoneSpeed < 23 ? (belowSince < 0 ? gpsTime : belowSince) : -1;
@@ -159,6 +182,25 @@ final class Ride {
             source = Source.BLE;
         }
     }
+    synchronized void predictPhoneSpeed(double kph, long stamp, long referenceFix) {
+        if (referenceFix == gpsTime && Double.isFinite(kph) && kph >= 0 && kph <= 300
+                && stamp > phoneSpeedPredictionAt && fresh(stamp, referenceFix, GPS_SPEED_LIFETIME)) {
+            phoneSpeedPrediction = kph;
+            phoneSpeedPredictionAt = stamp;
+            phoneSpeedPredictionFixAt = referenceFix;
+        }
+    }
+    synchronized void clearPhoneSpeedPrediction() {
+        phoneSpeedPredictionAt = -1;
+        phoneSpeedPredictionFixAt = -1;
+    }
+    private double displayedSpeed(long now) {
+        if (phoneSpeedPredictionFixAt != gpsTime || !fresh(now, phoneSpeedPredictionAt, 250)) return speed;
+        if (source == Source.MIXED) {
+            return wheelSpeed + (phoneSpeedPrediction - wheelSpeed) * (phoneSpeed - 24);
+        }
+        return source == Source.GPS ? phoneSpeedPrediction : speed;
+    }
     private void recordSpeed(long now) {
         selectSpeed(now);
         if (segment >= 0 && now >= segment && now - lastBeat <= 3500 && source != Source.WAITING) {
@@ -170,7 +212,7 @@ final class Ride {
         }
         lastSpeedEvent = now;
         previousSpeed = speed;
-        previousExpiry = source == Source.GPS ? gpsTime + 2500 : wheelAt + 1500;
+        previousExpiry = source == Source.GPS ? gpsTime + GPS_SPEED_LIFETIME : wheelAt + 1500;
         if (source != Source.WAITING && (historyAt < 0 || now - historyAt >= 500)) {
             if (history.size() == 36) history.removeFirst();
             history.add(speed);
@@ -197,8 +239,9 @@ final class Ride {
     synchronized void gps(long sample, double kph, double course, double meters) {
         gps(sample, kph, course, meters, sample);
     }
-    synchronized void gps(long sample, double kph, double course, double meters, long now) {
-        if (!Double.isFinite(kph) || kph < 0 || kph > 300 || sample <= gpsTime || !fresh(now, sample, 2500)) return;
+    synchronized boolean gps(long sample, double kph, double course, double meters, long now) {
+        if (!Double.isFinite(kph) || kph < 0 || kph > 300 || sample <= gpsTime
+                || !fresh(now, sample, GPS_SPEED_LIFETIME)) return false;
         double gap = gpsTime < 0 ? 0 : (sample - gpsTime) / 1000.0;
         double previous = phoneSpeed;
         moving = moving && gap < 2.5 ? kph > 1.5 : kph >= 2.2;
@@ -209,6 +252,7 @@ final class Ride {
         heading = course;
         altitude = meters;
         recordSpeed(now);
+        return true;
     }
     synchronized void reading(int field,double value,long now) {
         switch(field){
@@ -224,7 +268,17 @@ final class Ride {
                 recordSpeed(now);
                 break;
             case 0xb5:battery=value;batteryAt=now;break;
-            case 0xbd:power=value;powerAt=now;peakPower=Math.max(peakPower,value);peakRegen=Math.max(peakRegen,-value);break;
+            case 0xbd:
+                if (value <= 0 || !Double.isFinite(value)) clearNosRelease();
+                if (!Double.isFinite(value)) {
+                    powerAt = -1;
+                    break;
+                }
+                power = value;
+                powerAt = now;
+                peakPower = Math.max(peakPower, value);
+                peakRegen = Math.max(peakRegen, -value);
+                break;
             case 0x25:case 0xaf:range=value;rangeAt=now;break;
         }
     }
@@ -252,7 +306,53 @@ final class Ride {
     synchronized void clearGen2Trip() {
         gen2DistanceAt = gen2RunningAt = -1;
     }
-    synchronized void clearVehicle(){clearWheel();clearTires();clearGen2Trip();authenticated=false;batteryAt=rangeAt=powerAt=-1;}
+    private boolean hasPositiveNosPower(long now) {
+        return power > 0 && fresh(now, powerAt, NOS_POWER_WINDOW);
+    }
+    synchronized boolean readNos(byte[] data, long now) {
+        if (!authenticated) return false;
+        int word = data != null && data.length == 2 ? (data[0] & 255) | ((data[1] & 255) << 8) : -1;
+        if (word < 256 || word > 356) {
+            clearNos();
+            return false;
+        }
+        int remaining = word - 256;
+        // The register reports remaining charge. A recent drop under drive power indicates release.
+        if (now <= nosAt || !fresh(now, nosAt, NOS_DECREASE_WINDOW)
+                || remaining > nosRemaining || !hasPositiveNosPower(now)) {
+            clearNosRelease();
+        } else if (remaining < nosRemaining) {
+            if (now >= nosReleaseUntil) nosReleaseStartedAt = now;
+            nosReleaseUntil = now + NOS_RELEASE_HOLD;
+        }
+        nosRemaining = remaining;
+        nosAt = now;
+        return true;
+    }
+    synchronized void clearNosRelease() {
+        nosReleaseStartedAt = nosReleaseUntil = -1;
+    }
+    synchronized void clearNos() {
+        nosAt = -1;
+        clearNosRelease();
+    }
+    synchronized Integer nosPercent(long now) {
+        return (authenticated || demo) && fresh(now, nosAt, NOS_LIFETIME) ? nosRemaining : null;
+    }
+    synchronized boolean nosReleasing(long now) {
+        return nosPercent(now) != null && nosReleaseStartedAt >= 0 && now >= nosReleaseStartedAt
+            && now < nosReleaseUntil && (demo || hasPositiveNosPower(now));
+    }
+    synchronized double nosGlowIntensity(long now) {
+        if (!nosReleasing(now)) return 0;
+        double phase = ((now - nosReleaseStartedAt) % 1020) / 1000.0;
+        return smooth(phase / .17) * (1 - smooth((phase - .21) / .49));
+    }
+    private static double smooth(double fraction) {
+        double x = Math.max(0, Math.min(1, fraction));
+        return x * x * (3 - 2 * x);
+    }
+    synchronized void clearVehicle(){clearWheel();clearTires();clearGen2Trip();clearNos();authenticated=false;batteryAt=rangeAt=powerAt=-1;}
     synchronized String speedSourceAt(long now) {
         selectSpeed(now);
         return source.label;
@@ -262,9 +362,10 @@ final class Ride {
         selectSpeed(now);
         Ride r=new Ride();
         r.limit=maximum;r.km=km;r.peak=peak;r.elapsed=elapsed+(segment<0?0:Math.max(0,now-segment));
-        r.gpsTime=fresh(now,gpsTime,2500)?gpsTime:-1;r.speed=speed;r.source=source;r.g=r.gpsTime<0?0:g;
+        r.gpsTime=fresh(now,gpsTime,GPS_SPEED_LIFETIME)?gpsTime:-1;r.speed=displayedSpeed(now);r.source=source;r.g=r.gpsTime<0?0:g;
         r.heading=heading;r.altitude=altitude;r.authenticated=authenticated;
         r.power=powerAt>=0&&now-powerAt<2500?power:Double.NaN;
+        r.powerAt=powerAt;
         r.battery=batteryAt>=0&&now-batteryAt<9000?battery:Double.NaN;
         r.range=rangeAt>=0&&now-rangeAt<9000?range:Double.NaN;
         r.tires=authenticated&&fresh(now,tiresAt,TireReadings.LIFETIME)?tires:null;
@@ -276,6 +377,12 @@ final class Ride {
             r.gen2RunningMillis = gen2RunningMillis;
             r.gen2RunningAt = gen2RunningAt;
         }
+        if (authenticated && fresh(now, nosAt, NOS_LIFETIME)) {
+            r.nosRemaining = nosRemaining;
+            r.nosAt = nosAt;
+            r.nosReleaseStartedAt = nosReleaseStartedAt;
+            r.nosReleaseUntil = nosReleaseUntil;
+        }
         r.peakPower=peakPower;r.peakRegen=peakRegen;r.history.addAll(history);return r;
     }
     Ride previewSnapshot(long now,int maximum,boolean allowTireExample){
@@ -284,19 +391,31 @@ final class Ride {
         return frame;
     }
     boolean showsTireExample(){return !demo&&tires==TireReadings.EXAMPLE;}
-    static Ride demo(long now,int max,AccelerationDisplayFilter display){
+    static Ride demo(long now,int max,AccelerationDisplayFilter display,long elapsedMillis){
         Ride r=new Ride();r.demo=true;r.limit=max;r.gpsTime=now;
         double t=now/1000.0;
+        long cycleMillis = Math.max(0, elapsedMillis) % 56_000;
         r.speed=Math.max(0,(.48+.48*Math.sin(t*.32))*max);r.peak=max*.96;
         r.elapsed=(long)((480+t%120)*1000);r.km=r.elapsed/3600000.0*max*.41;
         r.g=display.update(.33*Math.cos(t*.32),now);r.heading=(t*1.8)%360;r.altitude=32;
-        r.power=1100+2000*Math.sin(t*.49);r.peakPower=3100;r.peakRegen=900;r.battery=86;r.range=62.5;
+        r.power=1100+2000*Math.sin(cycleMillis*.00049);r.peakPower=3100;r.peakRegen=900;r.battery=86;r.range=62.5;
         r.tires=TireReadings.EXAMPLE;
+        long sinceRelease = cycleMillis - 2_000;
+        r.nosAt = now;
+        if (sinceRelease >= 0 && sinceRelease < 2_800) {
+            r.nosRemaining = 100 - (int)Math.round(58.0 * sinceRelease / 2_800);
+            r.nosReleaseStartedAt = now - sinceRelease;
+            r.nosReleaseUntil = r.nosReleaseStartedAt + 2_800;
+        } else {
+            r.nosRemaining = sinceRelease < 0 ? 100
+                : Math.min(100, 42 + (int)((sinceRelease - 2_800) * .0012));
+        }
         for(int i=35;i>=0;i--)r.history.add((.48+.48*Math.sin((t-i)*.32))*max);
         return r;
     }
     double[] history(){double[] values=new double[history.size()];int i=0;for(double v:history)values[i++]=v;return values;}
     double tripDistanceKm(){return gen2DistanceAt>=0?gen2DistanceKm:km;}
+    boolean usesVehicleTripDistance(){return gen2DistanceAt>=0;}
     double tripDurationSeconds(){return (gen2RunningAt>=0?gen2RunningMillis:elapsed)/1000.0;}
     double avg(){return elapsed>0?km*3600000/elapsed:0;}
     double ref(){return Math.max(2000,Math.ceil(peakPower/500)*500);}

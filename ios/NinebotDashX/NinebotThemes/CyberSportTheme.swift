@@ -1,11 +1,10 @@
-// Adapted from zyfzsi/NinebotDash v1.5.2, commit 6f69fda.
+// Adapted from zyfzsi/NinebotDash v1.6.0, commit 4ed3b90.
 // Original source: https://github.com/zyfzsi/NinebotDash
 // SPDX-License-Identifier: GPL-3.0-only
 
 import Foundation
 
-// MARK: - Theme 1: Cyber Sport (Cross-Platform Theme Source)
-// Auto-synced to Android Kotlin via `Tools/sync_themes.py`.
+// MARK: - Theme 1: Cyber Sport 运动霓虹 (Spec v3.1 Reactive & Multi-Vehicle Source)
 
 struct CyberMetricRow: Equatable, Sendable {
     let label: String
@@ -13,51 +12,187 @@ struct CyberMetricRow: Equatable, Sendable {
     let color: DashColor
 }
 
-func drawCyberSportTheme(canvas: NinebotThemeCanvas, powerFX: PowerFXState, s: NinebotThemeTelemetry) {
-    let w = DASH_WIDTH
-    let h = DASH_HEIGHT
+private func makeCyberPalette() -> DashThemePalette {
+    return DashThemePalette(
+        isDark: true,
+        bgPrimary: rgba(5.0, 7.0, 13.0),
+        surfaceFill: rgba(12.0, 18.0, 32.0),
+        surfaceStroke: rgba(0.0, 210.0, 255.0, 0.28),
+        trackFill: rgba(255.0, 255.0, 255.0, 0.09),
+        textPrimary: rgba(248.0, 252.0, 255.0),
+        textSecondary: rgba(155.0, 186.0, 222.0),
+        textMuted: rgba(120.0, 148.0, 184.0),
+        accentPrimary: rgba(0.0, 224.0, 255.0),
+        accentSecondary: rgba(84.0, 160.0, 255.0),
+        accentWarn: rgba(255.0, 174.0, 62.0),
+        accentDanger: rgba(255.0, 64.0, 88.0),
+        accentRegen: rgba(36.0, 236.0, 172.0)
+    )
+}
 
-    // 1. Deep obsidian radial spotlight background
+func drawCyberSportTheme(
+    canvas: NinebotThemeCanvas,
+    powerFX: PowerFXState,
+    reactiveFX: ReactiveThemeState,
+    s: NinebotThemeTelemetry
+) {
+    let pal = makeCyberPalette()
+    let ctx = beginReactiveThemeFrame(
+        themeKey: "cyber",
+        canvas: canvas,
+        state: reactiveFX,
+        powerFX: powerFX,
+        s: s
+    )
+    let stage = resolveResponsiveStage(ctx: ctx, policy: UpperLayoutPolicy.swapUpperLeftWidget)
+    let m = ctx.metrics
+    let sp = ctx.screen
+
+    // Pure black outer canvas keeps all native keep-out zones strictly R+G+B == 0
+    canvas.fillRect(
+        rect: DashRect(x: 0.0, y: 0.0, width: sp.width, height: sp.height),
+        color: rgba(0.0, 0.0, 0.0)
+    )
+
+    canvas.save()
+    canvas.clipOutKeepouts()
+
+    let wr = stage.workRect
     canvas.fillLinearGradient(
-        rect: DashRect(x: 0.0, y: 0.0, width: w, height: h),
-        x1: w * 0.5, y1: 0.0, x2: w * 0.5, y2: h,
+        rect: wr,
+        x1: wr.midX, y1: wr.minY, x2: wr.midX, y2: wr.maxY,
         colors: [rgba(8.0, 12.0, 22.0), rgba(5.0, 7.0, 13.0)]
     )
-    let gx = 416.0
-    let gy = 276.0
+    canvas.drawNOSBackdrop()
+
+    let heroR = stage.upperHeroSlot.rect
+    let dialCx = heroR.midX
+    let dialCy = wr.minY + wr.height * 0.50
+
     canvas.drawRadialGlow(
-        cx: gx, cy: gy, radius: 250.0,
-        innerColor: rgba(0.0, 180.0, 255.0, 0.16),
+        cx: dialCx, cy: dialCy, radius: mPx(m, 236.0),
+        innerColor: rgba(0.0, 180.0, 255.0, 0.16 + 0.10 * ctx.fx.redlineGlow),
         outerColor: rgba(0.0, 180.0, 255.0, 0.0)
     )
 
-    // Subtle horizontal micro-grid accent
-    var gridY = 64.0
-    while gridY < h {
+    var gridY = wr.minY + mHy(m, 20.0)
+    let gridStep = dMax(16.0, mHy(m, 32.0))
+    while gridY < wr.maxY {
         canvas.drawLine(
-            x1: 0.0, y1: gridY, x2: w, y2: gridY,
-            color: rgba(120.0, 180.0, 255.0, 0.05),
+            x1: wr.minX, y1: gridY, x2: wr.maxX, y2: gridY,
+            color: rgba(120.0, 180.0, 255.0, 0.045),
             width: 1.0, cap: DashLineCap.butt
         )
-        gridY += 32.0
+        gridY += gridStep
     }
 
-    // 2. Top Status Bar (x: 0..848, y: 0..48): 100% CLEAR for Ninebot native overlays
-    canvas.fillRect(rect: DashRect(x: 0.0, y: 0.0, width: w, height: 48.0), color: rgba(9.0, 13.0, 22.0, 0.92))
-    canvas.drawLine(x1: 0.0, y1: 49.0, x2: 610.0, y2: 49.0, color: rgba(0.0, 220.0, 255.0, 0.22), width: 1.0)
+    // 1. Upper-Left (or mirrored Upper-Right): Navigation Viewport <-> Unified Power/G Neon Arc Card
+    drawNavViewportWidget(canvas: canvas, slot: stage.navSlot, slideOffsetX: stage.navSlideOffsetX)
+    if stage.upperAltSlot.isVisible {
+        let cardR = DashRect(
+            x: stage.upperAltSlot.rect.x + mWx(m, 8.0),
+            y: stage.upperAltSlot.rect.y + mHy(m, 10.0),
+            width: dMax(80.0, stage.upperAltSlot.rect.width - mWx(m, 12.0)),
+            height: dMax(60.0, stage.upperAltSlot.rect.height - mHy(m, 14.0))
+        )
+        drawCyberLoadArcCard(canvas: canvas, rect: cardR, alpha: stage.upperAltSlot.alpha, ctx: ctx, pal: pal)
+    }
 
-    drawSubTopStatusPill(canvas: canvas, rect: DashRect(x: 276.0, y: 60.0, width: 280.0, height: 28.0), s: s, darkStyle: true)
+    // 2. Center Neon Dual-Arc Speedometer + Mandatory Clock Crown + Nav-Active Load Portal
+    drawCyberCenterSpeedometer(
+        canvas: canvas,
+        cx: dialCx,
+        cy: dialCy,
+        heroRect: heroR,
+        navMix: stage.navMixEase,
+        ctx: ctx,
+        pal: pal
+    )
 
-    // 3. Center Speedometer Arc
-    let radius = 148.0
+    // 3. Lower-Left & Lower-Right Glass Cards (auto-contracted for bottom/corner keepouts)
+    let lowTopY = wr.minY + wr.height * 0.535
+    let lowH = dMax(72.0, wr.maxY - lowTopY - mHy(m, 10.0))
+    let cardW = dClamp(wr.width * 0.245, mWx(m, 168.0), mWx(m, 224.0))
+
+    let leftCard = DashRect(
+        x: stage.lowerLeftSlot.rect.minX + mWx(m, 2.0),
+        y: lowTopY,
+        width: dMin(cardW, stage.lowerLeftSlot.rect.width),
+        height: lowH
+    )
+    drawCyberVehicleTripCard(canvas: canvas, rect: leftCard, ctx: ctx, pal: pal)
+
+    let rightMaxX = stage.lowerRightSlot.rect.maxX - mWx(m, 2.0)
+    let rightCardW = dMin(cardW, dMax(110.0, rightMaxX - (dialCx + mPx(m, 136.0))))
+    if rightCardW >= mWx(m, 140.0) {
+        let rightCard = DashRect(
+            x: rightMaxX - rightCardW,
+            y: lowTopY,
+            width: rightCardW,
+            height: lowH
+        )
+        drawCyberStatsAndPriorityTireCard(canvas: canvas, rect: rightCard, ctx: ctx, pal: pal)
+    } else if hasPriorityTirePressure(ctx) {
+        // Bottom-right keepout active -> place compact frameless TPMS strip cleanly below center dial!
+        let tpW = mWx(m, 214.0)
+        let tpH = mHy(m, 24.0)
+        let tpRect = DashRect(x: dialCx - tpW * 0.5, y: wr.maxY - tpH - mHy(m, 6.0), width: tpW, height: tpH)
+        drawTirePressureWidget(canvas: canvas, rect: tpRect, ctx: ctx, pal: pal)
+    }
+
+    canvas.restore()
+}
+
+private func drawCyberCenterSpeedometer(
+    canvas: NinebotThemeCanvas,
+    cx: Double,
+    cy: Double,
+    heroRect: DashRect,
+    navMix: Double,
+    ctx: DashThemeContext,
+    pal: DashThemePalette
+) {
+    let m = ctx.metrics
+    let s = ctx.s
+    let maxR = dMin(heroRect.width * 0.43, mPx(m, 144.0))
+    let radius = dMax(mPx(m, 96.0), maxR)
     let startDeg = 145.0
     let sweepDeg = 250.0
-    let fraction = dClamp(s.speedKmh / dMax(1.0, s.maxScaleKmh), 0.0, 1.0)
+    let fraction = ctx.fx.speedFrac
+
+    // Top Mandatory Clock + Live Source Header (Spec v3.2: frameless cluster header, NO web pill border!)
+    let hdrSpanW = dMin(heroRect.width - mWx(m, 24.0), mWx(m, 224.0))
+    let hdrY = heroRect.minY + mHy(m, 22.0)
+    let hdrLeft = cx - hdrSpanW * 0.5
+    let hdrRight = cx + hdrSpanW * 0.5
+
+    let src = sourceIndicator(s: s, darkStyle: true)
+    canvas.fillCircle(cx: hdrLeft + mWx(m, 5.0), cy: hdrY, radius: mPx(m, 3.8), color: src.color)
+    canvas.drawText(
+        text: src.label,
+        x: hdrLeft + mWx(m, 15.0),
+        y: hdrY,
+        size: mSp(m, 12.5),
+        weight: DashFontWeight.bold,
+        color: pal.textSecondary,
+        align: DashTextAlign.left,
+        monoDigits: true
+    )
+    canvas.drawText(
+        text: s.formattedDuration,
+        x: hdrRight,
+        y: hdrY,
+        size: mSp(m, 15.5),
+        weight: DashFontWeight.heavy,
+        color: pal.textPrimary,
+        align: DashTextAlign.right,
+        monoDigits: true
+    )
 
     canvas.drawArc(
-        cx: gx, cy: gy, radius: radius + 15.0,
+        cx: cx, cy: cy, radius: radius + mPx(m, 14.0),
         startDeg: startDeg, endDeg: startDeg + sweepDeg,
-        color: rgba(0.0, 210.0, 255.0, 0.10), lineWidth: 2.0, cap: DashLineCap.round
+        color: rgba(0.0, 210.0, 255.0, 0.11), lineWidth: mLine(m, 2.0), cap: DashLineCap.round
     )
 
     let segments = 40
@@ -68,324 +203,386 @@ func drawCyberSportTheme(canvas: NinebotThemeCanvas, powerFX: PowerFXState, s: N
         let a1 = startDeg + toDouble(i + 1) * segSpan - gapDeg * 0.5
         let t = toDouble(i + 1) / toDouble(segments)
         let isLit = t <= fraction + 0.005 && s.speedKmh > 0.3
-
         let segColor = isLit ? speedZoneColor(t) : rgba(255.0, 255.0, 255.0, 0.08)
         if isLit {
             canvas.drawArc(
-                cx: gx, cy: gy, radius: radius,
+                cx: cx, cy: cy, radius: radius,
                 startDeg: a0, endDeg: a1,
-                color: withAlpha(segColor, 0.25), lineWidth: 24.0, cap: DashLineCap.butt
+                color: withAlpha(segColor, 0.24), lineWidth: mPx(m, 22.0), cap: DashLineCap.butt
             )
         }
         canvas.drawArc(
-            cx: gx, cy: gy, radius: radius,
+            cx: cx, cy: cy, radius: radius,
             startDeg: a0, endDeg: a1,
-            color: segColor, lineWidth: 15.0, cap: DashLineCap.butt
+            color: segColor, lineWidth: mPx(m, 14.0), cap: DashLineCap.butt
         )
     }
 
-    // Major & minor ticks + scale numbers
-    let maxScale = toInt(s.maxScaleKmh)
+    let maxScale = iMax(20, toInt(s.maxScaleKmh))
+    let stepV = maxScale > 100 ? 20 : 10
     var v = 0
     while v <= maxScale {
-        let t = toDouble(v) / toDouble(iMax(1, maxScale))
+        let t = toDouble(v) / toDouble(maxScale)
         let rad = (startDeg + t * sweepDeg) * DASH_PI / 180.0
-        let isMajor = (v % 10 == 0)
-        let rOuter = radius - 13.0
-        let rInner = radius - (isMajor ? 24.0 : 19.0)
+        let rOuter = radius - mPx(m, 12.0)
+        let rInner = radius - mPx(m, 22.0)
         let lit = toDouble(v) <= s.speedKmh + 0.5
         canvas.drawLine(
-            x1: gx + dCos(rad) * rOuter, y1: gy + dSin(rad) * rOuter,
-            x2: gx + dCos(rad) * rInner, y2: gy + dSin(rad) * rInner,
-            color: lit ? rgba(230.0, 248.0, 255.0, 0.9) : rgba(150.0, 175.0, 210.0, 0.35),
-            width: isMajor ? 2.2 : 1.2
+            x1: cx + dCos(rad) * rOuter, y1: cy + dSin(rad) * rOuter,
+            x2: cx + dCos(rad) * rInner, y2: cy + dSin(rad) * rInner,
+            color: lit ? rgba(230.0, 248.0, 255.0, 0.90) : rgba(150.0, 175.0, 210.0, 0.35),
+            width: mLine(m, 2.0)
         )
-        if isMajor {
-            let rLabel = radius - 39.0
+        if !m.isCompactScreen {
+            let rLabel = radius - mPx(m, 36.0)
             canvas.drawText(
                 text: "\(v)",
-                x: gx + dCos(rad) * rLabel, y: gy + dSin(rad) * rLabel,
-                size: 13.0, weight: DashFontWeight.semibold,
+                x: cx + dCos(rad) * rLabel, y: cy + dSin(rad) * rLabel,
+                size: mSp(m, 12.0), weight: DashFontWeight.semibold,
                 color: lit ? rgba(235.0, 248.0, 255.0, 0.95) : rgba(145.0, 168.0, 200.0, 0.55),
                 align: DashTextAlign.center, monoDigits: true
             )
         }
-        v += 5
+        v += stepV
     }
 
     if s.speedKmh > 0.2 {
         let tipRad = (startDeg + fraction * sweepDeg) * DASH_PI / 180.0
-        let tx = gx + dCos(tipRad) * radius
-        let ty = gy + dSin(tipRad) * radius
+        let tx = cx + dCos(tipRad) * radius
+        let ty = cy + dSin(tipRad) * radius
         let tipColor = speedZoneColor(fraction)
         canvas.drawRadialGlow(
-            cx: tx, cy: ty, radius: 18.0,
-            innerColor: withAlpha(tipColor, 0.7), outerColor: withAlpha(tipColor, 0.0)
+            cx: tx, cy: ty, radius: mPx(m, 16.0),
+            innerColor: withAlpha(tipColor, 0.72), outerColor: withAlpha(tipColor, 0.0)
         )
-        canvas.fillCircle(cx: tx, cy: ty, radius: 5.5, color: rgba(255.0, 255.0, 255.0))
+        canvas.fillCircle(cx: tx, cy: ty, radius: mPx(m, 5.0), color: rgba(255.0, 255.0, 255.0))
     }
 
-    // Giant speed readout
-    let speedInt = roundInt(s.speedKmh)
+    let speedInt = iMax(0, roundInt(s.speedKmh))
+    let spStr = "\(speedInt)"
+    let spSize = mSp(m, strLen(spStr) >= 3 ? 92.0 : 108.0)
     canvas.drawText(
-        text: "\(speedInt)", x: gx, y: gy - 6.0,
-        size: 112.0, weight: DashFontWeight.heavy, color: rgba(250.0, 253.0, 255.0),
+        text: spStr, x: cx, y: cy - mHy(m, 6.0),
+        size: spSize, weight: DashFontWeight.heavy, color: pal.textPrimary,
         align: DashTextAlign.center, monoDigits: true,
         glowColor: withAlpha(speedZoneColor(fraction), 0.35)
     )
     canvas.drawText(
-        text: "KM / H", x: gx, y: gy + 62.0,
-        size: 16.0, weight: DashFontWeight.bold, color: rgba(0.0, 225.0, 255.0, 0.92),
+        text: "KM / H", x: cx, y: cy + radius * 0.42,
+        size: mSp(m, 15.0), weight: DashFontWeight.bold, color: pal.accentPrimary,
         align: DashTextAlign.center
     )
 
-    drawGForceMiniBar(canvas: canvas, centerX: gx, y: gy + 104.0, width: 172.0, g: s.longitudinalG, dark: true)
-
-    // 4. Left Column Cards
-    let leftCard1 = DashRect(x: 18.0, y: 64.0, width: 204.0, height: 194.0)
-    canvas.drawGlassCard(rect: leftCard1)
-    drawCyberPowerCard(canvas: canvas, powerFX: powerFX, rect: leftCard1, s: s)
-
-    let leftCard2 = DashRect(x: 18.0, y: 274.0, width: 204.0, height: 190.0)
-    canvas.drawGlassCard(rect: leftCard2)
-    drawCyberTripCard(canvas: canvas, rect: leftCard2, s: s)
-
-    // 5. Bottom-Right Card
-    let bottomRightCard = DashRect(x: 616.0, y: 274.0, width: 216.0, height: 190.0)
-    canvas.drawGlassCard(rect: bottomRightCard)
-    drawCyberStatsSparklineCard(canvas: canvas, rect: bottomRightCard, s: s)
+    // When navigation occupies the upper-left card, smoothly mount the unified Power W <-> G readout in the dial's lower portal!
+    if navMix > 0.02 {
+        let portalSlot = SlotPlacement(
+            rect: DashRect(x: cx - mWx(m, 88.0), y: cy + radius * 0.56, width: mWx(m, 176.0), height: mHy(m, 66.0)),
+            alpha: navMix,
+            scale: 0.72
+        )
+        drawSharedLoadReadoutWidget(canvas: canvas, slot: portalSlot, ctx: ctx, pal: pal, skew: 0.0, showSubtitle: true)
+    }
+    drawNOSArc(canvas: canvas, ctx: ctx, cx: cx, cy: cy,
+               radius: radius + mPx(m, 18), start: startDeg, end: startDeg + sweepDeg,
+               labelX: cx, labelY: cy + radius + mHy(m, 30))
 }
 
-private func drawCyberPowerCard(canvas: NinebotThemeCanvas, powerFX: PowerFXState, rect: DashRect, s: NinebotThemeTelemetry) {
-    let r = computePowerReading(state: powerFX, s: s)
-    let accent = powerAccent(r, dark: true)
+private func drawCyberLoadArcCard(
+    canvas: NinebotThemeCanvas,
+    rect: DashRect,
+    alpha: Double,
+    ctx: DashThemeContext,
+    pal: DashThemePalette
+) {
+    let m = ctx.metrics
+    let pm = dClamp(ctx.fx.powerMix, 0.0, 1.0) * alpha
+    let gm = dClamp(1.0 - ctx.fx.powerMix, 0.0, 1.0) * alpha
+    let outF = dClamp(ctx.fx.loadOutFrac, 0.0, 1.0)
+    let regF = dClamp(ctx.fx.loadRegenFrac, 0.0, 1.0)
+    let isReg = regF > 0.02 && regF >= outF
+    let accent = isReg ? pal.accentRegen : mixColor(pal.accentPrimary, pal.accentDanger, dClamp((outF - 0.65) / 0.35, 0.0, 1.0))
 
-    if r.outputFrac > 0.6 {
-        let k = (r.outputFrac - 0.6) / 0.4
-        let borderPath = DashPath()
-        borderPath.addRoundedRect(rect, 16.0)
-        canvas.save()
-        canvas.setShadow(blur: 10.0 + 10.0 * k + 6.0 * r.flash, color: withAlpha(accent, 0.5 + 0.4 * k))
-        canvas.strokePath(path: borderPath, color: withAlpha(accent, 0.55 + 0.4 * k), lineWidth: 2.0)
-        canvas.restore()
-    }
-
-    canvas.drawText(
-        text: "电机功率", x: rect.minX + 16.0, y: rect.minY + 22.0,
-        size: 13.0, weight: DashFontWeight.bold, color: rgba(145.0, 178.0, 215.0), align: DashTextAlign.left
+    // Spec v3.2: Frameless cluster section — subtle top accent hairline instead of 4-sided glass card box!
+    canvas.drawLine(
+        x1: rect.minX + mWx(m, 8.0), y1: rect.minY + mHy(m, 4.0),
+        x2: rect.maxX - mWx(m, 8.0), y2: rect.minY + mHy(m, 4.0),
+        color: withAlpha(pal.accentPrimary, 0.26 * alpha), width: mLine(m, 1.5), cap: DashLineCap.round
     )
-    if r.level != PowerLevel.unavailable {
+
+    let headY = rect.minY + mHy(m, 20.0)
+    if pm > 0.02 {
         canvas.drawText(
-            text: r.level.en, x: rect.maxX - 14.0, y: rect.minY + 22.0,
-            size: 13.0, weight: DashFontWeight.heavy,
-            color: r.level == PowerLevel.idle ? rgba(145.0, 178.0, 215.0) : accent,
-            align: DashTextAlign.right,
-            glowColor: r.isOutput ? withAlpha(accent, 0.5 + 0.4 * r.flash) : nil
+            text: isReg ? "能量回收" : "电机功率",
+            x: rect.minX + mWx(m, 14.0), y: headY,
+            size: mSp(m, 13.0), weight: DashFontWeight.bold, color: withAlpha(pal.textSecondary, pm), align: DashTextAlign.left
+        )
+        canvas.drawText(
+            text: "\(roundInt(ctx.power.outputScale))W",
+            x: rect.maxX - mWx(m, 14.0), y: headY,
+            size: mSp(m, 12.0), weight: DashFontWeight.heavy,
+            color: withAlpha(pal.textMuted, pm),
+            align: DashTextAlign.right, monoDigits: true
+        )
+    }
+    if gm > 0.02 {
+        let g = ctx.s.longitudinalG
+        canvas.drawText(
+            text: g < -0.04 ? "制动负载" : "纵向G值",
+            x: rect.minX + mWx(m, 14.0), y: headY,
+            size: mSp(m, 13.0), weight: DashFontWeight.bold, color: withAlpha(pal.textSecondary, gm), align: DashTextAlign.left
+        )
+        canvas.drawText(
+            text: g < -0.04 ? "BRAKE" : "ACCEL",
+            x: rect.maxX - mWx(m, 14.0), y: headY,
+            size: mSp(m, 12.5), weight: DashFontWeight.heavy,
+            color: withAlpha(g < -0.04 ? pal.accentDanger : pal.accentPrimary, gm),
+            align: DashTextAlign.right
         )
     }
 
-    let arcCy = rect.minY + 110.0
-    drawPowerArc(
-        canvas: canvas, cx: rect.midX, cy: arcCy, radius: 60.0, lineWidth: 12.0,
-        startDeg: 150.0, regenSweep: 30.0, outputSweep: 210.0, segments: 21, reading: r, dark: true
-    )
+    // Unified 21-segment Load Arc (serves both Power W and Longitudinal G!)
+    let arcCy = rect.minY + rect.height * 0.56
+    let arcR = dMin(rect.width * 0.29, rect.height * 0.31)
+    let regenSweep = 34.0
+    let outSweep = 206.0
+    let segs = 21
+    let regenSegs = 4
+    let outSegs = segs - regenSegs
 
-    let parts = splitPowerValue(r.watts)
-    let valSize = (parts.value.count >= 4 ? 26.0 : 30.0) + 6.0 * r.outputFrac
-    canvas.drawText(
-        text: parts.value, x: rect.midX, y: arcCy - 2.0,
-        size: valSize, weight: DashFontWeight.heavy,
-        color: r.isRegen ? powerRegenColor(dark: true) : rgba(248.0, 252.0, 255.0),
-        align: DashTextAlign.center, monoDigits: true,
-        glowColor: r.isOutput ? withAlpha(accent, 0.30 + 0.55 * r.outputFrac) : nil
-    )
-    canvas.drawText(
-        text: r.isRegen ? "回收 \(parts.unit)" : parts.unit,
-        x: rect.midX, y: arcCy + 26.0,
-        size: 13.0, weight: DashFontWeight.heavy, color: accent, align: DashTextAlign.center
-    )
+    for i in 0..<regenSegs {
+        let t = toDouble(i + 1) / toDouble(regenSegs)
+        let a1 = 184.0 - toDouble(i) * (regenSweep / toDouble(regenSegs)) - 1.2
+        let a0 = 184.0 - toDouble(i + 1) * (regenSweep / toDouble(regenSegs)) + 1.2
+        let lit = regF >= t - 0.08 && regF > 0.02
+        let col = lit ? withAlpha(gm > pm ? pal.accentDanger : pal.accentRegen, alpha) : withAlpha(pal.trackFill, alpha)
+        canvas.drawArc(cx: rect.midX, cy: arcCy, radius: arcR, startDeg: a0, endDeg: a1, color: col, lineWidth: mPx(m, 10.5), cap: DashLineCap.butt)
+    }
+    for i in 0..<outSegs {
+        let t = toDouble(i + 1) / toDouble(outSegs)
+        let a0 = 186.0 + toDouble(i) * (outSweep / toDouble(outSegs)) + 1.2
+        let a1 = 186.0 + toDouble(i + 1) * (outSweep / toDouble(outSegs)) - 1.2
+        let lit = outF >= t - 0.04 && outF > 0.015
+        let hotCol = mixColor(pal.accentPrimary, mixColor(pal.accentWarn, pal.accentDanger, dClamp((t - 0.6) / 0.4, 0.0, 1.0)), dClamp((t - 0.35) / 0.65, 0.0, 1.0))
+        let col = lit ? withAlpha(hotCol, alpha) : withAlpha(pal.trackFill, alpha)
+        canvas.drawArc(cx: rect.midX, cy: arcCy, radius: arcR, startDeg: a0, endDeg: a1, color: col, lineWidth: mPx(m, 10.5), cap: DashLineCap.butt)
+    }
 
-    canvas.drawLine(
-        x1: rect.minX + 16.0, y1: rect.maxY - 34.0,
-        x2: rect.maxX - 16.0, y2: rect.maxY - 34.0,
-        color: rgba(255.0, 255.0, 255.0, 0.08), width: 1.2
-    )
-
-    let regenStr = s.peakRegenWatts < -10.0 ? formatPowerCompact(s.peakRegenWatts) : "--"
-    let peakStr = s.peakPowerWatts > 10.0 ? formatPowerCompact(s.peakPowerWatts) : "--"
-    canvas.drawText(
-        text: "峰值 \(peakStr)", x: rect.minX + 16.0, y: rect.maxY - 17.0,
-        size: 14.0, weight: DashFontWeight.heavy, color: rgba(255.0, 170.0, 70.0),
-        align: DashTextAlign.left, monoDigits: true
-    )
-    canvas.drawText(
-        text: "回收 \(regenStr)", x: rect.maxX - 16.0, y: rect.maxY - 17.0,
-        size: 11.5, weight: DashFontWeight.semibold, color: powerRegenColor(dark: true, alpha: 0.8),
-        align: DashTextAlign.right, monoDigits: true
-    )
+    if pm > 0.02 {
+        let w = ctx.s.vehiclePowerWatts ?? ctx.fx.lastValidPowerWatts
+        let parts = splitPowerValue(w, percentage: ctx.s.powerPercentDisplay, compact: false)
+        let wStr = parts.value
+        let valSz = mSp(m, strLen(wStr) >= 4 ? 26.0 : 30.0)
+        canvas.drawText(
+            text: wStr, x: rect.midX, y: arcCy - mHy(m, 2.0),
+            size: valSz, weight: DashFontWeight.heavy,
+            color: withAlpha(w < -20.0 ? pal.accentRegen : pal.textPrimary, pm),
+            align: DashTextAlign.center, monoDigits: true
+        )
+        canvas.drawText(
+            text: w < -20.0 ? "回收 \(parts.unit)" : parts.unit,
+            x: rect.midX, y: arcCy + mHy(m, 22.0),
+            size: mSp(m, 12.5), weight: DashFontWeight.heavy, color: withAlpha(accent, pm), align: DashTextAlign.center
+        )
+        let peakStr = ctx.s.peakPowerWatts > 10.0 ? "\(roundInt(ctx.s.peakPowerWatts))W" : "--"
+        canvas.drawText(
+            text: "峰值 \(peakStr)",
+            x: rect.midX, y: rect.maxY - mHy(m, 14.0),
+            size: mSp(m, 12.5), weight: DashFontWeight.bold, color: withAlpha(pal.accentWarn, pm),
+            align: DashTextAlign.center, monoDigits: true
+        )
+    }
+    if gm > 0.02 {
+        let g = ctx.s.longitudinalG
+        let gStr = dAbs(g) < 0.03 ? "0.00" : fmtSigned2(g)
+        canvas.drawText(
+            text: gStr, x: rect.midX, y: arcCy - mHy(m, 2.0),
+            size: mSp(m, 28.0), weight: DashFontWeight.heavy,
+            color: withAlpha(g < -0.04 ? pal.accentDanger : pal.textPrimary, gm),
+            align: DashTextAlign.center, monoDigits: true
+        )
+        canvas.drawText(
+            text: "G",
+            x: rect.midX, y: arcCy + mHy(m, 22.0),
+            size: mSp(m, 12.5), weight: DashFontWeight.heavy, color: withAlpha(pal.accentPrimary, gm), align: DashTextAlign.center
+        )
+        canvas.drawText(
+            text: "峰值 \(fmt2(ctx.fx.gPeak))G",
+            x: rect.midX, y: rect.maxY - mHy(m, 14.0),
+            size: mSp(m, 12.5), weight: DashFontWeight.bold, color: withAlpha(pal.textMuted, gm),
+            align: DashTextAlign.center, monoDigits: true
+        )
+    }
 }
 
-private func drawCyberTripCard(canvas: NinebotThemeCanvas, rect: DashRect, s: NinebotThemeTelemetry) {
-    canvas.drawText(
-        text: "本次骑行  TRIP", x: rect.minX + 16.0, y: rect.minY + 22.0,
-        size: 13.0, weight: DashFontWeight.bold, color: rgba(145.0, 178.0, 215.0), align: DashTextAlign.left
+private func drawCyberVehicleTripCard(
+    canvas: NinebotThemeCanvas,
+    rect: DashRect,
+    ctx: DashThemeContext,
+    pal: DashThemePalette
+) {
+    let m = ctx.metrics
+    let s = ctx.s
+    let bat = ctx.battery
+    // Spec v3.2: Frameless cluster section — subtle top accent hairline instead of 4-sided glass card box!
+    canvas.drawLine(
+        x1: rect.minX + mWx(m, 8.0), y1: rect.minY + mHy(m, 4.0),
+        x2: rect.maxX - mWx(m, 8.0), y2: rect.minY + mHy(m, 4.0),
+        color: withAlpha(pal.accentPrimary, 0.24), width: mLine(m, 1.5), cap: DashLineCap.round
     )
 
-    let bat = resolveBatteryPresentation(s: s)
+    let headY = rect.minY + mHy(m, 20.0)
+    canvas.drawText(
+        text: s.usesVehicleTripDistance ? "原车行程" : "本次骑行",
+        x: rect.minX + mWx(m, 14.0), y: headY,
+        size: mSp(m, 13.0), weight: DashFontWeight.bold, color: pal.textSecondary, align: DashTextAlign.left
+    )
+
     let batColor: DashColor
     if let p = bat.percent {
-        if p <= 20 {
-            batColor = rgba(255.0, 82.0, 92.0)
-        } else if p <= 40 {
-            batColor = rgba(255.0, 188.0, 62.0)
-        } else {
-            batColor = rgba(120.0, 225.0, 165.0)
-        }
+        batColor = p <= 20 ? pal.accentDanger : (p <= 40 ? pal.accentWarn : pal.accentRegen)
     } else {
-        batColor = rgba(125.0, 145.0, 175.0)
+        batColor = pal.textMuted
     }
     canvas.drawText(
-        text: bat.compactLabel, x: rect.maxX - 14.0, y: rect.minY + 22.0,
-        size: 11.5, weight: DashFontWeight.semibold, color: batColor,
+        text: bat.compactLabel,
+        x: rect.maxX - mWx(m, 14.0), y: headY,
+        size: mSp(m, 12.0), weight: DashFontWeight.bold, color: batColor,
         align: DashTextAlign.right, monoDigits: true
     )
 
-    let thirdRow: CyberMetricRow
+    let rngOrHead = resolveMetricSlot(blePrimary: MetricKind.vehicleRange, gpsFallback: MetricKind.compassHeading, ctx: ctx, pal: pal)
+    let row2Val = rngOrHead.unit.isEmpty ? rngOrHead.value : "\(rngOrHead.value) \(rngOrHead.unit)"
+
+    let row3: CyberMetricRow
     if let vt = bat.voltageText {
-        thirdRow = CyberMetricRow(label: "电压", value: vt, color: rgba(0.0, 224.0, 255.0))
+        row3 = CyberMetricRow(label: "电压", value: vt, color: pal.accentPrimary)
     } else {
-        if let rng = s.vehicleRangeKm {
-            thirdRow = CyberMetricRow(label: "续航", value: "\(fmt1(rng)) km", color: rgba(120.0, 235.0, 175.0))
-        } else {
-            thirdRow = CyberMetricRow(label: "海拔", value: "\(s.altitudeText) m", color: rgba(160.0, 215.0, 255.0))
-        }
+        let deg = iMax(0, roundInt(s.headingDegrees)) % 360
+        row3 = CyberMetricRow(label: "航向", value: "\(s.compassLabel) \(deg)°", color: pal.textSecondary)
     }
 
     let rows: [CyberMetricRow] = [
-        CyberMetricRow(label: "里程", value: "\(fmt2(s.tripDistanceKm)) km", color: rgba(245.0, 250.0, 255.0)),
-        CyberMetricRow(label: "时长", value: s.formattedDuration, color: rgba(0.0, 230.0, 175.0)),
-        thirdRow
+        CyberMetricRow(label: "里程", value: "\(fmt1(s.tripDistanceKm)) km", color: pal.textPrimary),
+        CyberMetricRow(label: rngOrHead.label, value: row2Val, color: pal.accentRegen),
+        row3
     ]
+
+    let startY = rect.minY + rect.height * 0.36
+    let stepY = dMax(mHy(m, 26.0), (rect.height - (startY - rect.minY) - mHy(m, 12.0)) / 2.4)
     for idx in 0..<rows.count {
         let row = rows[idx]
-        let y = rect.minY + 62.0 + toDouble(idx) * 44.0
+        let y = startY + toDouble(idx) * stepY
         if idx > 0 {
             canvas.drawLine(
-                x1: rect.minX + 16.0, y1: y - 22.0,
-                x2: rect.maxX - 16.0, y2: y - 22.0,
+                x1: rect.minX + mWx(m, 14.0), y1: y - stepY * 0.5,
+                x2: rect.maxX - mWx(m, 14.0), y2: y - stepY * 0.5,
                 color: rgba(255.0, 255.0, 255.0, 0.07), width: 1.0
             )
         }
         canvas.drawText(
-            text: row.label, x: rect.minX + 16.0, y: y,
-            size: 14.0, weight: DashFontWeight.medium, color: rgba(145.0, 170.0, 200.0), align: DashTextAlign.left
+            text: row.label, x: rect.minX + mWx(m, 14.0), y: y,
+            size: mSp(m, 13.0), weight: DashFontWeight.bold, color: pal.textMuted, align: DashTextAlign.left
         )
         canvas.drawText(
-            text: row.value, x: rect.maxX - 16.0, y: y,
-            size: 21.0, weight: DashFontWeight.bold, color: row.color,
+            text: row.value, x: rect.maxX - mWx(m, 14.0), y: y,
+            size: mSp(m, 19.0), weight: DashFontWeight.heavy, color: row.color,
             align: DashTextAlign.right, monoDigits: true
         )
     }
 }
 
-private func drawCyberStatsSparklineCard(canvas: NinebotThemeCanvas, rect: DashRect, s: NinebotThemeTelemetry) {
+private func drawCyberStatsAndPriorityTireCard(
+    canvas: NinebotThemeCanvas,
+    rect: DashRect,
+    ctx: DashThemeContext,
+    pal: DashThemePalette
+) {
+    let m = ctx.metrics
+    let s = ctx.s
+    canvas.drawLine(
+        x1: rect.minX + mWx(m, 8.0), y1: rect.minY + mHy(m, 4.0),
+        x2: rect.maxX - mWx(m, 8.0), y2: rect.minY + mHy(m, 4.0),
+        color: withAlpha(pal.accentPrimary, 0.24), width: mLine(m, 1.5), cap: DashLineCap.round
+    )
+
+    let topLblY = rect.minY + mHy(m, 20.0)
+    let topValY = rect.minY + mHy(m, 44.0)
+
     canvas.drawText(
-        text: "极速 MAX", x: rect.minX + 14.0, y: rect.minY + 18.0,
-        size: 11.0, weight: DashFontWeight.bold, color: rgba(145.0, 170.0, 200.0), align: DashTextAlign.left
+        text: "极速", x: rect.minX + mWx(m, 10.0), y: topLblY,
+        size: mSp(m, 11.5), weight: DashFontWeight.bold, color: pal.textMuted, align: DashTextAlign.left
     )
     canvas.drawText(
-        text: fmt1(s.maxSpeedKmh), x: rect.minX + 14.0, y: rect.minY + 42.0,
-        size: 24.0, weight: DashFontWeight.heavy, color: rgba(255.0, 168.0, 60.0),
+        text: fmt1(s.maxSpeedKmh), x: rect.minX + mWx(m, 10.0), y: topValY,
+        size: mSp(m, 22.0), weight: DashFontWeight.heavy, color: pal.accentWarn,
         align: DashTextAlign.left, monoDigits: true
     )
 
     canvas.drawLine(
-        x1: rect.midX, y1: rect.minY + 14.0,
-        x2: rect.midX, y2: rect.minY + 54.0,
-        color: rgba(255.0, 255.0, 255.0, 0.10), width: 1.0
+        x1: rect.midX, y1: rect.minY + mHy(m, 16.0),
+        x2: rect.midX, y2: rect.minY + mHy(m, 54.0),
+        color: rgba(255.0, 255.0, 255.0, 0.10), width: mLine(m, 1.4)
     )
 
     canvas.drawText(
-        text: "均速 AVG", x: rect.midX + 12.0, y: rect.minY + 18.0,
-        size: 11.0, weight: DashFontWeight.bold, color: rgba(145.0, 170.0, 200.0), align: DashTextAlign.left
+        text: "均速", x: rect.midX + mWx(m, 12.0), y: topLblY,
+        size: mSp(m, 11.5), weight: DashFontWeight.bold, color: pal.textMuted, align: DashTextAlign.left
     )
     canvas.drawText(
-        text: fmt1(s.avgSpeedKmh), x: rect.midX + 12.0, y: rect.minY + 42.0,
-        size: 24.0, weight: DashFontWeight.heavy, color: rgba(0.0, 224.0, 255.0),
+        text: fmt1(s.avgSpeedKmh), x: rect.midX + mWx(m, 12.0), y: topValY,
+        size: mSp(m, 22.0), weight: DashFontWeight.heavy, color: pal.accentPrimary,
         align: DashTextAlign.left, monoDigits: true
     )
 
+    let divY = rect.minY + mHy(m, 64.0)
     canvas.drawLine(
-        x1: rect.minX + 14.0, y1: rect.minY + 64.0,
-        x2: rect.maxX - 14.0, y2: rect.minY + 64.0,
-        color: rgba(255.0, 255.0, 255.0, 0.08), width: 1.0
+        x1: rect.minX + mWx(m, 8.0), y1: divY,
+        x2: rect.maxX - mWx(m, 8.0), y2: divY,
+        color: rgba(255.0, 255.0, 255.0, 0.08), width: mLine(m, 1.4)
     )
 
-    let chartRect = DashRect(x: rect.minX + 14.0, y: rect.minY + 76.0, width: rect.width - 28.0, height: rect.height - 90.0)
-    let dashGrid = DashPath()
-    let gridFracs: [Double] = [0.0, 0.5, 1.0]
-    for frac in gridFracs {
-        let gy = chartRect.minY + chartRect.height * frac
-        dashGrid.moveTo(chartRect.minX, gy)
-        dashGrid.lineTo(chartRect.maxX, gy)
-    }
-    canvas.strokePath(
-        path: dashGrid, color: rgba(255.0, 255.0, 255.0, 0.10),
-        lineWidth: 1.0, cap: DashLineCap.butt, join: DashLineJoin.miter, dash: [4.0, 4.0]
+    let lowerZone = DashRect(
+        x: rect.minX + mWx(m, 8.0),
+        y: divY + mHy(m, 8.0),
+        width: rect.width - mWx(m, 16.0),
+        height: dMax(24.0, rect.maxY - divY - mHy(m, 12.0))
     )
 
-    let samples: [Double] = s.speedHistory.isEmpty ? [0.0, s.speedKmh] : s.speedHistory
-    let peak = dMax(s.maxScaleKmh, listMaxDouble(samples, 60.0) * 1.1)
-    let count = iMax(2, samples.count)
-
-    var points: [DashPoint] = []
-    for idx in 0..<samples.count {
-        let px = chartRect.minX + chartRect.width * toDouble(idx) / toDouble(count - 1)
-        let norm = dClamp(samples[idx] / peak, 0.0, 1.0)
-        let py = chartRect.maxY - norm * chartRect.height
-        points.append(DashPoint(x: px, y: py))
-    }
-
-    if points.count >= 2 {
-        let fillPath = DashPath()
-        fillPath.moveTo(points[0].x, chartRect.maxY)
-        for pt in points {
-            fillPath.lineTo(pt.x, pt.y)
-        }
-        let lastPt = points[points.count - 1]
-        fillPath.lineTo(lastPt.x, chartRect.maxY)
-        fillPath.close()
-
-        canvas.save()
-        canvas.clipPath(path: fillPath, evenOdd: false)
-        canvas.fillLinearGradient(
-            rect: chartRect,
-            x1: chartRect.midX, y1: chartRect.minY,
-            x2: chartRect.midX, y2: chartRect.maxY,
-            colors: [rgba(0.0, 220.0, 255.0, 0.36), rgba(0.0, 120.0, 255.0, 0.02)]
+    // Priority Display Rule (Spec v3.2): Compact frameless Tire Pressure & Temperature
+    if hasPriorityTirePressure(ctx) {
+        let tpH = dMin(mHy(m, 40.0), lowerZone.height)
+        let tpRect = DashRect(
+            x: lowerZone.x,
+            y: lowerZone.midY - tpH * 0.5,
+            width: lowerZone.width,
+            height: tpH
         )
-        canvas.restore()
-
-        let linePath = DashPath()
-        linePath.moveTo(points[0].x, points[0].y)
-        for idx in 1..<points.count {
-            linePath.lineTo(points[idx].x, points[idx].y)
-        }
-        canvas.strokePath(
-            path: linePath, color: rgba(0.0, 228.0, 255.0, 0.95),
-            lineWidth: 2.6, cap: DashLineCap.round, join: DashLineJoin.round, dash: nil
+        drawTirePressureWidget(canvas: canvas, rect: tpRect, ctx: ctx, pal: pal)
+    } else {
+        let hist = s.speedHistory
+        let count = hist.count
+        let maxS = dMax(40.0, s.maxScaleKmh)
+        let chartBot = lowerZone.maxY - mHy(m, 4.0)
+        let chartTop = lowerZone.minY + mHy(m, 16.0)
+        let chartH = dMax(16.0, chartBot - chartTop)
+        canvas.drawText(
+            text: "速度趋势",
+            x: lowerZone.minX + mWx(m, 2.0), y: lowerZone.minY + mHy(m, 8.0),
+            size: mSp(m, 11.0), weight: DashFontWeight.bold, color: pal.textMuted, align: DashTextAlign.left
         )
-        canvas.fillCircle(cx: lastPt.x, cy: lastPt.y, radius: 4.5, color: rgba(255.0, 255.0, 255.0))
+        if count >= 2 {
+            let spark = DashPath()
+            for idx in 0..<count {
+                let u = toDouble(idx) / toDouble(count - 1)
+                let x = lowerZone.x + lowerZone.width * u
+                let y = chartBot - chartH * dClamp(hist[idx] / maxS, 0.0, 1.0)
+                if idx == 0 {
+                    spark.moveTo(x, y)
+                } else {
+                    spark.lineTo(x, y)
+                }
+            }
+            canvas.strokePath(path: spark, color: pal.accentPrimary, lineWidth: mLine(m, 2.2), cap: DashLineCap.round, join: DashLineJoin.round, dash: nil)
+        }
     }
-
-    canvas.drawText(
-        text: fmt0(peak), x: chartRect.maxX, y: chartRect.minY + 9.0,
-        size: 10.5, weight: DashFontWeight.semibold, color: rgba(140.0, 165.0, 195.0, 0.7),
-        align: DashTextAlign.right, monoDigits: true
-    )
-    canvas.drawText(
-        text: "0", x: chartRect.maxX, y: chartRect.maxY - 8.0,
-        size: 10.5, weight: DashFontWeight.semibold, color: rgba(140.0, 165.0, 195.0, 0.7),
-        align: DashTextAlign.right, monoDigits: true
-    )
 }

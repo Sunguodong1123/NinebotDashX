@@ -1,140 +1,204 @@
-// Adapted from zyfzsi/NinebotDash v1.5.2, commit 6f69fda.
+// Adapted from zyfzsi/NinebotDash v1.6.0, commit 4ed3b90.
 // Original source: https://github.com/zyfzsi/NinebotDash
 // SPDX-License-Identifier: GPL-3.0-only
 
 import Foundation
 
-// MARK: - Theme 3: Daylight Clean (Cross-Platform Theme Source)
-// Auto-synced to Android Kotlin via `Tools/sync_themes.py`.
+// MARK: - Theme 3: Daylight Clean 极简高亮 (Spec v3.1 Reactive & Multi-Vehicle Source)
 
-func drawDaylightCleanTheme(canvas: NinebotThemeCanvas, powerFX: PowerFXState, s: NinebotThemeTelemetry) {
-    let w = DASH_WIDTH
-    let h = DASH_HEIGHT
+private func makeDaylightPalette() -> DashThemePalette {
+    return DashThemePalette(
+        isDark: false,
+        bgPrimary: rgba(242.0, 245.0, 250.0),
+        surfaceFill: rgba(255.0, 255.0, 255.0),
+        surfaceStroke: rgba(212.0, 220.0, 234.0),
+        trackFill: rgba(226.0, 233.0, 244.0),
+        textPrimary: rgba(12.0, 18.0, 30.0),
+        textSecondary: rgba(62.0, 76.0, 98.0),
+        textMuted: rgba(112.0, 126.0, 148.0),
+        accentPrimary: rgba(0.0, 102.0, 255.0),
+        accentSecondary: rgba(14.0, 152.0, 92.0),
+        accentWarn: rgba(228.0, 108.0, 12.0),
+        accentDanger: rgba(220.0, 38.0, 48.0),
+        accentRegen: rgba(12.0, 150.0, 90.0)
+    )
+}
 
-    canvas.fillRect(rect: DashRect(x: 0.0, y: 0.0, width: w, height: h), color: rgba(244.0, 246.0, 250.0))
-
-    // Clean white top strip (x: 0..848, y: 0..48): 100% CLEAR
-    canvas.fillRect(rect: DashRect(x: 0.0, y: 0.0, width: w, height: 48.0), color: rgba(255.0, 255.0, 255.0))
-    canvas.drawLine(x1: 0.0, y1: 49.0, x2: 610.0, y2: 49.0, color: rgba(210.0, 218.0, 230.0), width: 1.5)
-
-    // Left Cards
-    let l1 = DashRect(x: 20.0, y: 62.0, width: 196.0, height: 157.0)
-    drawDayMetricCard(canvas: canvas, rect: l1, title: "本次里程", value: fmt2(s.tripDistanceKm), unit: "km", accent: rgba(0.0, 102.0, 255.0))
-    let l2 = DashRect(x: 20.0, y: 233.0, width: 196.0, height: 157.0)
-    drawDayMetricCard(canvas: canvas, rect: l2, title: s.rideDurationLabel, value: s.formattedDuration, unit: s.tripDurationSec >= 3600.0 ? "h:min:sec" : "min:sec", accent: rgba(16.0, 160.0, 95.0))
-
-    // Center Speed Hero
-    let centerCard = DashRect(x: 230.0, y: 62.0, width: 368.0, height: 328.0)
-    canvas.drawSolidCard(rect: centerCard, fill: rgba(255.0, 255.0, 255.0), stroke: rgba(215.0, 222.0, 235.0), radius: 22.0)
-
-    drawSubTopStatusPill(
+func drawDaylightCleanTheme(
+    canvas: NinebotThemeCanvas,
+    powerFX: PowerFXState,
+    reactiveFX: ReactiveThemeState,
+    s: NinebotThemeTelemetry
+) {
+    let pal = makeDaylightPalette()
+    let ctx = beginReactiveThemeFrame(
+        themeKey: "daylight",
         canvas: canvas,
-        rect: DashRect(x: centerCard.minX + 54.0, y: centerCard.minY + 14.0, width: centerCard.width - 108.0, height: 26.0),
-        s: s, darkStyle: false
+        state: reactiveFX,
+        powerFX: powerFX,
+        s: s
+    )
+    let stage = resolveResponsiveStage(ctx: ctx, policy: UpperLayoutPolicy.swapUpperLeftWidget)
+    let m = ctx.metrics
+    let sp = ctx.screen
+
+    // Clean full-screen daylight backdrop (keepouts remain unpolluted flat backdrop)
+    canvas.fillRect(
+        rect: DashRect(x: 0.0, y: 0.0, width: sp.width, height: sp.height),
+        color: pal.bgPrimary
     )
 
-    let speedInt = roundInt(s.speedKmh)
-    let speedAccent = s.speedKmh >= 60.0 ? rgba(225.0, 45.0, 55.0) : rgba(0.0, 102.0, 255.0)
+    canvas.save()
+    canvas.clipOutKeepouts()
+    canvas.drawNOSBackdrop()
+
+    let wr = stage.workRect
+    let bottomH = mHy(m, 64.0)
+    let bottomTopY = wr.maxY - bottomH - mHy(m, 8.0)
+    let upperContentBotY = bottomTopY - mHy(m, 12.0)
+    let topPadY = wr.minY + mHy(m, 10.0)
+    let colGap = mWx(m, 12.0)
+
+    // 1. Left / Mirrored Wing: Navigation Viewport Card <-> Stacked White Bento Cards (Trip + Clock)
+    drawNavViewportWidget(canvas: canvas, slot: stage.navSlot, slideOffsetX: stage.navSlideOffsetX)
+
+    if stage.upperAltSlot.isVisible {
+        let altA = stage.upperAltSlot.alpha
+        let wingX = stage.upperAltSlot.rect.x + mWx(m, 6.0)
+        let wingW = dMax(80.0, stage.upperAltSlot.rect.width - mWx(m, 10.0))
+        let totalSpanH = dMax(100.0, upperContentBotY - topPadY)
+        let halfH = (totalSpanH - mHy(m, 12.0)) * 0.5
+
+        let c1 = DashRect(x: wingX, y: topPadY, width: wingW, height: halfH)
+        drawDayMetricCard(
+            canvas: canvas, rect: c1, m: m, alpha: altA,
+            title: s.usesVehicleTripDistance ? "原车里程" : "本次里程",
+            value: fmt1(s.tripDistanceKm),
+            unit: "km",
+            accent: pal.accentPrimary,
+            pal: pal
+        )
+
+        let c2 = DashRect(x: wingX, y: topPadY + halfH + mHy(m, 12.0), width: wingW, height: halfH)
+        let rngOrHead = resolveMetricSlot(blePrimary: MetricKind.vehicleRange, gpsFallback: MetricKind.compassHeading, ctx: ctx, pal: pal)
+        drawDayMetricCard(
+            canvas: canvas, rect: c2, m: m, alpha: altA,
+            title: rngOrHead.label,
+            value: rngOrHead.value,
+            unit: rngOrHead.unit.isEmpty ? "实时航向" : rngOrHead.unit,
+            accent: pal.accentSecondary,
+            pal: pal
+        )
+    }
+
+    // 2. Center High-Contrast Frameless Speed Hero Cluster (Spec v3.2: NO web card borders or pills!)
+    let heroSlotR = stage.upperHeroSlot.rect
+    let centerCard = DashRect(
+        x: heroSlotR.minX + mWx(m, 4.0),
+        y: topPadY,
+        width: dMax(120.0, heroSlotR.width - mWx(m, 8.0)),
+        height: dMax(110.0, upperContentBotY - topPadY)
+    )
+    let daylightRule = rgba(15.0, 28.0, 52.0, 0.10)
+    if stage.upperAltSlot.isVisible && stage.upperAltSlot.rect.maxX <= centerCard.minX + mWx(m, 8.0) {
+        canvas.drawLine(
+            x1: centerCard.minX - colGap * 0.5, y1: topPadY + mHy(m, 10.0),
+            x2: centerCard.minX - colGap * 0.5, y2: upperContentBotY - mHy(m, 10.0),
+            color: daylightRule, width: mLine(m, 1.4)
+        )
+    }
+
+    // Top Source + Mandatory Clock Frameless Header
+    let hdrSpan = dMin(centerCard.width - mWx(m, 32.0), mWx(m, 232.0))
+    let hdrLeft = centerCard.midX - hdrSpan * 0.5
+    let hdrRight = centerCard.midX + hdrSpan * 0.5
+    let hdrY = centerCard.minY + mHy(m, 22.0)
+    drawNOSTrack(canvas: canvas, ctx: ctx,
+                 x1: centerCard.midX - mWx(m, 27), y1: hdrY + mHy(m, 11),
+                 x2: centerCard.midX + mWx(m, 27), y2: hdrY + mHy(m, 11),
+                 labelX: centerCard.midX, labelY: hdrY, light: true)
+    let src = sourceIndicator(s: s, darkStyle: false)
+    canvas.fillCircle(cx: hdrLeft + mWx(m, 6.0), cy: hdrY, radius: mPx(m, 4.0), color: src.color)
     canvas.drawText(
-        text: "\(speedInt)", x: centerCard.midX, y: centerCard.minY + 144.0,
-        size: 162.0, weight: DashFontWeight.heavy, color: rgba(12.0, 18.0, 30.0),
+        text: src.label, x: hdrLeft + mWx(m, 16.0), y: hdrY,
+        size: mSp(m, 12.5), weight: DashFontWeight.bold, color: pal.textSecondary, align: DashTextAlign.left, monoDigits: true
+    )
+    canvas.drawText(
+        text: s.formattedDuration, x: hdrRight, y: hdrY,
+        size: mSp(m, 15.0), weight: DashFontWeight.heavy, color: pal.textPrimary, align: DashTextAlign.right, monoDigits: true
+    )
+
+    let speedInt = iMax(0, roundInt(s.speedKmh))
+    let spStr = "\(speedInt)"
+    let speedAccent = s.speedKmh >= s.maxScaleKmh * 0.75 ? pal.accentDanger : pal.accentPrimary
+    let heroSpSz = mSp(m, strLen(spStr) >= 3 ? 126.0 : 154.0)
+    canvas.drawText(
+        text: spStr, x: centerCard.midX, y: centerCard.minY + centerCard.height * 0.45,
+        size: heroSpSz, weight: DashFontWeight.heavy, color: pal.textPrimary,
         align: DashTextAlign.center, monoDigits: true
     )
     canvas.drawText(
-        text: "KM/H", x: centerCard.midX, y: centerCard.minY + 240.0,
-        size: 22.0, weight: DashFontWeight.heavy, color: speedAccent, align: DashTextAlign.center
+        text: "KM/H", x: centerCard.midX, y: centerCard.minY + centerCard.height * 0.72,
+        size: mSp(m, 20.0), weight: DashFontWeight.heavy, color: speedAccent, align: DashTextAlign.center
     )
 
-    let progRect = DashRect(x: centerCard.minX + 26.0, y: centerCard.maxY - 52.0, width: centerCard.width - 52.0, height: 18.0)
-    canvas.drawPill(rect: progRect, fill: rgba(230.0, 236.0, 245.0), stroke: rgba(205.0, 214.0, 228.0), radius: 9.0)
-    let fillFrac = dClamp(s.speedKmh / dMax(1.0, s.maxScaleKmh), 0.0, 1.0)
+    let progRect = DashRect(
+        x: centerCard.minX + mWx(m, 24.0),
+        y: centerCard.maxY - mHy(m, 48.0),
+        width: dMax(60.0, centerCard.width - mWx(m, 48.0)),
+        height: mHy(m, 14.0)
+    )
+    canvas.drawPill(rect: progRect, fill: pal.trackFill, stroke: pal.trackFill, radius: progRect.height * 0.5)
+    let fillFrac = ctx.fx.speedFrac
     if fillFrac > 0.01 {
-        let litRect = DashRect(x: progRect.minX, y: progRect.minY, width: dMax(18.0, progRect.width * fillFrac), height: progRect.height)
-        canvas.drawPill(rect: litRect, fill: speedAccent, stroke: speedAccent, radius: 9.0)
+        let litW = dMax(progRect.height, progRect.width * fillFrac)
+        let litRect = DashRect(x: progRect.minX, y: progRect.minY, width: litW, height: progRect.height)
+        canvas.drawPill(rect: litRect, fill: speedAccent, stroke: speedAccent, radius: progRect.height * 0.5)
     }
 
-    let maxS = toInt(s.maxScaleKmh)
+    let maxS = iMax(20, toInt(s.maxScaleKmh))
     let stepS = iMax(10, maxS / 4)
     var v = 0
     while v <= maxS {
-        let fracTick = toDouble(v) / toDouble(iMax(1, maxS))
+        let fracTick = toDouble(v) / toDouble(maxS)
         let tx = progRect.minX + progRect.width * fracTick
         canvas.drawText(
-            text: "\(v)", x: tx, y: centerCard.maxY - 20.0,
-            size: 12.0, weight: DashFontWeight.bold, color: rgba(110.0, 125.0, 148.0),
+            text: "\(v)", x: tx, y: centerCard.maxY - mHy(m, 16.0),
+            size: mSp(m, 11.5), weight: DashFontWeight.bold, color: pal.textMuted,
             align: DashTextAlign.center, monoDigits: true
         )
         v += stepS
     }
 
-    // Bottom-Right Compact Dual-Stat Card
-    let brCard = DashRect(x: 614.0, y: 274.0, width: 214.0, height: 116.0)
-    canvas.drawSolidCard(rect: brCard, fill: rgba(255.0, 255.0, 255.0), stroke: rgba(215.0, 222.0, 235.0), radius: 18.0)
-
-    canvas.drawText(
-        text: "极速", x: brCard.minX + 16.0, y: brCard.minY + 22.0,
-        size: 14.0, weight: DashFontWeight.bold, color: rgba(75.0, 88.0, 108.0), align: DashTextAlign.left
-    )
-    canvas.drawText(
-        text: "\(fmt1(s.maxSpeedKmh)) km/h", x: brCard.maxX - 16.0, y: brCard.minY + 22.0,
-        size: 18.0, weight: DashFontWeight.heavy, color: rgba(235.0, 105.0, 15.0),
-        align: DashTextAlign.right, monoDigits: true
-    )
-
-    canvas.drawLine(
-        x1: brCard.minX + 16.0, y1: brCard.minY + 40.0,
-        x2: brCard.maxX - 16.0, y2: brCard.minY + 40.0,
-        color: rgba(225.0, 232.0, 242.0), width: 1.2
-    )
-
-    let dr = computePowerReading(state: powerFX, s: s)
-    let dAccent = powerAccent(dr, dark: false)
-    let dayLabel = dr.isOutput ? dr.level.tag : (dr.isRegen ? "回收" : "功率")
-    canvas.drawText(
-        text: dayLabel, x: brCard.minX + 16.0, y: brCard.minY + 62.0,
-        size: 15.0, weight: DashFontWeight.heavy,
-        color: dr.isOutput ? dAccent : rgba(75.0, 88.0, 108.0), align: DashTextAlign.left
-    )
-    let parts = splitPowerValue(dr.watts)
-    canvas.drawText(
-        text: parts.unit, x: brCard.maxX - 16.0, y: brCard.minY + 66.0,
-        size: 14.0, weight: DashFontWeight.heavy, color: dAccent, align: DashTextAlign.right
-    )
-    let unitOffset = parts.unit == "kW" ? 24.0 : 16.0
-    canvas.drawText(
-        text: parts.value, x: brCard.maxX - 16.0 - unitOffset, y: brCard.minY + 62.0,
-        size: 26.0 + 6.0 * dr.outputFrac, weight: DashFontWeight.heavy,
-        color: dr.isRegen ? powerRegenColor(dark: false) : rgba(12.0, 18.0, 30.0),
-        align: DashTextAlign.right, monoDigits: true
-    )
-    drawPowerBar(
-        canvas: canvas,
-        rect: DashRect(x: brCard.minX + 16.0, y: brCard.minY + 82.0, width: brCard.width - 32.0, height: 20.0),
-        segments: 12, reading: dr, dark: false
-    )
-
-    // Bottom Full-Width Bar
-    let bottomCard = DashRect(x: 20.0, y: 404.0, width: w - 40.0, height: 60.0)
-    canvas.drawSolidCard(rect: bottomCard, fill: rgba(255.0, 255.0, 255.0), stroke: rgba(215.0, 222.0, 235.0), radius: 14.0)
-    let daySecondary: String
-    if let rng = s.vehicleRangeKm {
-        daySecondary = "续航 \(fmt1(rng)) km"
-    } else {
-        daySecondary = "海拔 \(s.altitudeText)m"
+    // 3. Lower-Right Unified Power W <-> Longitudinal G White Card (replaces separate G mini-bar!)
+    let rightFreeX0 = centerCard.maxX + colGap
+    let rightFreeX1 = stage.lowerRightSlot.rect.maxX - mWx(m, 6.0)
+    if rightFreeX1 - rightFreeX0 >= mWx(m, 146.0) {
+        let cardTop = dMax(topPadY, stage.midLoadSlot.rect.minY)
+        let brCard = DashRect(
+            x: rightFreeX0,
+            y: cardTop,
+            width: rightFreeX1 - rightFreeX0,
+            height: dMax(mHy(m, 96.0), upperContentBotY - cardTop)
+        )
+        drawDaylightUnifiedLoadCard(canvas: canvas, rect: brCard, ctx: ctx, pal: pal)
     }
-    canvas.drawText(
-        text: "均速 \(fmt1(s.avgSpeedKmh)) km/h  ·  \(daySecondary)",
-        x: bottomCard.minX + 20.0, y: bottomCard.midY,
-        size: 16.5, weight: DashFontWeight.bold, color: rgba(25.0, 35.0, 55.0),
-        align: DashTextAlign.left, monoDigits: true
-    )
-    drawGForceMiniBar(canvas: canvas, centerX: 480.0, y: bottomCard.midY, width: 178.0, g: s.longitudinalG, dark: false)
 
-    let bat = resolveBatteryPresentation(s: s)
+    // 4. Bottom High-Contrast Frameless Bar with Compact Priority TPMS!
+    let botLeft = stage.lowerLeftSlot.rect.minX + mWx(m, 6.0)
+    let botRight = stage.lowerRightSlot.rect.maxX - mWx(m, 6.0)
+    let bottomCard = DashRect(x: botLeft, y: bottomTopY, width: dMax(160.0, botRight - botLeft), height: bottomH)
+    canvas.drawLine(
+        x1: bottomCard.minX + mWx(m, 6.0), y1: bottomCard.minY + mHy(m, 4.0),
+        x2: bottomCard.maxX - mWx(m, 6.0), y2: bottomCard.minY + mHy(m, 4.0),
+        color: daylightRule, width: mLine(m, 1.5)
+    )
+
+    let bat = ctx.battery
     let batSummary: String
     if let vt = bat.voltageText {
         if bat.percent != nil {
-            batSummary = "\(vt)  \(bat.percentText)"
+            batSummary = "\(vt) · \(bat.compactLabel)"
         } else {
             batSummary = "电压 \(vt)"
         }
@@ -143,40 +207,178 @@ func drawDaylightCleanTheme(canvas: NinebotThemeCanvas, powerFX: PowerFXState, s
     }
     let batColor: DashColor
     if let p = bat.percent {
-        if p <= 20 {
-            batColor = rgba(220.0, 38.0, 48.0)
-        } else if p <= 40 {
-            batColor = rgba(215.0, 120.0, 10.0)
-        } else {
-            batColor = rgba(12.0, 145.0, 88.0)
-        }
+        batColor = p <= 20 ? pal.accentDanger : (p <= 40 ? pal.accentWarn : pal.accentSecondary)
     } else if bat.voltageText != nil {
-        batColor = rgba(0.0, 102.0, 230.0)
+        batColor = pal.accentPrimary
     } else {
-        batColor = rgba(120.0, 134.0, 155.0)
+        batColor = pal.textMuted
     }
+
     canvas.drawText(
-        text: batSummary, x: 414.0, y: 123.0,
-        size: 15.0, weight: DashFontWeight.heavy, color: batColor,
+        text: "均速 \(fmt1(s.avgSpeedKmh)) km/h",
+        x: bottomCard.minX + mWx(m, 18.0), y: bottomCard.midY,
+        size: mSp(m, 16.0), weight: DashFontWeight.bold, color: pal.textPrimary,
+        align: DashTextAlign.left, monoDigits: true
+    )
+
+    if hasPriorityTirePressure(ctx) {
+        let tpW = dMin(mWx(m, 218.0), bottomCard.width * 0.42)
+        let tpH = mHy(m, 24.0)
+        let tpRect = DashRect(
+            x: bottomCard.midX - tpW * 0.48,
+            y: bottomCard.midY - tpH * 0.5 + mHy(m, 2.0),
+            width: tpW,
+            height: tpH
+        )
+        drawTirePressureWidget(canvas: canvas, rect: tpRect, ctx: ctx, pal: pal)
+    } else {
+        canvas.drawText(
+            text: "极速 \(fmt1(s.maxSpeedKmh)) km/h",
+            x: bottomCard.midX, y: bottomCard.midY,
+            size: mSp(m, 16.0), weight: DashFontWeight.bold, color: pal.accentWarn,
+            align: DashTextAlign.center, monoDigits: true
+        )
+    }
+
+    canvas.drawText(
+        text: batSummary,
+        x: bottomCard.maxX - mWx(m, 18.0), y: bottomCard.midY,
+        size: mSp(m, 16.0), weight: DashFontWeight.heavy, color: batColor,
+        align: DashTextAlign.right, monoDigits: true
+    )
+
+    canvas.restore()
+}
+
+private func drawDayMetricCard(
+    canvas: NinebotThemeCanvas,
+    rect: DashRect,
+    m: DashScaleMetrics,
+    alpha: Double,
+    title: String,
+    value: String,
+    unit: String,
+    accent: DashColor,
+    pal: DashThemePalette
+) {
+    canvas.drawPill(
+        rect: DashRect(x: rect.minX + mWx(m, 8.0), y: rect.minY + mHy(m, 14.0), width: mWx(m, 4.5), height: mHy(m, 18.0)),
+        fill: withAlpha(accent, alpha), stroke: withAlpha(accent, alpha), radius: mPx(m, 2.2)
+    )
+    canvas.drawText(
+        text: title, x: rect.minX + mWx(m, 20.0), y: rect.minY + mHy(m, 23.0),
+        size: mSp(m, 14.5), weight: DashFontWeight.bold, color: withAlpha(pal.textSecondary, alpha), align: DashTextAlign.left
+    )
+    let vSz = mSp(m, strLen(value) >= 6 ? 28.0 : 36.0)
+    canvas.drawText(
+        text: value, x: rect.midX, y: rect.minY + rect.height * 0.56,
+        size: vSz, weight: DashFontWeight.heavy, color: withAlpha(pal.textPrimary, alpha),
         align: DashTextAlign.center, monoDigits: true
+    )
+    canvas.drawText(
+        text: unit, x: rect.midX, y: rect.maxY - mHy(m, 18.0),
+        size: mSp(m, 13.5), weight: DashFontWeight.bold, color: withAlpha(accent, alpha),
+        align: DashTextAlign.center, monoDigits: true
+    )
+    canvas.drawLine(
+        x1: rect.minX + mWx(m, 10.0), y1: rect.maxY,
+        x2: rect.maxX - mWx(m, 10.0), y2: rect.maxY,
+        color: rgba(15.0, 28.0, 52.0, 0.08 * alpha), width: mLine(m, 1.4)
     )
 }
 
-private func drawDayMetricCard(canvas: NinebotThemeCanvas, rect: DashRect, title: String, value: String, unit: String, accent: DashColor) {
-    canvas.drawSolidCard(rect: rect, fill: rgba(255.0, 255.0, 255.0), stroke: rgba(215.0, 222.0, 235.0), radius: 18.0)
-    canvas.drawPill(rect: DashRect(x: rect.minX + 12.0, y: rect.minY + 18.0, width: 5.0, height: 22.0), fill: accent, stroke: accent, radius: 2.5)
+private func drawDaylightUnifiedLoadCard(
+    canvas: NinebotThemeCanvas,
+    rect: DashRect,
+    ctx: DashThemeContext,
+    pal: DashThemePalette
+) {
+    let m = ctx.metrics
+    let pm = dClamp(ctx.fx.powerMix, 0.0, 1.0)
+    let gm = 1.0 - pm
+    let outF = dClamp(ctx.fx.loadOutFrac, 0.0, 1.0)
+    let regF = dClamp(ctx.fx.loadRegenFrac, 0.0, 1.0)
+    let isReg = regF > 0.02 && regF >= outF
+
+    canvas.drawLine(
+        x1: rect.minX, y1: rect.minY + mHy(m, 8.0),
+        x2: rect.minX, y2: rect.maxY - mHy(m, 8.0),
+        color: rgba(15.0, 28.0, 52.0, 0.10), width: mLine(m, 1.4)
+    )
+
     canvas.drawText(
-        text: title, x: rect.minX + 26.0, y: rect.minY + 29.0,
-        size: 16.0, weight: DashFontWeight.bold, color: rgba(70.0, 82.0, 102.0), align: DashTextAlign.left
+        text: "极速", x: rect.minX + mWx(m, 16.0), y: rect.minY + mHy(m, 22.0),
+        size: mSp(m, 13.5), weight: DashFontWeight.bold, color: pal.textSecondary, align: DashTextAlign.left
     )
     canvas.drawText(
-        text: value, x: rect.midX, y: rect.minY + 88.0,
-        size: 38.0, weight: DashFontWeight.heavy, color: rgba(14.0, 20.0, 32.0),
-        align: DashTextAlign.center, monoDigits: true
+        text: "\(fmt1(ctx.s.maxSpeedKmh)) km/h", x: rect.maxX - mWx(m, 16.0), y: rect.minY + mHy(m, 22.0),
+        size: mSp(m, 17.5), weight: DashFontWeight.heavy, color: pal.accentWarn,
+        align: DashTextAlign.right, monoDigits: true
     )
-    canvas.drawText(
-        text: unit, x: rect.midX, y: rect.maxY - 22.0,
-        size: 14.0, weight: DashFontWeight.bold, color: accent,
-        align: DashTextAlign.center, monoDigits: true
+
+    let divY = rect.minY + mHy(m, 40.0)
+    canvas.drawLine(
+        x1: rect.minX + mWx(m, 16.0), y1: divY,
+        x2: rect.maxX - mWx(m, 16.0), y2: divY,
+        color: pal.trackFill, width: mLine(m, 1.4)
     )
+
+    let valY = divY + (rect.maxY - mHy(m, 34.0) - divY) * 0.50
+    if pm > 0.02 {
+        let w = ctx.s.vehiclePowerWatts ?? ctx.fx.lastValidPowerWatts
+        let parts = splitPowerValue(w, percentage: ctx.s.powerPercentDisplay, compact: false)
+        let lbl = w < -15.0 ? "动能回收" : "实时功率"
+        let acc = w < -15.0 ? pal.accentRegen : (outF > 0.7 ? pal.accentDanger : pal.accentPrimary)
+        canvas.drawText(
+            text: lbl, x: rect.minX + mWx(m, 16.0), y: valY,
+            size: mSp(m, 14.5), weight: DashFontWeight.heavy, color: withAlpha(acc, pm), align: DashTextAlign.left
+        )
+        canvas.drawText(
+            text: "\(parts.value) \(parts.unit)", x: rect.maxX - mWx(m, 16.0), y: valY,
+            size: mSp(m, 24.0), weight: DashFontWeight.heavy,
+            color: withAlpha(w < -15.0 ? pal.accentRegen : pal.textPrimary, pm),
+            align: DashTextAlign.right, monoDigits: true
+        )
+    }
+    if gm > 0.02 {
+        let g = ctx.s.longitudinalG
+        let gStr = dAbs(g) < 0.03 ? "0.00 G" : "\(fmtSigned2(g)) G"
+        let acc = g < -0.04 ? pal.accentDanger : pal.accentPrimary
+        canvas.drawText(
+            text: g < -0.04 ? "制动" : "加速", x: rect.minX + mWx(m, 16.0), y: valY,
+            size: mSp(m, 14.5), weight: DashFontWeight.heavy, color: withAlpha(acc, gm), align: DashTextAlign.left
+        )
+        canvas.drawText(
+            text: gStr, x: rect.maxX - mWx(m, 16.0), y: valY,
+            size: mSp(m, 24.0), weight: DashFontWeight.heavy,
+            color: withAlpha(g < -0.04 ? pal.accentDanger : pal.textPrimary, gm),
+            align: DashTextAlign.right, monoDigits: true
+        )
+    }
+
+    let barH = mHy(m, 16.0)
+    let barY = rect.maxY - barH - mHy(m, 12.0)
+    let barX = rect.minX + mWx(m, 16.0)
+    let barW = dMax(40.0, rect.width - mWx(m, 32.0))
+    let segs = 12
+    let gap = mWx(m, 3.0)
+    let sw = dMax(2.0, (barW - gap * toDouble(segs - 1)) / toDouble(segs))
+    let activeF = isReg ? regF : outF
+    for i in 0..<segs {
+        let t = toDouble(i + 1) / toDouble(segs)
+        let lit = activeF >= t - 0.03 && activeF > 0.015
+        let col: DashColor
+        if !lit {
+            col = pal.trackFill
+        } else if isReg {
+            col = gm > pm ? pal.accentDanger : pal.accentRegen
+        } else if t < 0.60 {
+            col = pal.accentPrimary
+        } else if t < 0.85 {
+            col = pal.accentWarn
+        } else {
+            col = pal.accentDanger
+        }
+        canvas.fillRect(rect: DashRect(x: barX + toDouble(i) * (sw + gap), y: barY, width: sw, height: barH), color: col)
+    }
 }

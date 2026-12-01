@@ -49,7 +49,7 @@ final class RideNavigation {
     private final OwnerKeys secret;
     private String key="";
     NavigationProvider provider;
-    private int searchID,planID,tileID,previousTheme=-1,misses;
+    private int searchID,planID,tileID,themeBeforeCar=-1,misses;
     private boolean planning,loadingMap,routeBike;
     private long lastFix=-1,lastMap=-60000,lastPlan=-60000;
     private double progress;
@@ -130,7 +130,7 @@ final class RideNavigation {
         stop();
         SharedPreferences.Editor edit = prefs.edit().putBoolean("nav.car",mode == 2);
         if (mode == 2) {
-            previousTheme = prefs.getInt("theme",3);
+            themeBeforeCar = prefs.getInt("theme",3);
             edit.putInt("theme",THEME);
         } else edit.putBoolean("nav.bike", mode == 1);
         edit.apply();
@@ -284,8 +284,8 @@ final class RideNavigation {
                     route=parsed;routeBike=bike;destination=place;progress=0;previous=null;misses=0;frame=new Frame();
                     JSONArray hist=new JSONArray().put(place);
                     for(int i=0;i<recent.length()&&hist.length()<5;i++){JSONObject p=recent.optJSONObject(i);if(p!=null&&!p.optString("location").equals(place.optString("location")))hist.put(p);}
-                    recent=hist;if(previousTheme<0)previousTheme=prefs.getInt("theme",3);
-                    prefs.edit().putString(source.history,hist.toString()).putInt("theme",THEME).apply();
+                    recent=hist;
+                    prefs.edit().putString(source.history,hist.toString()).apply();
                     tileID++;tile=null;loadingMap=false;lastMap=-60000;planning=false;searchID++;results=new JSONArray();
                     update(latest==null?origin:latest,true);say(frame.arrived?"已到达目的地":"路线已就绪："+place.optString("name"));
                 });
@@ -297,8 +297,8 @@ final class RideNavigation {
     }
     private void stop(boolean restoreTheme) {
         planID++;tileID++;planning=loadingMap=false;route=null;destination=null;tile=null;frame=new Frame();previous=null;
-        if(restoreTheme&&previousTheme>=0&&prefs.getInt("theme",3)==THEME)prefs.edit().putInt("theme",previousTheme).apply();
-        previousTheme=-1;say("");
+        if(restoreTheme&&themeBeforeCar>=0&&prefs.getInt("theme",3)==THEME)prefs.edit().putInt("theme",themeBeforeCar).apply();
+        themeBeforeCar=-1;say("");
     }
     void locate(Location fix) {
         if(!enabled())return;

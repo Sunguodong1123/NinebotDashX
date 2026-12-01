@@ -6,6 +6,7 @@ import android.graphics.*;
 import android.net.Uri;
 import android.os.Build;
 import android.util.LruCache;
+import com.zyfzsi.ninebotdash.renderer.DashRect;
 import org.json.*;
 import java.io.*;
 import java.util.*;
@@ -19,7 +20,9 @@ final class Dashboard {
             ? Typeface.create(Typeface.DEFAULT, 800, false) : Typeface.DEFAULT_BOLD;
     private final NavigationHUD navHUD=new NavigationHUD();
     private final SyncedDashboardThemes syncedThemes=new SyncedDashboardThemes();
+    private final DashboardNOS nos=new DashboardNOS();
     private final Context context;
+    private final SharedPreferences prefs;
     private final AssetManager assets;
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final Rect glyph=new Rect();
@@ -36,6 +39,7 @@ final class Dashboard {
     Dashboard(Context ctx){
         context=ctx.getApplicationContext();
         assets=context.getAssets();
+        prefs=context.getSharedPreferences("dash",Context.MODE_PRIVATE);
         tireText.setTextSize(100);
     }
     static final class Slot{
@@ -45,7 +49,12 @@ final class Dashboard {
             color=(int)Long.parseLong(a.getString(5),16);align=a.getInt(6);italic=a.getBoolean(7);outline=a.getBoolean(9);
             font=Typeface.create(a.getDouble(8)>.5?"sans-serif-black":"sans-serif-medium",Typeface.NORMAL);
         }
-        String value(Ride r){
+        String value(Ride r, LivePowerDisplay powerDisplay){
+            if(value.equals("{power}"))
+                return Double.isFinite(r.power) ? powerDisplay.integerValue(r.power)+" "+powerDisplay.getUnit()
+                    : Ride.fmt("%+.2f G",r.g);
+            if(value.equals("{levelCN}") && !Double.isFinite(r.power))return "纵向加速度";
+            if(value.equals("车电"))return "电量";
             if(value.equals("骑行时长"))return r.field("timeLabel");
             int start=value.indexOf('{');if(start<0)return value;
             StringBuilder result=new StringBuilder();int pos=0;
@@ -92,21 +101,28 @@ final class Dashboard {
         }catch(Exception ignored){wall=null;movie=null;}
     }
     void draw(Canvas canvas,Ride r,String theme,String wallpaper,long now)throws Exception{
+        LivePowerDisplay powerDisplay=LivePowerDisplay.fromPreferences(prefs);
         ThemeResources.Style style=ThemeResources.current(context).themes.get(theme);
         if(style==null)style=ThemeResources.DEFAULT;
         wallpaper(wallpaper.isEmpty() && style.gif!=null ? Uri.fromFile(style.gif).toString() : wallpaper);
+        Ride.TireReadings tires=r.tires==null?Ride.TireReadings.EMPTY:r.tires;
         if(theme.equals("firefly")){
             prepare(theme,r.limit);
             canvas.drawBitmap(backdrop,0,0,null);
             drawWallpaper(canvas,now);
+            nos.drawBackdrop(canvas,r.nosGlowIntensity(now),false);
             drawFireflyLayers(canvas,r,now);
-            for(Slot slot:slots)drawSlot(canvas,r,style,slot);
+            for(Slot slot:slots)drawSlot(canvas,r,style,slot,powerDisplay);
+            nos.drawFireflyArc(canvas,r.nosPercent(now),r.nosReleasing(now));
+            drawTires(canvas,theme,tires,new DashRect(20,373,184,39));
         }else{
-            RideNavigation nav=theme.equals("navHUD")?RideNavigation.get(context):null;
-            boolean navigationActive=nav!=null&&nav.enabled()&&(nav.frame.active||r.demo);
-            int phoneBattery=nav==null?-1:navHUD.phonePercent(nav);
-            syncedThemes.draw(canvas,r,theme,style,now,navigationActive,phoneBattery,
-                ()->drawWallpaper(canvas,now),()->navHUD.drawMapPanel(canvas,r,nav));
+            RideNavigation nav=RideNavigation.get(context);
+            boolean navigationActive=nav.enabled()
+                && (theme.equals("navHUD") || (!nav.car() && nav.frame.active));
+            int phoneBattery=navHUD.phonePercent(nav);
+            syncedThemes.draw(canvas,r,theme,style,now,navigationActive,phoneBattery,powerDisplay,nos,
+                ()->drawWallpaper(canvas,now),
+                viewport->navHUD.drawMapPanel(canvas,r,nav,viewport));
             if(wall!=null||movie!=null){
                 // The OEM status row uses the wallpaper's own brightness.
                 canvas.save();
@@ -115,7 +131,6 @@ final class Dashboard {
                 canvas.restore();
             }
         }
-        drawTires(canvas,theme,r.tires==null?Ride.TireReadings.EMPTY:r.tires);
         p.setStyle(Paint.Style.FILL);p.setTextSkewX(0);
     }
     private void drawWallpaper(Canvas canvas,long now){
@@ -134,44 +149,50 @@ final class Dashboard {
         else canvas.drawBitmap(wall,null,new Rect(0,0,w,h),p);
         canvas.restore();
     }
-    private void drawTires(Canvas canvas,String theme,Ride.TireReadings tires) {
-        int x,y,width,height;
-        switch(theme){
-            case "sport": x=318;y=421;width=196;height=44;break;
-            case "trackpro": x=412;y=278;width=178;height=43;break;
-            case "daylight": x=622;y=412;width=182;height=43;break;
-            case "bmwSport": x=228;y=244;width=180;height=40;break;
-            case "hyperdrive": x=160;y=415;width=196;height=45;break;
-            case "firefly": x=20;y=373;width=184;height=39;break;
-            case "blade": x=628;y=416;width=182;height=44;break;
-            case "kinetik": x=228;y=373;width=190;height=38;break;
-            case "virtualCockpit": x=103;y=430;width=172;height=40;break;
-            case "warpTunnel": x=324;y=411;width=200;height=39;break;
-            default: x=326;y=421;width=196;height=44;break;
-        }
+    private void drawTires(Canvas canvas,String theme,Ride.TireReadings tires,DashRect bounds) {
+        if(!tires.hasSample() || bounds.getWidth()<=0 || bounds.getHeight()<=0)return;
         boolean light="daylight".equals(theme);
         int numberInk=light?0xff101521:0xfff3f8ff;
         int unitInk=light?0xff303e55:0xffc6d4e7;
         int shadow=wall==null&&movie==null?0:light?0xd9ffffff:0xd9000000;
-        float column=width/2f;
-        float left=x+(column-82)/2, midY=y+height/2f;
+        float scale=(float)Math.min(1,Math.min(bounds.getWidth()/172,bounds.getHeight()/36));
+        float column=Math.min((float)bounds.getWidth()/scale/2,100);
         canvas.save();
-        canvas.clipRect(x,y,x+width,y+height);
-        drawTireGroup(canvas,left,midY,"F",tires.frontPressureText,tires.frontTemperatureText,numberInk,unitInk,shadow);
-        drawTireGroup(canvas,left+column,midY,"R",tires.rearPressureText,tires.rearTemperatureText,numberInk,unitInk,shadow);
+        canvas.clipRect((float)bounds.getMinX(),(float)bounds.getMinY(),(float)bounds.getMaxX(),(float)bounds.getMaxY());
+        canvas.translate((float)bounds.getMidX(),(float)bounds.getMidY());
+        canvas.scale(scale,scale);
+        float left=-(column+82)/2;
+        drawTireGroup(canvas,left,"F",tires.frontPressureText,tires.frontTemperatureText,
+            tires.frontPressure,tires.frontTemperature,numberInk,unitInk,shadow,light);
+        drawTireGroup(canvas,left+column,"R",tires.rearPressureText,tires.rearTemperatureText,
+            tires.rearPressure,tires.rearTemperature,numberInk,unitInk,shadow,light);
         canvas.restore();
     }
-    private void drawTireGroup(Canvas canvas,float x,float midY,String wheel,String pressure,
-                               String temperature,int numberInk,int unitInk,int shadow) {
+    private void drawTireGroup(Canvas canvas,float x,String wheel,String pressure,String temperature,
+                               double pressureBar,double temperatureC,int numberInk,int unitInk,int shadow,boolean light) {
+        int level=Ride.TireReadings.alertLevel(pressureBar,temperatureC);
+        int tempLevel=Ride.TireReadings.alertLevel(Double.NaN,temperatureC);
+        int alertInk=tireAlertInk(level,numberInk,light);
         tireText.setTypeface(TIRE_PRESSURE_FONT);
         tireText.setColor(numberInk);
-        drawTireInk(canvas,wheel,x,midY-8,16,16,Paint.Align.CENTER,shadow);
-        drawTireInk(canvas,pressure,x+18,midY-16,38,16,Paint.Align.RIGHT,shadow);
+        drawTireInk(canvas,wheel,x,-8,16,16,Paint.Align.CENTER,shadow);
+        if(level>0){
+            tireText.setColor(alertInk);
+            canvas.drawCircle(x+8,13,2.5f,tireText);
+        }
+        tireText.setColor(Double.isFinite(pressureBar)?alertInk:numberInk);
+        drawTireInk(canvas,pressure,x+18,-16,38,16,Paint.Align.RIGHT,shadow);
         tireText.setTypeface(TIRE_TEMPERATURE_FONT);
-        drawTireInk(canvas,temperature,x+18,midY+2,38,14,Paint.Align.RIGHT,shadow);
+        tireText.setColor(tireAlertInk(tempLevel,numberInk,light));
+        drawTireInk(canvas,temperature,x+18,2,38,14,Paint.Align.RIGHT,shadow);
         tireText.setColor(unitInk);
-        drawTireInk(canvas,"bar",x+59,midY-10,23,10,Paint.Align.LEFT,shadow);
-        drawTireInk(canvas,"°C",x+59,midY+6,23,10,Paint.Align.LEFT,shadow);
+        drawTireInk(canvas,"bar",x+59,-10,23,10,Paint.Align.LEFT,shadow);
+        drawTireInk(canvas,"°C",x+59,6,23,10,Paint.Align.LEFT,shadow);
+    }
+    private int tireAlertInk(int level,int normal,boolean light) {
+        if(level==2)return light?0xffb31729:0xffff6576;
+        if(level==1)return light?0xffa94b00:0xffffbc58;
+        return normal;
     }
     private void drawTireInk(Canvas canvas,String value,float x,float y,float width,float height,
                              Paint.Align align,int shadow) {
@@ -204,8 +225,8 @@ final class Dashboard {
         if(Double.isFinite(r.battery))layer(canvas,"b"+Math.round(r.battery/5));
         drawChart(canvas,r,new float[]{630,351,190,36});
     }
-    private void drawSlot(Canvas canvas,Ride r,ThemeResources.Style style,Slot s) {
-        String text=s.value(r);if(text.isEmpty())return;
+    private void drawSlot(Canvas canvas,Ride r,ThemeResources.Style style,Slot s,LivePowerDisplay powerDisplay) {
+        String text=s.value(r,powerDisplay);if(text.isEmpty())return;
         p.setColor(s.color);p.setTypeface(s.font);p.setTextSize(100);p.setTextSkewX(s.italic?-.17f:0);
         p.setStyle(s.outline?Paint.Style.STROKE:Paint.Style.FILL);p.setStrokeWidth(2);
         if(r.power<0&&(s.value.contains("{power")||s.value.contains("{watts")))p.setColor(0xff30e694);

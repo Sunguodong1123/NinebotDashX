@@ -1,46 +1,10 @@
-// Adapted from zyfzsi/NinebotDash v1.5.2, commit 6f69fda.
+// Adapted from zyfzsi/NinebotDash v1.6.0, commit 4ed3b90.
 // Original source: https://github.com/zyfzsi/NinebotDash
 // SPDX-License-Identifier: GPL-3.0-only
 
 import Foundation
 
-// MARK: - Theme 10: WARP TUNNEL 曲速穿梭 (Dynamic 3D Sci-Fi Shuttle Theme — Cross-Platform Source)
-// Auto-synced to Android Kotlin via `Tools/sync_themes.py`.
-//
-// Visual Architecture:
-//   - True 1/z 3D perspective hyperspace warp tunnel with 9 flying chamfered octagonal portal gates,
-//     12 converging quantum corridor rails with animated floor-runway energy pulses, and 56 coherent
-//     depth-streaking photon warp spears whose velocity & stretch react continuously to speed & load.
-//   - Subtle heading-rate-coupled vanishing-point parallax (±14 px damped) so cornering banks the
-//     tunnel naturally while keeping all HUD typography rock-steady for 0.2s glance readability.
-//   - Dynamic spectrum escalation: Quantum Cyan -> Electric Cobalt -> Ion Violet -> Overdrive Crimson,
-//     plus Emerald-Teal magnetic braking aura during energy regeneration / hard braking.
-//   - Shared Power <-> Longitudinal G-Force straight full-height plasma cell bar with continuous fractional
-//     leading-cell illumination, sliding plasma comet head, peak-hold marker, and full integer Watts.
-//   - Strictly 0 pixels drawn into Ninebot native keep-out zones (top y=0..48, right 616..844 x 48..268).
-//   - Complies with DASHBOARD_DESIGN_SPEC v2.7: mandatory current time (HH:mm), zero duration/altitude/gears.
-
-final class WarpTunnelFXState {
-    var lastStamp: Double = -1.0
-    var lastInput: NinebotThemeTelemetry?
-    var warpPhase: Double = 0.0
-    var starPhase: Double = 0.0
-    var railPulsePhase: Double = 0.0
-    var lastHeading: Double = -1.0
-    var rollOffset: Double = 0.0
-    var powerMix: Double = 1.0
-    var speedFrac: Double = 0.0
-    var powerOutFill: Double = 0.0
-    var powerRegFill: Double = 0.0
-    var powerHoldFill: Double = 0.0
-    var scaleKW: Double = 0.5
-    var redlineGlow: Double = 0.0
-    var warpSurge: Double = 0.0
-    var batFill: Double = 0.0
-    var peakAbsG: Double = 0.0
-
-    init() {}
-}
+// MARK: - Theme 10: WARP TUNNEL 曲速穿梭 (Spec v3.1 Reactive & Multi-Vehicle Source)
 
 struct WarpPalette: Equatable, Sendable {
     let cyan: DashColor
@@ -53,148 +17,35 @@ struct WarpPalette: Equatable, Sendable {
     let iceLabel: DashColor
 }
 
-func updateWarpTunnelFX(
-    fx: WarpTunnelFXState,
-    s: NinebotThemeTelemetry,
-    reading: PowerReading,
-    bat: BatteryPresentation
-) {
-    guard fx.lastInput != s else { return }
-    fx.lastInput = s
-    let now = snapshotClockSec(s)
-    let dt = (fx.lastStamp > 0.0 && now > fx.lastStamp) ? (now - fx.lastStamp) : -1.0
-    let snap = (dt <= 0.0 || dt > 2.0)
+private func makeWarpPalette() -> WarpPalette {
+    return WarpPalette(
+        cyan: rgba(0.0, 234.0, 255.0),
+        cobalt: rgba(34.0, 134.0, 255.0),
+        violet: rgba(138.0, 82.0, 255.0),
+        crimson: rgba(255.0, 44.0, 96.0),
+        amber: rgba(255.0, 194.0, 74.0),
+        emerald: rgba(26.0, 240.0, 176.0),
+        starWhite: rgba(244.0, 251.0, 255.0),
+        iceLabel: rgba(158.0, 204.0, 236.0)
+    )
+}
 
-    let hasPower = (s.vehiclePowerWatts != nil)
-    let targetPowerMix = hasPower ? 1.0 : 0.0
-
-    let maxScale = dMax(40.0, s.maxScaleKmh)
-    let speed = dMax(0.0, s.speedKmh)
-    let targetSpeedFrac = dClamp(speed / maxScale, 0.0, 1.0)
-    let targetScaleKW = dMax(0.5, reading.outputScale / 1000.0)
-
-    let gDeadzone = 0.03
-    let gMax = 0.65
-    let gSpan = gMax - gDeadzone
-    let gRaw = s.longitudinalG
-    let gPos = gRaw > gDeadzone ? dClamp((gRaw - gDeadzone) / gSpan, 0.0, 1.0) : 0.0
-    let gNeg = gRaw < -gDeadzone ? dClamp((-gRaw - gDeadzone) / gSpan, 0.0, 1.0) : 0.0
-
-    let absG = dAbs(gRaw)
-    if snap {
-        fx.peakAbsG = absG > gDeadzone ? absG : 0.0
-    } else if absG > fx.peakAbsG {
-        fx.peakAbsG = absG
-    } else if speed < 0.5 && s.tripDistanceKm < 0.01 {
-        fx.peakAbsG = 0.0
-    }
-
-    let gPeakFrac = fx.peakAbsG > gDeadzone ? dClamp((fx.peakAbsG - gDeadzone) / gSpan, 0.0, 1.0) : 0.0
-
-    let targetOut = hasPower ? reading.outputFrac : gPos
-    let targetReg = hasPower ? reading.regenFrac : gNeg
-    let targetHold = hasPower ? reading.holdFrac : gPeakFrac
-
-    let speedHeat = dClamp((targetSpeedFrac - 0.76) / 0.24, 0.0, 1.0)
-    let powerHeat = dClamp((targetOut - 0.72) / 0.28, 0.0, 1.0)
-    let targetRedline = dMax(speedHeat, powerHeat)
-    let targetSurge = dClamp(targetSpeedFrac * 0.72 + targetOut * 0.42 - targetReg * 0.22, 0.0, 1.0)
-
-    let targetBat: Double
-    if let pct = bat.percent {
-        targetBat = dClamp(toDouble(pct) / 100.0, 0.0, 1.0)
-    } else {
-        if let volt = bat.voltageVolts {
-            let nom = toDouble(s.batteryNominalVoltage ?? 72)
-            let lo = nom * 0.88
-            let hi = nom * 1.14
-            targetBat = dClamp((volt - lo) / dMax(1.0, hi - lo), 0.0, 1.0)
-        } else if s.batteryLevel >= 0.0 {
-            targetBat = dClamp(s.batteryLevel, 0.0, 1.0)
-        } else {
-            targetBat = 0.0
-        }
-    }
-
-    let headingNorm = dRem(dRem(s.headingDegrees, 360.0) + 360.0, 360.0)
-
-    if snap {
-        fx.powerMix = targetPowerMix
-        fx.speedFrac = targetSpeedFrac
-        fx.powerOutFill = targetOut
-        fx.powerRegFill = targetReg
-        fx.powerHoldFill = targetHold
-        fx.scaleKW = targetScaleKW
-        fx.redlineGlow = targetRedline
-        fx.warpSurge = targetSurge
-        fx.batFill = targetBat
-        // Deterministic mid-flight phase seed for single-frame exports & first frame
-        let seed = dAbs(s.tripDistanceKm * 3.17 + speed * 0.037 + dAbs(now) * 0.07)
-        fx.warpPhase = dRem(seed, 1.0)
-        fx.starPhase = dRem(seed * 1.43 + 0.27, 1.0)
-        fx.railPulsePhase = dRem(seed * 1.85 + 0.51, 1.0)
-        fx.rollOffset = 0.0
-        fx.lastHeading = headingNorm
-    } else {
-        let aMode = 1.0 - dExp(-dt / 0.18)
-        fx.powerMix += (targetPowerMix - fx.powerMix) * aMode
-
-        let aSpeed = 1.0 - dExp(-dt / 0.055)
-        fx.speedFrac += (targetSpeedFrac - fx.speedFrac) * aSpeed
-
-        let outTau = targetOut >= fx.powerOutFill ? 0.045 : 0.15
-        let aOut = 1.0 - dExp(-dt / outTau)
-        fx.powerOutFill += (targetOut - fx.powerOutFill) * aOut
-
-        let regTau = targetReg >= fx.powerRegFill ? 0.05 : 0.16
-        let aReg = 1.0 - dExp(-dt / regTau)
-        fx.powerRegFill += (targetReg - fx.powerRegFill) * aReg
-
-        let holdTau = targetHold >= fx.powerHoldFill ? 0.035 : 0.18
-        let aHold = 1.0 - dExp(-dt / holdTau)
-        fx.powerHoldFill += (targetHold - fx.powerHoldFill) * aHold
-
-        let aScale = 1.0 - dExp(-dt / 0.25)
-        fx.scaleKW += (targetScaleKW - fx.scaleKW) * aScale
-
-        let redTau = targetRedline >= fx.redlineGlow ? 0.09 : 0.22
-        let aRed = 1.0 - dExp(-dt / redTau)
-        fx.redlineGlow += (targetRedline - fx.redlineGlow) * aRed
-
-        let surgeTau = targetSurge >= fx.warpSurge ? 0.07 : 0.18
-        let aSurge = 1.0 - dExp(-dt / surgeTau)
-        fx.warpSurge += (targetSurge - fx.warpSurge) * aSurge
-
-        let aBat = 1.0 - dExp(-dt / 0.28)
-        fx.batFill += (targetBat - fx.batFill) * aBat
-
-        // Continuous 3D shuttle motion: calm orbital drift at 0 km/h, thrilling hyperspace warp at speed
-        let speedCurve = fx.speedFrac * (0.45 + 0.55 * fx.speedFrac)
-        let gateRate = 0.20 + 1.95 * speedCurve + 1.00 * fx.powerOutFill - 0.10 * fx.powerRegFill
-        let clampedGateRate = dMax(0.12, gateRate)
-        fx.warpPhase = dRem(fx.warpPhase + clampedGateRate * dt, 1.0)
-        fx.starPhase = dRem(fx.starPhase + clampedGateRate * 1.55 * dt, 1.0)
-        fx.railPulsePhase = dRem(fx.railPulsePhase + clampedGateRate * 1.30 * dt, 1.0)
-
-        // Subtle heading-rate vanishing-point parallax during turns (smoothly damped back to 0)
-        if fx.lastHeading >= 0.0 && dt > 0.005 {
-            var dHead = headingNorm - fx.lastHeading
-            if dHead > 180.0 {
-                dHead -= 360.0
-            }
-            if dHead < -180.0 {
-                dHead += 360.0
-            }
-            let turnRate = dHead / dt
-            let speedWeight = dClamp(speed / 25.0, 0.0, 1.0)
-            let targetRoll = dClamp(-turnRate * 0.28 * speedWeight, -14.0, 14.0)
-            let aRoll = 1.0 - dExp(-dt / 0.24)
-            fx.rollOffset += (targetRoll - fx.rollOffset) * aRoll
-        }
-        fx.lastHeading = headingNorm
-    }
-
-    fx.lastStamp = now
+private func makeWarpThemePalette(wp: WarpPalette) -> DashThemePalette {
+    return DashThemePalette(
+        isDark: true,
+        bgPrimary: rgba(0.0, 0.0, 0.0),
+        surfaceFill: rgba(4.0, 11.0, 24.0, 0.88),
+        surfaceStroke: rgba(0.0, 234.0, 255.0, 0.44),
+        trackFill: rgba(255.0, 255.0, 255.0, 0.10),
+        textPrimary: wp.starWhite,
+        textSecondary: rgba(204.0, 232.0, 252.0),
+        textMuted: wp.iceLabel,
+        accentPrimary: wp.cyan,
+        accentSecondary: wp.cobalt,
+        accentWarn: wp.amber,
+        accentDanger: wp.crimson,
+        accentRegen: wp.emerald
+    )
 }
 
 private func warpHeatColor(_ t: Double, pal: WarpPalette, alpha: Double = 1.0) -> DashColor {
@@ -212,86 +63,13 @@ private func warpHeatColor(_ t: Double, pal: WarpPalette, alpha: Double = 1.0) -
     return withAlpha(c, alpha)
 }
 
-private func warpAmbientAccent(fx: WarpTunnelFXState, pal: WarpPalette) -> DashColor {
-    // Stay crisp electric cyan through calm/cruise, escalating to cobalt-violet and overdrive crimson
+private func warpReactiveAccent(fx: ReactiveThemeState, pal: WarpPalette) -> DashColor {
     let heatT = dClamp(fx.warpSurge * 0.62 + fx.redlineGlow * 0.46, 0.0, 1.0)
     let base = warpHeatColor(heatT, pal: pal)
-    if fx.powerRegFill > 0.05 {
-        return mixColor(base, pal.emerald, dClamp(fx.powerRegFill * 0.85, 0.0, 0.85))
+    if fx.loadRegenFrac > 0.05 {
+        return mixColor(base, pal.emerald, dClamp(fx.loadRegenFrac * 0.85, 0.0, 0.85))
     }
     return base
-}
-
-func drawWarpTunnelTheme(
-    canvas: NinebotThemeCanvas,
-    powerFX: PowerFXState,
-    warpFX: WarpTunnelFXState,
-    s: NinebotThemeTelemetry
-) {
-    let pal = WarpPalette(
-        cyan: rgba(0.0, 234.0, 255.0),
-        cobalt: rgba(34.0, 134.0, 255.0),
-        violet: rgba(138.0, 82.0, 255.0),
-        crimson: rgba(255.0, 44.0, 96.0),
-        amber: rgba(255.0, 194.0, 74.0),
-        emerald: rgba(26.0, 240.0, 176.0),
-        starWhite: rgba(244.0, 251.0, 255.0),
-        iceLabel: rgba(158.0, 204.0, 236.0)
-    )
-
-    let reading = computePowerReading(state: powerFX, s: s)
-    let bat = resolveBatteryPresentation(s: s)
-    updateWarpTunnelFX(fx: warpFX, s: s, reading: reading, bat: bat)
-
-    let now = snapshotClockSec(s)
-    let idleBreath = 0.5 + 0.5 * dSin(now * 2.0 * DASH_PI * 0.55)
-    let redPulse = 0.5 + 0.5 * dSin(now * 2.0 * DASH_PI * 1.9)
-
-    // 1. Pure pitch-black base so Ninebot keep-out zones remain strictly R+G+B == 0
-    canvas.fillRect(
-        rect: DashRect(x: 0.0, y: 0.0, width: DASH_WIDTH, height: DASH_HEIGHT),
-        color: rgba(0.0, 0.0, 0.0)
-    )
-
-    // 2. Full 3D Hyperspace Warp Tunnel (strictly clipped away from Ninebot keepouts)
-    drawWarpTunnelScene(
-        canvas: canvas,
-        fx: warpFX,
-        pal: pal,
-        idleBreath: idleBreath,
-        redPulse: redPulse
-    )
-
-    // 3. Center Holographic Speed Core + Mandatory Current Time Crown
-    drawWarpSpeedCore(
-        canvas: canvas,
-        fx: warpFX,
-        s: s,
-        pal: pal,
-        idleBreath: idleBreath,
-        redPulse: redPulse
-    )
-
-    // 4. Shared Swept-Wing Plasma Thruster Bar (Motor Power <-> Longitudinal G-Force)
-    drawWarpThrusterBar(
-        canvas: canvas,
-        fx: warpFX,
-        s: s,
-        reading: reading,
-        pal: pal,
-        redPulse: redPulse
-    )
-
-    // 5. Symmetrical Lower Holographic Telemetry Deck
-    drawWarpTelemetryDeck(
-        canvas: canvas,
-        fx: warpFX,
-        s: s,
-        reading: reading,
-        bat: bat,
-        pal: pal,
-        redPulse: redPulse
-    )
 }
 
 private func buildOctagonGatePath(cx: Double, cy: Double, rx: Double, ry: Double) -> DashPath {
@@ -310,79 +88,142 @@ private func buildOctagonGatePath(cx: Double, cy: Double, rx: Double, ry: Double
     return p
 }
 
+func drawWarpTunnelTheme(
+    canvas: NinebotThemeCanvas,
+    powerFX: PowerFXState,
+    reactiveFX: ReactiveThemeState,
+    s: NinebotThemeTelemetry
+) {
+    let ctx = beginReactiveThemeFrame(
+        themeKey: "warp",
+        canvas: canvas,
+        state: reactiveFX,
+        powerFX: powerFX,
+        s: s
+    )
+    let wp = makeWarpPalette()
+    let pal = makeWarpThemePalette(wp: wp)
+    let stage = resolveResponsiveStage(ctx: ctx, policy: UpperLayoutPolicy.expandHeroWhenNoNav)
+    let sp = ctx.screen
+    let m = ctx.metrics
+
+    let idleBreath = 0.5 + 0.5 * dSin(ctx.now * 2.0 * DASH_PI * 0.55)
+    let redPulse = 0.5 + 0.5 * dSin(ctx.now * 2.0 * DASH_PI * 1.9)
+
+    // 1. Pure pitch-black outer canvas so every keep-out zone stays strictly R+G+B == 0
+    canvas.fillRect(rect: DashRect(x: 0.0, y: 0.0, width: sp.width, height: sp.height), color: pal.bgPrimary)
+
+    canvas.save()
+    canvas.clipOutKeepouts()
+
+    // Compute adaptive core & vanishing-point coordinates clear of all vehicle keepouts
+    let hero = stage.upperHeroSlot.rect
+    let arcR = dMax(50.0, dMin(hero.width * 0.36, hero.height * 0.60))
+    let arcMargin = arcR + mWx(m, 16.0)
+    let desiredCoreX = dLerp(stage.workRect.midX, hero.midX, stage.navMixEase)
+    let coreCx = hero.width > arcMargin * 2.0
+        ? dClamp(desiredCoreX, hero.minX + arcMargin, hero.maxX - arcMargin)
+        : hero.midX
+    let coreCy = hero.minY + hero.height * 0.58
+
+    // 2. Full 3D Hyperspace Warp Tunnel Scene
+    drawWarpTunnelScene(
+        canvas: canvas,
+        coreCx: coreCx,
+        coreCy: coreCy,
+        stage: stage,
+        ctx: ctx,
+        wp: wp,
+        idleBreath: idleBreath,
+        redPulse: redPulse
+    )
+    canvas.drawNOSBackdrop()
+
+    // 3. Pluggable OLED Navigation Viewport (seamless cyan HUD)
+    drawNavViewportWidget(canvas: canvas, slot: stage.navSlot, slideOffsetX: stage.navSlideOffsetX)
+
+    // 4. Center Holographic Speed Core + Mandatory Current Time (`HH:mm`) Crown
+    drawWarpSpeedCore(
+        canvas: canvas,
+        cx: coreCx,
+        cy: coreCy,
+        arcR: arcR,
+        stage: stage,
+        ctx: ctx,
+        wp: wp,
+        idleBreath: idleBreath,
+        redPulse: redPulse
+    )
+
+    // 5. Unified Straight Plasma Thruster Bar (Motor Power `W` <-> Longitudinal G `±G`)
+    drawWarpThrusterBar(
+        canvas: canvas,
+        stage: stage,
+        ctx: ctx,
+        wp: wp,
+        redPulse: redPulse
+    )
+
+    // 6. Symmetrical Lower Holographic Telemetry Deck (with Priority Tire Pressure!)
+    drawWarpTelemetryDeck(
+        canvas: canvas,
+        stage: stage,
+        ctx: ctx,
+        wp: wp,
+        pal: pal,
+        redPulse: redPulse
+    )
+
+    canvas.restore()
+}
+
 private func drawWarpTunnelScene(
     canvas: NinebotThemeCanvas,
-    fx: WarpTunnelFXState,
-    pal: WarpPalette,
+    coreCx: Double,
+    coreCy: Double,
+    stage: ResponsiveStage,
+    ctx: DashThemeContext,
+    wp: WarpPalette,
     idleBreath: Double,
     redPulse: Double
 ) {
-    let vpX = 424.0 + fx.rollOffset
-    let vpY = 186.0
-    let accent = warpAmbientAccent(fx: fx, pal: pal)
-    let farAccent = fx.powerRegFill > 0.08
-        ? mixColor(pal.cyan, pal.emerald, 0.35 + fx.powerRegFill * 0.55)
+    let m = ctx.metrics
+    let fx = ctx.fx
+    let work = stage.workRect
+    let vpX = coreCx + fx.rollOffset * m.geomScale
+    let vpY = coreCy + mHy(m, 6.0)
+    let accent = warpReactiveAccent(fx: fx, pal: wp)
+    let farAccent = fx.loadRegenFrac > 0.08
+        ? mixColor(wp.cyan, wp.emerald, 0.35 + fx.loadRegenFrac * 0.55)
         : (fx.redlineGlow > 0.12
-            ? mixColor(pal.violet, pal.crimson, fx.redlineGlow * 0.75)
-            : mixColor(pal.cobalt, pal.violet, dClamp(fx.warpSurge * 0.65, 0.0, 0.65)))
+            ? mixColor(wp.violet, wp.crimson, fx.redlineGlow * 0.75)
+            : mixColor(wp.cobalt, wp.violet, dClamp(fx.warpSurge * 0.65, 0.0, 0.65)))
 
     canvas.save()
-    canvas.clipOutNinebotKeepouts()
+    canvas.clipRect(rect: work)
 
-    // Deep cosmic gradient base inside safe viewport
     canvas.fillLinearGradient(
-        rect: DashRect(x: 0.0, y: 48.0, width: DASH_WIDTH, height: DASH_HEIGHT - 48.0),
-        x1: 0.0, y1: 48.0, x2: 0.0, y2: DASH_HEIGHT,
-        colors: [
-            rgba(2.0, 5.0, 14.0),
-            rgba(4.0, 13.0, 30.0),
-            rgba(3.0, 8.0, 20.0)
-        ],
+        rect: work,
+        x1: work.midX, y1: work.minY, x2: work.midX, y2: work.maxY,
+        colors: [rgba(2.0, 5.0, 14.0), rgba(4.0, 13.0, 30.0), rgba(3.0, 8.0, 20.0)],
         locations: [0.0, 0.42, 1.0]
     )
-
-    // Deep wormhole nebula aura centered on the 3D vanishing point
-    let nebulaAlpha = 0.26 + 0.22 * fx.warpSurge + 0.06 * idleBreath + 0.14 * fx.redlineGlow * redPulse
+    let nebulaAlpha = 0.24 + 0.22 * fx.warpSurge + 0.06 * idleBreath + 0.14 * fx.redlineGlow * redPulse
     canvas.drawRadialGradient(
-        cx: vpX, cy: vpY, radius: 430.0,
+        cx: vpX, cy: vpY, radius: work.width * 0.50,
         colors: [
-            withAlpha(accent, dMin(0.62, nebulaAlpha)),
-            withAlpha(farAccent, dMin(0.32, nebulaAlpha * 0.48)),
+            withAlpha(accent, dMin(0.60, nebulaAlpha)),
+            withAlpha(farAccent, dMin(0.30, nebulaAlpha * 0.48)),
             rgba(2.0, 6.0, 18.0, 0.0)
         ],
         locations: [0.0, 0.44, 1.0]
     )
 
-    // Secondary dramatic lower-left & lower-right warp plasma rim bloom at high load
-    if fx.warpSurge > 0.22 || fx.redlineGlow > 0.05 {
-        let rimK = dClamp((fx.warpSurge - 0.22) / 0.78, 0.0, 1.0)
-        let rimCol = fx.redlineGlow > 0.15
-            ? mixColor(pal.violet, pal.crimson, fx.redlineGlow)
-            : accent
-        let rimA = 0.15 * rimK + 0.24 * fx.redlineGlow * (0.7 + 0.3 * redPulse)
-        canvas.drawRadialGradient(
-            cx: 48.0, cy: 276.0, radius: 225.0,
-            colors: [withAlpha(rimCol, rimA), withAlpha(rimCol, 0.0)],
-            locations: [0.0, 1.0]
-        )
-        canvas.drawRadialGradient(
-            cx: 816.0, cy: 360.0, radius: 225.0,
-            colors: [withAlpha(rimCol, rimA), withAlpha(rimCol, 0.0)],
-            locations: [0.0, 1.0]
-        )
-    }
-
-    // Converging 3D perspective corridor rails (8 octagonal corners + 2 horizon flanks + 2 floor runway tracks)
-    let baseRx = 352.0
-    let baseRy = 208.0
-    let railXs: [Double] = [
-        -0.48, 0.48, 1.0, 1.0, 0.48, -0.48, -1.0, -1.0,
-        -1.0, 1.0, -0.20, 0.20
-    ]
-    let railYs: [Double] = [
-        -1.0, -1.0, -0.44, 0.44, 1.0, 1.0, 0.44, -0.44,
-        0.0, 0.0, 1.0, 1.0
-    ]
+    // Converging 3D perspective corridor rails
+    let baseRx = work.width * 0.415
+    let baseRy = work.height * 0.48
+    let railXs: [Double] = [-0.48, 0.48, 1.0, 1.0, 0.48, -0.48, -1.0, -1.0, -1.0, 1.0, -0.20, 0.20]
+    let railYs: [Double] = [-1.0, -1.0, -0.44, 0.44, 1.0, 1.0, 0.44, -0.44, 0.0, 0.0, 1.0, 1.0]
     let nearS = 1.48
     let midS = 0.56
     let farS = 0.16
@@ -395,350 +236,157 @@ private func drawWarpTunnelScene(
         let baseAlpha = isFloorRunway ? (0.36 + 0.28 * fx.warpSurge) : (isSideMid ? 0.22 : (0.26 + 0.22 * fx.warpSurge))
         let railCol = isFloorRunway ? accent : farAccent
 
-        // Far segment
         canvas.drawLine(
             x1: vpX + rx * farS, y1: vpY + ry * farS,
             x2: vpX + rx * midS, y2: vpY + ry * midS,
             color: withAlpha(railCol, baseAlpha * 0.48),
-            width: isFloorRunway ? 1.8 : 1.5,
+            width: mLine(m, isFloorRunway ? 1.8 : 1.5),
             cap: DashLineCap.butt
         )
-        // Near foreground segment (brighter + thicker for crisp 3D depth)
         canvas.drawLine(
             x1: vpX + rx * midS, y1: vpY + ry * midS,
             x2: vpX + rx * nearS, y2: vpY + ry * nearS,
             color: withAlpha(lightenColor(railCol, 0.24), baseAlpha),
-            width: isFloorRunway ? 2.5 : 1.8,
+            width: mLine(m, isFloorRunway ? 2.4 : 1.7),
             cap: DashLineCap.butt
         )
 
-        // Animated light-pulses rushing down the floor runway rails toward the cockpit
         if isFloorRunway {
             for pIdx in 0..<3 {
                 let pu = dRem(toDouble(pIdx) / 3.0 + fx.railPulsePhase + (idx >= 10 ? 0.16 : 0.0), 1.0)
                 let sA = 0.17 * dExp(pu * 2.15)
                 let sB = sA * (1.15 + 0.20 * fx.warpSurge)
-                let fadeIn = dClamp(pu / 0.18, 0.0, 1.0)
-                let fadeOut = dClamp((1.0 - pu) / 0.15, 0.0, 1.0)
-                let pa = fadeIn * fadeOut * (0.48 + 0.50 * fx.warpSurge)
+                let pa = dClamp(pu / 0.18, 0.0, 1.0) * dClamp((1.0 - pu) / 0.15, 0.0, 1.0) * (0.48 + 0.50 * fx.warpSurge)
                 canvas.drawLine(
                     x1: vpX + rx * sA, y1: vpY + ry * sA,
                     x2: vpX + rx * sB, y2: vpY + ry * sB,
                     color: withAlpha(lightenColor(accent, 0.60), pa),
-                    width: 2.3 + 2.4 * pu,
+                    width: mLine(m, 2.2 + 2.2 * pu),
                     cap: DashLineCap.round
                 )
             }
         }
     }
 
-    // 9 Flying 3D Chamfered Octagonal Warp Gates (exponential 1/z expansion for true constant-speed camera flight)
+    // 9 Flying 3D Chamfered Octagonal Warp Gates
     let gateCount = 9
     for g in 0..<gateCount {
         let u = dRem(toDouble(g) / toDouble(gateCount) + fx.warpPhase, 1.0)
         let sc = 0.14 * dExp(u * 2.34)
         let grx = baseRx * sc
         let gry = baseRy * sc
-
-        let fadeIn = dClamp(u / 0.20, 0.0, 1.0)
-        let fadeOut = dClamp((1.0 - u) / 0.14, 0.0, 1.0)
-        let vis = fadeIn * fadeOut
+        let vis = dClamp(u / 0.20, 0.0, 1.0) * dClamp((1.0 - u) / 0.14, 0.0, 1.0)
         if vis > 0.01 {
             let gatePath = buildOctagonGatePath(cx: vpX, cy: vpY, rx: grx, ry: gry)
             let depthColor = mixColor(farAccent, lightenColor(accent, 0.30), u)
             let ringAlpha = vis * (0.28 + 0.52 * u) * (0.74 + 0.34 * fx.warpSurge)
-            let lw = 1.6 + 2.2 * u
-
-            // Outer soft plasma glow pass on mid-to-near gates
-            if u > 0.26 {
-                canvas.strokePath(
-                    path: gatePath,
-                    color: withAlpha(depthColor, ringAlpha * 0.30),
-                    lineWidth: lw * 2.9,
-                    cap: DashLineCap.butt,
-                    join: DashLineJoin.miter,
-                    dash: nil
-                )
-            }
-
-            // Crisp neon structural frame
-            canvas.strokePath(
-                path: gatePath,
-                color: withAlpha(depthColor, dMin(0.96, ringAlpha)),
-                lineWidth: lw,
-                cap: DashLineCap.butt,
-                join: DashLineJoin.miter,
-                dash: nil
-            )
-
-            // Luminous side flank chevrons & glowing runway cross-beam on approaching gates
-            if u > 0.22 {
-                let chX = grx * 0.48
-                let chY = gry * 0.44
-                let hiCol = withAlpha(lightenColor(accent, 0.62), dMin(0.98, ringAlpha * 1.25))
-                let hiW = lw + 1.15
-
-                // Left flank energy rail
-                canvas.drawLine(
-                    x1: vpX - grx, y1: vpY - chY,
-                    x2: vpX - grx, y2: vpY + chY,
-                    color: hiCol, width: hiW, cap: DashLineCap.round
-                )
-                // Right flank energy rail
-                canvas.drawLine(
-                    x1: vpX + grx, y1: vpY - chY,
-                    x2: vpX + grx, y2: vpY + chY,
-                    color: hiCol, width: hiW, cap: DashLineCap.round
-                )
-                // Floor runway cross-tie (strong forward-rush parallax cue!)
-                canvas.drawLine(
-                    x1: vpX - chX, y1: vpY + gry,
-                    x2: vpX + chX, y2: vpY + gry,
-                    color: withAlpha(pal.starWhite, dMin(0.90, ringAlpha * 1.08)),
-                    width: hiW * 0.94, cap: DashLineCap.round
-                )
-            }
+            let lw = mLine(m, 1.5 + 2.0 * u)
+            canvas.strokePath(path: gatePath, color: withAlpha(depthColor, dMin(0.96, ringAlpha)), lineWidth: lw, cap: DashLineCap.butt, join: DashLineJoin.miter, dash: nil)
         }
     }
 
-    // Distant Singularity Aperture Ring inside the tunnel core
-    let coreRx = 52.0 + 4.0 * idleBreath
-    let coreRy = 31.0 + 2.5 * idleBreath
-    let coreGate = buildOctagonGatePath(cx: vpX, cy: vpY, rx: coreRx, ry: coreRy)
-    canvas.strokePath(
-        path: coreGate,
-        color: withAlpha(accent, 0.30 + 0.18 * idleBreath + 0.18 * fx.warpSurge),
-        lineWidth: 2.0,
-        cap: DashLineCap.butt,
-        join: DashLineJoin.miter,
-        dash: nil
-    )
-
-    // 56 Coherent 3D Hyperspace Photon / Starlight Warp Streaks
-    let starCount = 56
-    for i in 0..<starCount {
+    // 48 Coherent 3D Hyperspace Photon Warp Streaks
+    for i in 0..<48 {
         let theta = hashUnit(i, 17) * 2.0 * DASH_PI
         let laneSpeed = 0.68 + 0.64 * hashUnit(i, 29)
-        let phase0 = hashUnit(i, 43)
-        let u = dRem(phase0 + fx.starPhase * laneSpeed, 1.0)
-
+        let u = dRem(hashUnit(i, 43) + fx.starPhase * laneSpeed, 1.0)
         let dx = dCos(theta) * 1.50
         let dy = dSin(theta) * 0.94
-        let r0 = 36.0 * dExp(u * 2.40)
-        let streakLen = (5.0 + 16.0 * u) + (30.0 + 128.0 * u) * fx.warpSurge * laneSpeed
-
-        let x1 = vpX + dx * r0
-        let y1 = vpY + dy * r0
-        let x2 = vpX + dx * (r0 + streakLen)
-        let y2 = vpY + dy * (r0 + streakLen)
-
-        let fadeIn = dClamp((u - 0.08) / 0.22, 0.0, 1.0)
-        let fadeOut = dClamp((1.0 - u) / 0.10, 0.0, 1.0)
-        let starAlpha = fadeIn * fadeOut * (0.36 + 0.60 * u) * (0.64 + 0.46 * fx.warpSurge)
-
+        let r0 = mPx(m, 34.0) * dExp(u * 2.38)
+        let streakLen = mPx(m, (5.0 + 15.0 * u) + (28.0 + 118.0 * u) * fx.warpSurge * laneSpeed)
+        let starAlpha = dClamp((u - 0.08) / 0.22, 0.0, 1.0) * dClamp((1.0 - u) / 0.10, 0.0, 1.0) * (0.36 + 0.60 * u) * (0.64 + 0.46 * fx.warpSurge)
         if starAlpha > 0.02 {
-            let tint: DashColor
-            if i % 4 == 0 {
-                tint = pal.starWhite
-            } else if i % 4 == 1 {
-                tint = accent
-            } else if i % 4 == 2 {
-                tint = lightenColor(farAccent, 0.38)
-            } else {
-                tint = fx.redlineGlow > 0.22 ? pal.amber : pal.cyan
-            }
-
-            if fx.warpSurge > 0.16 && u > 0.30 {
-                canvas.drawLine(
-                    x1: x1, y1: y1, x2: x2, y2: y2,
-                    color: withAlpha(tint, starAlpha * 0.30),
-                    width: 3.6 + 2.8 * u,
-                    cap: DashLineCap.round
-                )
-            }
-            canvas.drawLine(
-                x1: x1, y1: y1, x2: x2, y2: y2,
-                color: withAlpha(tint, dMin(0.98, starAlpha)),
-                width: 1.6 + 1.45 * u,
-                cap: DashLineCap.round
-            )
-            // Crisp photon star head
-            canvas.fillCircle(
-                cx: x2, cy: y2,
-                radius: 1.55 + 1.35 * u,
-                color: withAlpha(pal.starWhite, dMin(0.98, starAlpha * 1.18))
-            )
+            let tint = (i % 3 == 0) ? wp.starWhite : ((i % 3 == 1) ? accent : lightenColor(farAccent, 0.38))
+            let x1 = vpX + dx * r0
+            let y1 = vpY + dy * r0
+            let x2 = vpX + dx * (r0 + streakLen)
+            let y2 = vpY + dy * (r0 + streakLen)
+            canvas.drawLine(x1: x1, y1: y1, x2: x2, y2: y2, color: withAlpha(tint, dMin(0.98, starAlpha)), width: mLine(m, 1.5 + 1.3 * u), cap: DashLineCap.round)
         }
     }
 
-    // Seal the 4px far-right sliver beside Ninebot's right floating box (x=844..848, y=48..268)
-    canvas.fillRect(
-        rect: DashRect(x: 842.0, y: 48.0, width: 6.0, height: 222.0),
-        color: rgba(0.0, 0.0, 0.0)
+    // Dark translucent cockpit floor veil below midLoadSlot for crystal-clear telemetry contrast
+    let veilTop = stage.midLoadSlot.rect.minY - mHy(m, 8.0)
+    canvas.fillLinearGradient(
+        rect: DashRect(x: work.minX, y: veilTop, width: work.width, height: dMax(20.0, work.maxY - veilTop)),
+        x1: work.midX, y1: veilTop, x2: work.midX, y2: work.maxY,
+        colors: [rgba(2.0, 5.0, 14.0, 0.0), rgba(2.0, 6.0, 16.0, 0.72), rgba(1.0, 4.0, 12.0, 0.90)],
+        locations: [0.0, 0.40, 1.0]
     )
 
-    // Soft black optical feather along top keepout border (y = 48..74) so gates never look hard-cut
+    // Soft top feather along workRect.minY
     canvas.fillLinearGradient(
-        rect: DashRect(x: 0.0, y: 48.0, width: DASH_WIDTH, height: 28.0),
-        x1: 0.0, y1: 48.0, x2: 0.0, y2: 76.0,
-        colors: [rgba(0.0, 0.0, 0.0, 0.96), rgba(0.0, 0.0, 0.0, 0.0)]
+        rect: DashRect(x: work.minX, y: work.minY, width: work.width, height: mHy(m, 24.0)),
+        x1: work.midX, y1: work.minY, x2: work.midX, y2: work.minY + mHy(m, 24.0),
+        colors: [rgba(0.0, 0.0, 0.0, 0.92), rgba(0.0, 0.0, 0.0, 0.0)]
     )
-
-    // Seamless corner-feathered canopy mask bordering Ninebot right floating box (zero stair-step!)
-    canvas.fillLinearGradient(
-        rect: DashRect(x: 580.0, y: 48.0, width: 36.0, height: 220.0),
-        x1: 616.0, y1: 48.0, x2: 580.0, y2: 48.0,
-        colors: [rgba(0.0, 0.0, 0.0, 0.96), rgba(0.0, 0.0, 0.0, 0.0)]
-    )
-    canvas.fillLinearGradient(
-        rect: DashRect(x: 616.0, y: 268.0, width: 232.0, height: 24.0),
-        x1: 616.0, y1: 268.0, x2: 616.0, y2: 292.0,
-        colors: [rgba(0.0, 0.0, 0.0, 0.94), rgba(0.0, 0.0, 0.0, 0.0)]
-    )
-    canvas.drawRadialGradient(
-        cx: 616.0, cy: 268.0, radius: 34.0,
-        colors: [rgba(0.0, 0.0, 0.0, 0.90), rgba(0.0, 0.0, 0.0, 0.0)],
-        locations: [0.0, 1.0]
-    )
-
-    // Dark translucent cockpit console floor veil (y = 286..480) for ultra-crisp telemetry contrast
-    canvas.fillLinearGradient(
-        rect: DashRect(x: 0.0, y: 286.0, width: DASH_WIDTH, height: 194.0),
-        x1: 0.0, y1: 286.0, x2: 0.0, y2: 480.0,
-        colors: [
-            rgba(2.0, 5.0, 14.0, 0.0),
-            rgba(2.0, 6.0, 16.0, 0.68),
-            rgba(1.0, 4.0, 12.0, 0.88)
-        ],
-        locations: [0.0, 0.42, 1.0]
-    )
-
-    // Overdrive edge warp-pulse vignette (strictly inside safe zone, low-frequency 1.9 Hz)
-    if fx.redlineGlow > 0.08 {
-        let edgeA = fx.redlineGlow * (0.20 + 0.18 * redPulse)
-        canvas.fillLinearGradient(
-            rect: DashRect(x: 0.0, y: 48.0, width: 54.0, height: DASH_HEIGHT - 48.0),
-            x1: 0.0, y1: 0.0, x2: 54.0, y2: 0.0,
-            colors: [withAlpha(pal.crimson, edgeA), withAlpha(pal.crimson, 0.0)]
-        )
-        canvas.fillLinearGradient(
-            rect: DashRect(x: 0.0, y: DASH_HEIGHT - 44.0, width: DASH_WIDTH, height: 44.0),
-            x1: 0.0, y1: DASH_HEIGHT, x2: 0.0, y2: DASH_HEIGHT - 44.0,
-            colors: [withAlpha(pal.crimson, edgeA * 0.85), withAlpha(pal.crimson, 0.0)]
-        )
-    }
 
     canvas.restore()
 }
 
 private func drawWarpSpeedCore(
     canvas: NinebotThemeCanvas,
-    fx: WarpTunnelFXState,
-    s: NinebotThemeTelemetry,
-    pal: WarpPalette,
+    cx: Double,
+    cy: Double,
+    arcR: Double,
+    stage: ResponsiveStage,
+    ctx: DashThemeContext,
+    wp: WarpPalette,
     idleBreath: Double,
     redPulse: Double
 ) {
-    let cx = 424.0
-    let cy = 178.0
-    let accent = warpAmbientAccent(fx: fx, pal: pal)
+    let m = ctx.metrics
+    let fx = ctx.fx
+    let s = ctx.s
+    let accent = warpReactiveAccent(fx: fx, pal: wp)
+    let rs = arcR / 136.0
 
-    // Optical readability sanctuary directly behind hero speed so dynamic warp gates never obscure digits
     canvas.drawRadialGradient(
-        cx: cx, cy: cy + 2.0, radius: 132.0,
-        colors: [
-            rgba(2.0, 7.0, 18.0, 0.86),
-            rgba(2.0, 7.0, 18.0, 0.64),
-            rgba(2.0, 7.0, 18.0, 0.0)
-        ],
+        cx: cx, cy: cy, radius: arcR * 0.98,
+        colors: [rgba(2.0, 7.0, 18.0, 0.88), rgba(2.0, 7.0, 18.0, 0.64), rgba(2.0, 7.0, 18.0, 0.0)],
         locations: [0.0, 0.62, 1.0]
     )
 
-    // Subtle upper-left source status badge (tiny footprint, preserves 95% of left tunnel view)
-    let srcInfo = sourceIndicator(s: s, darkStyle: true)
-    let srcDotX = 28.0
-    let srcDotY = 76.0
-    canvas.drawRadialGlow(
-        cx: srcDotX, cy: srcDotY, radius: 9.0,
-        innerColor: withAlpha(srcInfo.color, 0.55 + 0.25 * idleBreath),
-        outerColor: withAlpha(srcInfo.color, 0.0)
-    )
-    canvas.fillCircle(cx: srcDotX, cy: srcDotY, radius: 4.0, color: srcInfo.color)
-    canvas.drawText(
-        text: srcInfo.label,
-        x: srcDotX + 12.0, y: srcDotY,
-        size: 13.0, weight: DashFontWeight.bold,
-        color: rgba(224.0, 240.0, 255.0, 0.92),
-        align: DashTextAlign.left, monoDigits: true
-    )
+    // Source status dot in cruise mode
+    let cruiseAlpha = dClamp(1.0 - stage.navMixEase * 2.0, 0.0, 1.0)
+    if cruiseAlpha > 0.04 {
+        let src = sourceIndicator(s: s, darkStyle: true)
+        let sx = stage.upperFreeRect.minX + mWx(m, 22.0)
+        let sy = stage.workRect.minY + mHy(m, 24.0)
+        canvas.fillCircle(cx: sx, cy: sy, radius: mPx(m, 4.0), color: withAlpha(src.color, cruiseAlpha))
+        canvas.drawText(text: src.label, x: sx + mWx(m, 11.0), y: sy, size: mSp(m, 12.5), weight: DashFontWeight.bold, color: rgba(224.0, 240.0, 255.0, 0.92 * cruiseAlpha), align: DashTextAlign.left, monoDigits: true)
+    }
 
-    // Mandatory Current Time Crown at top center (y = 74, clear of y = 48 keepout!)
-    let timeText = s.formattedDuration
-    let crownY = 74.0
-    canvas.drawLine(
-        x1: cx - 78.0, y1: crownY, x2: cx - 61.0, y2: crownY,
-        color: withAlpha(accent, 0.62), width: 2.0, cap: DashLineCap.round
-    )
-    canvas.drawLine(
-        x1: cx + 61.0, y1: crownY, x2: cx + 78.0, y2: crownY,
-        color: withAlpha(accent, 0.62), width: 2.0, cap: DashLineCap.round
-    )
-    canvas.fillCircle(cx: cx - 61.0, cy: crownY, radius: 2.3, color: pal.starWhite)
-    canvas.fillCircle(cx: cx + 61.0, cy: crownY, radius: 2.3, color: pal.starWhite)
+    // Mandatory Current Time (`HH:mm`) Crown
+    let crownY = stage.workRect.minY + mHy(m, 24.0)
+    let wingLineOut = mWx(m, 68.0)
+    let wingLineIn = mWx(m, 38.0)
+    canvas.drawLine(x1: cx - wingLineOut, y1: crownY, x2: cx - wingLineIn, y2: crownY, color: withAlpha(accent, 0.62), width: mLine(m, 1.8), cap: DashLineCap.round)
+    canvas.drawLine(x1: cx + wingLineIn, y1: crownY, x2: cx + wingLineOut, y2: crownY, color: withAlpha(accent, 0.62), width: mLine(m, 1.8), cap: DashLineCap.round)
     canvas.drawText(
-        text: timeText,
+        text: s.formattedDuration,
         x: cx, y: crownY,
-        size: 19.0, weight: DashFontWeight.heavy,
-        color: pal.starWhite,
-        align: DashTextAlign.center, monoDigits: true,
-        glowColor: withAlpha(accent, 0.48)
+        size: mSp(m, 21.0), weight: DashFontWeight.heavy,
+        color: wp.starWhite, align: DashTextAlign.center, monoDigits: true,
+        glowColor: withAlpha(accent, 0.45)
     )
 
-    // Twin Symmetrical Holographic Warp Velocity Arcs (left & right brackets around Hero Speed)
-    let arcR = 136.0
+    // Twin Symmetrical Holographic Warp Velocity Arcs
     let arcSweep = 78.0
     let leftStart = 141.0
     let leftEnd = 219.0
     let rightStart = -39.0
     let rightEnd = 39.0
+    let arcW = dMax(4.0, 8.2 * rs)
 
-    // Outer technical hairline framing rings
-    canvas.drawArc(
-        cx: cx, cy: cy, radius: arcR + 12.0,
-        startDeg: leftStart + 4.0, endDeg: leftEnd - 4.0,
-        color: withAlpha(accent, 0.28), lineWidth: 1.8, cap: DashLineCap.round
-    )
-    canvas.drawArc(
-        cx: cx, cy: cy, radius: arcR + 12.0,
-        startDeg: rightStart + 4.0, endDeg: rightEnd - 4.0,
-        color: withAlpha(accent, 0.28), lineWidth: 1.8, cap: DashLineCap.round
-    )
+    canvas.drawArc(cx: cx, cy: cy, radius: arcR, startDeg: leftStart, endDeg: leftEnd, color: rgba(255.0, 255.0, 255.0, 0.10), lineWidth: arcW, cap: DashLineCap.butt)
+    canvas.drawArc(cx: cx, cy: cy, radius: arcR, startDeg: rightStart, endDeg: rightEnd, color: rgba(255.0, 255.0, 255.0, 0.10), lineWidth: arcW, cap: DashLineCap.butt)
+    drawNOSArc(canvas: canvas, ctx: ctx, cx: cx, cy: cy,
+               radius: arcR + mPx(m, 8), start: leftStart, end: 360 + rightEnd,
+               labelX: cx + arcR * 0.54, labelY: cy + arcR * 0.73,
+               gap: leftEnd...(360 + rightStart))
 
-    // Base recessed tracks + top crimson redline zone preview
-    canvas.drawArc(
-        cx: cx, cy: cy, radius: arcR,
-        startDeg: leftStart, endDeg: leftEnd,
-        color: rgba(255.0, 255.0, 255.0, 0.09), lineWidth: 8.5, cap: DashLineCap.butt
-    )
-    canvas.drawArc(
-        cx: cx, cy: cy, radius: arcR,
-        startDeg: rightStart, endDeg: rightEnd,
-        color: rgba(255.0, 255.0, 255.0, 0.09), lineWidth: 8.5, cap: DashLineCap.butt
-    )
-    let redSpan = arcSweep * 0.18
-    canvas.drawArc(
-        cx: cx, cy: cy, radius: arcR,
-        startDeg: leftEnd - redSpan, endDeg: leftEnd,
-        color: withAlpha(pal.crimson, 0.30), lineWidth: 8.5, cap: DashLineCap.butt
-    )
-    canvas.drawArc(
-        cx: cx, cy: cy, radius: arcR,
-        startDeg: rightStart, endDeg: rightStart + redSpan,
-        color: withAlpha(pal.crimson, 0.30), lineWidth: 8.5, cap: DashLineCap.butt
-    )
-
-    // Continuous smooth-fill multi-band velocity arcs (24 smooth micro-bands + fractional tip)
-    let bands = 24
+    let bands = 20
     let bandDeg = arcSweep / toDouble(bands)
     let exactBands = fx.speedFrac * toDouble(bands)
     if exactBands > 0.02 {
@@ -746,94 +394,30 @@ private func drawWarpSpeedCore(
             let fill = dClamp(exactBands - toDouble(b), 0.0, 1.0)
             if fill > 0.01 {
                 let t = (toDouble(b) + fill) / toDouble(bands)
-                let col = warpHeatColor(t, pal: pal)
+                let col = warpHeatColor(t, pal: wp)
                 let la0 = leftStart + toDouble(b) * bandDeg
                 let la1 = la0 + bandDeg * fill + 0.35
                 let ra1 = rightEnd - toDouble(b) * bandDeg
                 let ra0 = ra1 - bandDeg * fill - 0.35
-
-                // Soft plasma aura
-                canvas.drawArc(
-                    cx: cx, cy: cy, radius: arcR,
-                    startDeg: la0, endDeg: la1,
-                    color: withAlpha(col, 0.28 * fill), lineWidth: 18.0, cap: DashLineCap.butt
-                )
-                canvas.drawArc(
-                    cx: cx, cy: cy, radius: arcR,
-                    startDeg: ra0, endDeg: ra1,
-                    color: withAlpha(col, 0.28 * fill), lineWidth: 18.0, cap: DashLineCap.butt
-                )
-                // Crisp solid core
-                canvas.drawArc(
-                    cx: cx, cy: cy, radius: arcR,
-                    startDeg: la0, endDeg: la1,
-                    color: withAlpha(lightenColor(col, 0.18), 0.96 * fill), lineWidth: 8.5, cap: DashLineCap.butt
-                )
-                canvas.drawArc(
-                    cx: cx, cy: cy, radius: arcR,
-                    startDeg: ra0, endDeg: ra1,
-                    color: withAlpha(lightenColor(col, 0.18), 0.96 * fill), lineWidth: 8.5, cap: DashLineCap.butt
-                )
+                canvas.drawArc(cx: cx, cy: cy, radius: arcR, startDeg: la0, endDeg: la1, color: withAlpha(lightenColor(col, 0.18), 0.96 * fill), lineWidth: arcW, cap: DashLineCap.butt)
+                canvas.drawArc(cx: cx, cy: cy, radius: arcR, startDeg: ra0, endDeg: ra1, color: withAlpha(lightenColor(col, 0.18), 0.96 * fill), lineWidth: arcW, cap: DashLineCap.butt)
             }
         }
-
-        // Twin gliding plasma comet tips at exact continuous float position
-        let tipCol = warpHeatColor(fx.speedFrac, pal: pal)
-        let lTipRad = (leftStart + fx.speedFrac * arcSweep) * DASH_PI / 180.0
-        let rTipRad = (rightEnd - fx.speedFrac * arcSweep) * DASH_PI / 180.0
-        let ltx = cx + dCos(lTipRad) * arcR
-        let lty = cy + dSin(lTipRad) * arcR
-        let rtx = cx + dCos(rTipRad) * arcR
-        let rty = cy + dSin(rTipRad) * arcR
-
-        canvas.drawRadialGlow(
-            cx: ltx, cy: lty, radius: 22.0,
-            innerColor: withAlpha(tipCol, 0.88), outerColor: withAlpha(tipCol, 0.0)
-        )
-        canvas.drawRadialGlow(
-            cx: rtx, cy: rty, radius: 22.0,
-            innerColor: withAlpha(tipCol, 0.88), outerColor: withAlpha(tipCol, 0.0)
-        )
-        canvas.fillCircle(cx: ltx, cy: lty, radius: 4.5, color: pal.starWhite)
-        canvas.fillCircle(cx: rtx, cy: rty, radius: 4.5, color: pal.starWhite)
     }
 
-    // Crisp calibrated tick marks on inner rim of twin velocity arcs
-    for tickIdx in 0...4 {
-        let tf = toDouble(tickIdx) / 4.0
-        let lit = tf <= fx.speedFrac + 0.01
-        let lRad = (leftStart + tf * arcSweep) * DASH_PI / 180.0
-        let rRad = (rightEnd - tf * arcSweep) * DASH_PI / 180.0
-        let tCol = lit ? pal.starWhite : rgba(160.0, 198.0, 232.0, 0.44)
-        let rIn = arcR - 12.0
-        let rOut = arcR - 5.0
-        canvas.drawLine(
-            x1: cx + dCos(lRad) * rIn, y1: cy + dSin(lRad) * rIn,
-            x2: cx + dCos(lRad) * rOut, y2: cy + dSin(lRad) * rOut,
-            color: tCol, width: 2.2, cap: DashLineCap.round
-        )
-        canvas.drawLine(
-            x1: cx + dCos(rRad) * rIn, y1: cy + dSin(rRad) * rIn,
-            x2: cx + dCos(rRad) * rOut, y2: cy + dSin(rRad) * rOut,
-            color: tCol, width: 2.2, cap: DashLineCap.round
-        )
-    }
-
-    // L1 Hero Speed Numerals (136 pt heavy, 3-digit >= 104 pt, strictly monoDigits)
+    // L1 Hero Speed Numerals
     let speedText = "\(iMax(0, roundInt(s.speedKmh)))"
-    let digitSize = speedText.count >= 3 ? 104.0 : 136.0
+    let basePt = strLen(speedText) >= 3 ? 98.0 : 126.0
+    let digitSz = dMax(mSp(m, 42.0), basePt * rs)
     let bottomTint = fx.redlineGlow > 0.20
         ? mixColor(rgba(218.0, 246.0, 255.0), rgba(255.0, 146.0, 168.0), fx.redlineGlow)
         : mixColor(rgba(218.0, 248.0, 255.0), lightenColor(accent, 0.56), 0.36 + 0.34 * fx.warpSurge)
-    let speedGlow = withAlpha(
-        fx.redlineGlow > 0.25 ? pal.crimson : accent,
-        0.54 + 0.26 * fx.warpSurge + 0.16 * fx.redlineGlow * redPulse
-    )
+    let speedGlow = withAlpha(fx.redlineGlow > 0.25 ? wp.crimson : accent, 0.52 + 0.24 * fx.warpSurge + 0.14 * fx.redlineGlow * redPulse)
 
     canvas.drawGradientText(
         text: speedText,
-        x: cx, y: cy - 2.0,
-        size: digitSize,
+        x: cx, y: cy - 2.0 * rs,
+        size: digitSz,
         colors: [rgba(255.0, 255.0, 255.0), rgba(244.0, 252.0, 255.0), bottomTint],
         glowColor: speedGlow,
         skew: 0.08,
@@ -841,512 +425,271 @@ private func drawWarpSpeedCore(
         kern: 0.0,
         horizontal: false
     )
-
     canvas.drawText(
         text: "KM/H",
-        x: cx, y: cy + 68.0,
-        size: 14.5, weight: DashFontWeight.heavy,
-        color: mixColor(pal.iceLabel, pal.starWhite, 0.38),
-        align: DashTextAlign.center, monoDigits: false,
-        glowColor: withAlpha(accent, 0.38), skew: 0.0, kern: 3.6
+        x: cx, y: cy + 60.0 * rs,
+        size: mSp(m, 13.5), weight: DashFontWeight.heavy,
+        color: mixColor(wp.iceLabel, wp.starWhite, 0.38),
+        align: DashTextAlign.center, glowColor: withAlpha(accent, 0.35), kern: mPx(m, 3.2)
     )
 }
 
 private func drawWarpThrusterBar(
     canvas: NinebotThemeCanvas,
-    fx: WarpTunnelFXState,
-    s: NinebotThemeTelemetry,
-    reading: PowerReading,
-    pal: WarpPalette,
+    stage: ResponsiveStage,
+    ctx: DashThemeContext,
+    wp: WarpPalette,
     redPulse: Double
 ) {
-    // Straight upright segmented plasma cell bar centered at cx=424, safely below y=268 keepout.
-    // All regen & output cells fill full inner height uniformly (like precision battery cells).
-    let accent = warpAmbientAccent(fx: fx, pal: pal)
-    let outerRect = DashRect(x: 122.0, y: 290.0, width: 604.0, height: 34.0)
-    let innerRect = outerRect.insetBy(dx: 3.0, dy: 3.0)
-    let cellY = outerRect.minY + 5.0
-    let cellH = outerRect.height - 10.0
-    let cellR = 2.6
-    let leftX = outerRect.minX + 6.0
-    let zeroX = 240.0
-    let rightX = outerRect.maxX - 6.0
+    let m = ctx.metrics
+    let fx = ctx.fx
+    let band = stage.midLoadSlot.rect
 
-    // Outer straight sci-fi energy rail housing + recessed dark well
-    let outerPath = DashPath()
-    outerPath.addRoundedRect(outerRect, 7.0)
-    canvas.fillPath(path: outerPath, color: rgba(5.0, 12.0, 26.0, 0.88))
+    let leftPillW = mWx(m, 44.0)
+    let rightPillW = mWx(m, 74.0)
+    let outerX = band.minX + leftPillW + mWx(m, 8.0)
+    let outerW = dMax(80.0, band.width - leftPillW - rightPillW - mWx(m, 16.0))
+    let outerH = dClamp(band.height * 0.34, mHy(m, 22.0), mHy(m, 34.0))
+    let outerY = band.minY + mHy(m, 10.0)
+    let outerRect = DashRect(x: outerX, y: outerY, width: outerW, height: outerH)
+    // Spec v3.2: Frameless floating warp energy cells — NO outer rounded box border or pill borders!
 
-    let innerPath = DashPath()
-    innerPath.addRoundedRect(innerRect, 5.0)
-    canvas.fillPath(path: innerPath, color: rgba(2.0, 6.0, 15.0, 0.72))
+    let pad = mWx(m, 2.0)
+    let cellY = outerRect.minY + mHy(m, 4.0)
+    let cellH = dMax(6.0, outerRect.height - mHy(m, 8.0))
+    let zeroX = outerRect.minX + outerRect.width * 0.20
 
-    canvas.strokePath(
-        path: outerPath,
-        color: withAlpha(accent, 0.48),
-        lineWidth: 1.8, cap: DashLineCap.butt, join: DashLineJoin.miter, dash: nil
-    )
-
-    // Left bay: Regen / Braking cells (6 upright full-height cells filling right-to-left from zeroX)
+    // Left Regen / Braking cells (6 cells)
     let regCells = 6
-    let regGap = 3.2
-    let regRightEdge = zeroX - 8.0
-    let regSpan = regRightEdge - leftX
-    let regCellW = (regSpan - regGap * toDouble(regCells - 1)) / toDouble(regCells)
-    let regExact = fx.powerRegFill * toDouble(regCells)
+    let regGap = mWx(m, 2.8)
+    let regRightEdge = zeroX - mWx(m, 6.0)
+    let regSpan = dMax(18.0, regRightEdge - (outerRect.minX + pad))
+    let regCellW = dMax(2.0, (regSpan - regGap * toDouble(regCells - 1)) / toDouble(regCells))
+    let regExact = fx.loadRegenFrac * toDouble(regCells)
 
     for i in 0..<regCells {
         let xR = regRightEdge - toDouble(i) * (regCellW + regGap)
-        let xL = xR - regCellW
-        let rect = DashRect(x: xL, y: cellY, width: regCellW, height: cellH)
+        let rect = DashRect(x: xR - regCellW, y: cellY, width: regCellW, height: cellH)
         let cell = DashPath()
-        cell.addRoundedRect(rect, cellR)
-
+        cell.addRoundedRect(rect, mPx(m, 2.2))
         let fill = dClamp(regExact - toDouble(i), 0.0, 1.0)
         if fill > 0.02 {
-            let col = mixColor(pal.emerald, pal.starWhite, 0.16 * fill)
-            canvas.save()
-            canvas.setShadow(blur: 8.0 * fill, color: withAlpha(pal.emerald, 0.72))
-            canvas.fillPath(path: cell, color: withAlpha(col, 0.30 + 0.70 * fill))
-            canvas.restore()
-
-            // Crisp top specular capsule highlight
-            let hiRect = DashRect(x: xL + 1.5, y: cellY + 1.5, width: dMax(2.0, regCellW - 3.0), height: 3.2)
-            let hiPath = DashPath()
-            hiPath.addRoundedRect(hiRect, 1.4)
-            canvas.fillPath(path: hiPath, color: rgba(255.0, 255.0, 255.0, 0.32 * fill))
+            canvas.fillPath(path: cell, color: withAlpha(wp.emerald, 0.32 + 0.68 * fill))
         } else {
-            canvas.fillPath(path: cell, color: withAlpha(pal.emerald, 0.13))
+            canvas.fillPath(path: cell, color: withAlpha(wp.emerald, 0.13))
         }
     }
 
-    // Right bay: Forward Plasma Thrust cells (28 upright full-height battery-style cells + continuous flare)
-    let outX0 = zeroX + 8.0
-    let outCells = 28
-    let outGap = 3.0
-    let outSpan = rightX - outX0
-    let outCellW = (outSpan - outGap * toDouble(outCells - 1)) / toDouble(outCells)
-    let outExact = fx.powerOutFill * toDouble(outCells)
-    let holdIdx = fx.powerHoldFill > 0.02 ? iMin(outCells - 1, iMax(0, ceilInt(fx.powerHoldFill * toDouble(outCells)) - 1)) : -1
+    // Right Output / Acceleration cells (26 cells)
+    let outX0 = zeroX + mWx(m, 6.0)
+    let outCells = 26
+    let outGap = mWx(m, 2.6)
+    let outSpan = dMax(40.0, (outerRect.maxX - pad) - outX0)
+    let outCellW = dMax(2.0, (outSpan - outGap * toDouble(outCells - 1)) / toDouble(outCells))
+    let outExact = fx.loadOutFrac * toDouble(outCells)
+    let holdIdx = fx.loadHoldFrac > 0.02 ? iMin(outCells - 1, iMax(0, ceilInt(fx.loadHoldFrac * toDouble(outCells)) - 1)) : -1
 
     for i in 0..<outCells {
         let t = toDouble(i + 1) / toDouble(outCells)
         let x = outX0 + toDouble(i) * (outCellW + outGap)
         let rect = DashRect(x: x, y: cellY, width: outCellW, height: cellH)
         let cell = DashPath()
-        cell.addRoundedRect(rect, cellR)
-
+        cell.addRoundedRect(rect, mPx(m, 2.2))
         let fill = dClamp(outExact - toDouble(i), 0.0, 1.0)
         if fill > 0.02 {
-            let base = warpHeatColor(t, pal: pal)
-            let isHead = (outExact - toDouble(i)) <= 2.2
-            let flashBoost = (reading.level == PowerLevel.max ? 0.20 * redPulse : 0.0)
-            let col = lightenColor(base, (isHead ? 0.32 * fill : 0.08) + flashBoost)
-            canvas.save()
-            if isHead || t > 0.65 {
-                canvas.setShadow(blur: 7.0 + 7.0 * fx.powerOutFill, color: withAlpha(base, 0.78 * fill))
-            }
-            canvas.fillPath(path: cell, color: withAlpha(col, 0.26 + 0.74 * fill))
-            canvas.restore()
-
-            // Crisp top specular capsule highlight for tactile depth
-            let hiRect = DashRect(x: x + 1.5, y: cellY + 1.5, width: dMax(2.0, outCellW - 3.0), height: 3.2)
-            let hiPath = DashPath()
-            hiPath.addRoundedRect(hiRect, 1.4)
-            canvas.fillPath(path: hiPath, color: rgba(255.0, 255.0, 255.0, 0.34 * fill))
+            let base = warpHeatColor(t, pal: wp)
+            canvas.fillPath(path: cell, color: withAlpha(lightenColor(base, 0.16), 0.28 + 0.72 * fill))
         } else if i == holdIdx {
-            canvas.save()
-            canvas.setShadow(blur: 6.0, color: rgba(255.0, 255.0, 255.0, 0.75))
-            canvas.fillPath(path: cell, color: rgba(255.0, 255.0, 255.0, 0.92))
-            canvas.restore()
+            canvas.fillPath(path: cell, color: rgba(255.0, 255.0, 255.0, 0.90))
         } else {
-            let dimCol = t > 0.82 ? withAlpha(pal.crimson, 0.18) : rgba(255.0, 255.0, 255.0, 0.085)
-            canvas.fillPath(path: cell, color: dimCol)
+            canvas.fillPath(path: cell, color: t > 0.82 ? withAlpha(wp.crimson, 0.18) : rgba(255.0, 255.0, 255.0, 0.085))
         }
     }
 
-    // Continuous sliding plasma flare at exact float thrust tip (eliminates any cell-stepping feel)
-    if fx.powerOutFill > 0.03 {
-        let headX = outX0 + fx.powerOutFill * outSpan
-        let headY = outerRect.midY
-        let headCol = warpHeatColor(fx.powerOutFill, pal: pal)
-        canvas.drawRadialGlow(
-            cx: headX, cy: headY,
-            radius: 16.0 + 16.0 * fx.powerOutFill,
-            innerColor: withAlpha(lightenColor(headCol, 0.48), 0.74 + 0.24 * fx.powerOutFill),
-            outerColor: withAlpha(headCol, 0.0)
-        )
+    if fx.loadOutFrac > 0.03 {
+        let headX = outX0 + fx.loadOutFrac * outSpan
+        let headCol = warpHeatColor(fx.loadOutFrac, pal: wp)
+        canvas.drawRadialGlow(cx: headX, cy: outerRect.midY, radius: mPx(m, 15.0 + 14.0 * fx.loadOutFrac), innerColor: withAlpha(lightenColor(headCol, 0.45), 0.72), outerColor: withAlpha(headCol, 0.0))
     }
 
-    // Upright Luminous Zero Divider Notch
-    canvas.drawLine(
-        x1: zeroX, y1: outerRect.minY + 2.0,
-        x2: zeroX, y2: outerRect.maxY - 2.0,
-        color: rgba(246.0, 252.0, 255.0, 0.96),
-        width: 3.0, cap: DashLineCap.round
-    )
+    canvas.drawLine(x1: zeroX, y1: outerRect.minY + 2.0, x2: zeroX, y2: outerRect.maxY - 2.0, color: wp.starWhite, width: mLine(m, 2.6), cap: DashLineCap.round)
 
-    // Left & Right scale end-labels vertically centered with the straight bar
     let isPowerMode = fx.powerMix >= 0.5
     let leftTag = isPowerMode ? "回收" : "制动"
-    let rightTag = isPowerMode ? "\(roundInt(reading.outputScale)) W" : "0.65 G"
-    let labelMidY = outerRect.midY
-
-    canvas.drawPill(
-        rect: DashRect(x: outerRect.minX - 50.0, y: labelMidY - 13.0, width: 42.0, height: 26.0),
-        fill: rgba(2.0, 6.0, 16.0, 0.78),
-        stroke: withAlpha(pal.emerald, 0.26),
-        radius: 6.0
-    )
-    canvas.drawText(
-        text: leftTag,
-        x: outerRect.minX - 29.0, y: labelMidY,
-        size: 13.5, weight: DashFontWeight.bold,
-        color: fx.powerRegFill > 0.05 ? pal.emerald : rgba(112.0, 236.0, 194.0, 0.92),
-        align: DashTextAlign.center
-    )
-
-    let rightTagCol = fx.redlineGlow > 0.2 ? rgba(255.0, 164.0, 184.0) : pal.starWhite
-    canvas.drawPill(
-        rect: DashRect(x: outerRect.maxX + 8.0, y: labelMidY - 13.0, width: 76.0, height: 26.0),
-        fill: rgba(2.0, 6.0, 16.0, 0.78),
-        stroke: withAlpha(fx.redlineGlow > 0.2 ? pal.crimson : pal.cyan, 0.30),
-        radius: 6.0
-    )
-    canvas.drawText(
-        text: rightTag,
-        x: outerRect.maxX + 46.0, y: labelMidY,
-        size: 13.5, weight: DashFontWeight.bold,
-        color: rightTagCol,
-        align: DashTextAlign.center, monoDigits: true
-    )
+    let rightTag = isPowerMode ? "\(roundInt(ctx.power.outputScale)) W" : "0.65 G"
+    canvas.drawText(text: leftTag, x: band.minX + leftPillW * 0.5, y: outerRect.midY, size: mSp(m, 12.5), weight: DashFontWeight.bold, color: wp.emerald, align: DashTextAlign.center)
+    canvas.drawText(text: rightTag, x: outerRect.maxX + mWx(m, 8.0) + rightPillW * 0.5, y: outerRect.midY, size: mSp(m, 12.5), weight: DashFontWeight.bold, color: wp.starWhite, align: DashTextAlign.center, monoDigits: true)
 }
 
 private func drawWarpTelemetryDeck(
     canvas: NinebotThemeCanvas,
-    fx: WarpTunnelFXState,
-    s: NinebotThemeTelemetry,
-    reading: PowerReading,
-    bat: BatteryPresentation,
-    pal: WarpPalette,
+    stage: ResponsiveStage,
+    ctx: DashThemeContext,
+    wp: WarpPalette,
+    pal: DashThemePalette,
     redPulse: Double
 ) {
-    let cx = 424.0
-    let accent = warpAmbientAccent(fx: fx, pal: pal)
-    let isPowerMode = fx.powerMix >= 0.5
-    let modeAlpha = dClamp(dAbs(fx.powerMix - 0.5) * 2.0, 0.22, 1.0)
+    let m = ctx.metrics
+    let fx = ctx.fx
+    let s = ctx.s
+    let bat = ctx.battery
+    let accent = warpReactiveAccent(fx: fx, pal: wp)
 
-    // =========================================================================
-    // CENTER: Hero Real-Time Power (full integer W) <-> Longitudinal G-Force
-    // =========================================================================
-    let text: String
-    let heroUnitText: String
-    let heroColor: DashColor
-    let heroGlow: DashColor?
-    let captionText: String
+    let leftWingL = stage.lowerLeftSlot.rect.minX + mWx(m, 6.0)
+    let rightWingR = stage.lowerRightSlot.rect.maxX - mWx(m, 6.0)
+    let totalSpan = dMax(160.0, rightWingR - leftWingL)
+    let wingW = dMin(totalSpan * 0.29, mWx(m, 222.0))
+    let leftWingR = leftWingL + wingW
+    let rightWingL = rightWingR - wingW
+    let centerCx = (leftWingR + rightWingL) * 0.5
 
-    if isPowerMode {
-        let wVal = s.vehiclePowerWatts ?? 0.0
-        let roundedW = roundInt(wVal)
-        text = "\(roundedW)"
-        heroUnitText = "W"
-        if fx.powerRegFill > 0.04 {
-            heroColor = pal.emerald
-            heroGlow = withAlpha(pal.emerald, 0.58)
-        } else if fx.powerOutFill > 0.08 {
-            let hc = warpHeatColor(fx.powerOutFill, pal: pal)
-            heroColor = mixColor(pal.starWhite, lightenColor(hc, 0.45), 0.32 + 0.36 * fx.powerOutFill)
-            heroGlow = withAlpha(hc, 0.44 + 0.38 * fx.powerOutFill + 0.14 * fx.redlineGlow * redPulse)
-        } else {
-            heroColor = pal.starWhite
-            heroGlow = withAlpha(pal.cyan, 0.30)
-        }
+    let deckTop = stage.midLoadSlot.rect.minY + mHy(m, 56.0)
+    let labelY = deckTop + mHy(m, 18.0)
+    let bigValY = deckTop + mHy(m, 48.0)
+    let barY = stage.lowerLeftSlot.rect.maxY - mHy(m, 34.0)
+    let subRowY = stage.lowerLeftSlot.rect.maxY - mHy(m, 10.0)
+
+    // === CENTER: Unified Integer-Watt Power (`W`) <-> Longitudinal G (`±G`) ===
+    let pm = dClamp(fx.powerMix, 0.0, 1.0)
+    let gm = 1.0 - pm
+    let valY = deckTop + mHy(m, 36.0)
+    let capY = deckTop + mHy(m, 72.0)
+
+    if pm > 0.02 {
+        let wVal = s.vehiclePowerWatts ?? fx.lastValidPowerWatts
+        let parts = splitPowerValue(wVal, percentage: s.powerPercentDisplay, compact: false)
+        let text = parts.value
+        let hc = warpHeatColor(fx.loadOutFrac, pal: wp)
+        let heroCol = fx.loadRegenFrac > 0.04 ? wp.emerald : (fx.loadOutFrac > 0.08 ? mixColor(wp.starWhite, lightenColor(hc, 0.45), 0.34) : wp.starWhite)
         let peakW = roundInt(dMax(s.peakPowerWatts, dMax(0.0, wVal)))
-        let pPrefix = fx.powerRegFill > 0.04 ? "动能回收" : "实时功率"
-        captionText = peakW > 0 ? "\(pPrefix) · 峰值 \(peakW) W" : pPrefix
-    } else {
+        let pPrefix = fx.loadRegenFrac > 0.04 ? "动能回收" : "实时功率"
+        let capText = peakW > 0 ? "\(pPrefix) · 峰值 \(peakW) W" : pPrefix
+
+        let splitX = centerCx + mWx(m, toDouble(strLen(text)) * 10.5 - 12.0)
+        canvas.drawText(text: text, x: splitX, y: valY, size: mSp(m, 38.0), weight: DashFontWeight.heavy, color: withAlpha(heroCol, pm), align: DashTextAlign.right, monoDigits: true, glowColor: withAlpha(hc, 0.45 * pm), skew: 0.06)
+        canvas.drawText(text: parts.unit, x: splitX + mWx(m, 7.0), y: valY + mHy(m, 5.0), size: mSp(m, 17.0), weight: DashFontWeight.heavy, color: withAlpha(fx.loadRegenFrac > 0.04 ? wp.emerald : accent, pm), align: DashTextAlign.left)
+        canvas.drawText(text: capText, x: centerCx, y: capY, size: mSp(m, 12.5), weight: DashFontWeight.bold, color: withAlpha(wp.iceLabel, 0.92 * pm), align: DashTextAlign.center, monoDigits: true)
+    }
+    if gm > 0.02 {
         let g = s.longitudinalG
-        text = dAbs(g) < 0.03 ? "0.00" : fmtSigned2(g)
-        heroUnitText = "G"
-        if g < -0.03 {
-            heroColor = pal.emerald
-            heroGlow = withAlpha(pal.emerald, 0.55)
-        } else if g > 0.03 {
-            let hc = warpHeatColor(fx.powerOutFill, pal: pal)
-            heroColor = mixColor(pal.starWhite, lightenColor(hc, 0.45), 0.30 + 0.38 * fx.powerOutFill)
-            heroGlow = withAlpha(hc, 0.48)
-        } else {
-            heroColor = pal.starWhite
-            heroGlow = withAlpha(pal.cyan, 0.26)
-        }
+        let text = dAbs(g) < 0.03 ? "0.00" : fmtSigned2(g)
+        let gCol = g < -0.03 ? wp.emerald : wp.starWhite
         let gPrefix = g < -0.03 ? "纵向制动" : "纵向加速"
-        captionText = fx.peakAbsG > 0.03 ? "\(gPrefix) · 峰值 \(fmt2(fx.peakAbsG)) G" : gPrefix
+        let capText = fx.gPeak > 0.03 ? "\(gPrefix) · 峰值 \(fmt2(fx.gPeak)) G" : gPrefix
+
+        let splitX = centerCx + mWx(m, 30.0)
+        canvas.drawText(text: text, x: splitX, y: valY, size: mSp(m, 36.0), weight: DashFontWeight.heavy, color: withAlpha(gCol, gm), align: DashTextAlign.right, monoDigits: true, skew: 0.06)
+        canvas.drawText(text: "G", x: splitX + mWx(m, 7.0), y: valY + mHy(m, 5.0), size: mSp(m, 17.0), weight: DashFontWeight.heavy, color: withAlpha(accent, gm), align: DashTextAlign.left)
+        canvas.drawText(text: capText, x: centerCx, y: capY, size: mSp(m, 12.5), weight: DashFontWeight.bold, color: withAlpha(wp.iceLabel, 0.92 * gm), align: DashTextAlign.center, monoDigits: true)
     }
 
-    // Dynamically center value + unit pair around cx = 424 based on digit count
-    let valChars = text.count
-    let estValW = toDouble(valChars) * 24.5
-    let estUnitW = isPowerMode ? 20.0 : 16.0
-    let pairGap = 8.0
-    let splitX = cx + (estValW - estUnitW - pairGap) * 0.5
-    let valY = 368.0
+    // === LEFT WING: Trip & Max Speed stay visible, with compact frameless Priority TPMS below cyan bar! ===
+    let tripKm = dMax(0.0, s.tripDistanceKm)
+    let tm = tireVisibility(ctx)
+    let sm = 1.0 - tm
 
-    canvas.drawText(
-        text: text,
-        x: splitX, y: valY,
-        size: 40.0, weight: DashFontWeight.heavy,
-        color: withAlpha(heroColor, modeAlpha),
-        align: DashTextAlign.right, monoDigits: true,
-        glowColor: heroGlow, skew: 0.06
-    )
-    canvas.drawText(
-        text: heroUnitText,
-        x: splitX + pairGap, y: valY + 6.0,
-        size: 18.0, weight: DashFontWeight.heavy,
-        color: withAlpha(fx.powerRegFill > 0.04 ? pal.emerald : accent, modeAlpha),
-        align: DashTextAlign.left
-    )
+    canvas.drawText(text: "本次里程", x: leftWingL, y: labelY, size: mSp(m, 12.5), weight: DashFontWeight.bold, color: wp.iceLabel, align: DashTextAlign.left)
+    canvas.drawText(text: "\(fmt1(tripKm)) km", x: leftWingL, y: bigValY, size: mSp(m, 23.0), weight: DashFontWeight.heavy, color: wp.starWhite, align: DashTextAlign.left, monoDigits: true)
 
-    canvas.drawText(
-        text: captionText,
-        x: cx, y: 406.0,
-        size: 13.5, weight: DashFontWeight.bold,
-        color: withAlpha(pal.iceLabel, 0.92 * modeAlpha),
-        align: DashTextAlign.center, monoDigits: true
-    )
+    canvas.drawText(text: "本次极速", x: leftWingR, y: labelY, size: mSp(m, 12.5), weight: DashFontWeight.bold, color: wp.iceLabel, align: DashTextAlign.right)
+    canvas.drawText(text: fmt1(dMax(0.0, s.maxSpeedKmh)), x: leftWingR, y: bigValY, size: mSp(m, 23.0), weight: DashFontWeight.heavy, color: wp.cyan, align: DashTextAlign.right, monoDigits: true)
 
-    // Subtle glowing bottom cockpit trim line
-    let trimY = 446.0
-    canvas.drawLine(
-        x1: cx - 88.0, y1: trimY, x2: cx + 88.0, y2: trimY,
-        color: withAlpha(accent, 0.42), width: 2.0, cap: DashLineCap.round
-    )
-    canvas.drawText(
-        text: "满刻度 \(roundInt(dMax(40.0, s.maxScaleKmh))) km/h",
-        x: cx, y: 462.0,
-        size: 12.5, weight: DashFontWeight.semibold,
-        color: rgba(146.0, 186.0, 220.0, 0.80),
-        align: DashTextAlign.center, monoDigits: true
-    )
+    canvas.drawLine(x1: leftWingL, y1: barY, x2: leftWingR, y2: barY, color: withAlpha(wp.cyan, 0.28), width: mLine(m, 2.0), cap: DashLineCap.round)
 
-    // =========================================================================
-    // LEFT WING (Exact mirror of Right Wing: x = 28..244, width = 216 px)
-    // =========================================================================
-    let leftWingL = 28.0
-    let leftWingR = 244.0
-    let rightWingL = 604.0
-    let rightWingR = 820.0
-    let labelY = 352.0
-    let bigValY = 384.0
-    let subRowY = 448.0
+    if tm > 0.02 {
+        let tpRect = DashRect(x: leftWingL, y: barY + mHy(m, 6.0), width: dMax(wingW, mWx(m, 214.0)), height: mHy(m, 22.0))
+        drawTirePressureWidget(canvas: canvas, rect: tpRect, ctx: ctx, pal: pal)
+    }
+    if sm > 0.02 {
+        canvas.drawText(text: "本次均速", x: leftWingL, y: subRowY, size: mSp(m, 12.5), weight: DashFontWeight.bold, color: withAlpha(wp.iceLabel, sm), align: DashTextAlign.left)
+        canvas.drawText(text: "\(fmt1(dMax(0.0, s.avgSpeedKmh))) km/h", x: leftWingR, y: subRowY, size: mSp(m, 14.5), weight: DashFontWeight.heavy, color: withAlpha(wp.starWhite, sm), align: DashTextAlign.right, monoDigits: true)
+    }
 
-    // Accent bar on left wing (aligned with right battery bar at y = 422)
-    canvas.drawLine(
-        x1: leftWingL, y1: 422.0, x2: leftWingR, y2: 422.0,
-        color: withAlpha(pal.cyan, 0.28), width: 2.2, cap: DashLineCap.round
-    )
-
-    // Col L1: Trip distance (left-aligned at 28)
-    let tripStr = fmt1(s.tripDistanceKm)
-    canvas.drawText(
-        text: "本次里程",
-        x: leftWingL, y: labelY,
-        size: 13.0, weight: DashFontWeight.bold, color: pal.iceLabel,
-        align: DashTextAlign.left
-    )
-    canvas.drawText(
-        text: "\(tripStr) km",
-        x: leftWingL, y: bigValY,
-        size: 25.0, weight: DashFontWeight.heavy, color: pal.starWhite,
-        align: DashTextAlign.left, monoDigits: true
-    )
-
-    // Col L2: Max speed (right-aligned at 244, exact mirror of Right Col 2!)
-    canvas.drawText(
-        text: "本次极速",
-        x: leftWingR, y: labelY,
-        size: 13.0, weight: DashFontWeight.bold, color: pal.iceLabel,
-        align: DashTextAlign.right
-    )
-    canvas.drawText(
-        text: fmt1(s.maxSpeedKmh),
-        x: leftWingR, y: bigValY,
-        size: 25.0, weight: DashFontWeight.heavy,
-        color: s.maxSpeedKmh >= dMax(40.0, s.maxScaleKmh) * 0.85 ? pal.amber : pal.cyan,
-        align: DashTextAlign.right, monoDigits: true
-    )
-
-    // Left bottom sub-row: Average speed
-    canvas.drawText(
-        text: "本次均速",
-        x: leftWingL, y: subRowY,
-        size: 13.0, weight: DashFontWeight.bold, color: pal.iceLabel,
-        align: DashTextAlign.left
-    )
-    canvas.drawText(
-        text: "\(fmt1(s.avgSpeedKmh)) km/h",
-        x: leftWingR, y: subRowY,
-        size: 15.0, weight: DashFontWeight.heavy, color: pal.starWhite,
-        align: DashTextAlign.right, monoDigits: true
-    )
-
-    // =========================================================================
-    // RIGHT WING (Exact mirror of Left Wing: x = 604..820, width = 216 px)
-    // =========================================================================
+    // === RIGHT WING: Vehicle Battery + Mandatory `73.9V` Voltage (ZERO phone battery 99% leak!) ===
     let batLabel: String
     let batValStr: String
     let batColor: DashColor
-    let hasBatteryBar: Bool
+    var hasBatteryBar = false
 
     if bat.hasData {
         batLabel = bat.tag
         if let p = bat.percent {
             batValStr = bat.percentText
-            if p <= 20 {
-                batColor = pal.crimson
-            } else if p <= 45 {
-                batColor = pal.amber
-            } else {
-                batColor = pal.emerald
-            }
+            batColor = p <= 20 ? wp.crimson : (p <= 45 ? wp.amber : wp.emerald)
             hasBatteryBar = true
         } else {
             if let vt = bat.voltageText {
                 batValStr = vt
-                batColor = pal.cyan
+                batColor = wp.cyan
                 hasBatteryBar = true
             } else {
                 batValStr = "--"
-                batColor = pal.iceLabel
-                hasBatteryBar = false
+                batColor = wp.iceLabel
             }
         }
-    } else if s.batteryLevel >= 0.0 {
-        let phonePct = roundInt(dClamp(s.batteryLevel, 0.0, 1.0) * 100.0)
-        batLabel = "手机电量"
-        batValStr = "\(phonePct)%"
-        batColor = phonePct <= 20 ? pal.crimson : pal.cyan
-        hasBatteryBar = true
     } else {
         batLabel = "满刻度"
         batValStr = "\(roundInt(dMax(40.0, s.maxScaleKmh)))"
-        batColor = pal.cyan
-        hasBatteryBar = false
+        batColor = wp.cyan
     }
 
-    // Col R1: Battery / Phone Battery (left-aligned at 604)
-    canvas.drawText(
-        text: batLabel,
-        x: rightWingL, y: labelY,
-        size: 13.0, weight: DashFontWeight.bold, color: pal.iceLabel,
-        align: DashTextAlign.left
-    )
-    let pctText = batValStr
-    let batSize = pctText.count >= 5 ? 21.5 : 25.0
-    canvas.drawText(
-        text: pctText,
-        x: rightWingL, y: bigValY,
-        size: batSize, weight: DashFontWeight.heavy, color: batColor,
-        align: DashTextAlign.left, monoDigits: true,
-        glowColor: withAlpha(batColor, 0.35)
-    )
+    canvas.drawText(text: batLabel, x: rightWingL, y: labelY, size: mSp(m, 12.5), weight: DashFontWeight.bold, color: wp.iceLabel, align: DashTextAlign.left)
+    canvas.drawText(text: batValStr, x: rightWingL, y: bigValY, size: mSp(m, strLen(batValStr) >= 5 ? 20.5 : 23.0), weight: DashFontWeight.heavy, color: batColor, align: DashTextAlign.left, monoDigits: true, glowColor: withAlpha(batColor, 0.32))
 
-    // Col R2: Range -> Voltage -> Heading/Compass clean fallback (zero duplicate, zero `--`!)
     let r2Label: String
     let r2Val: String
     let r2Color: DashColor
     var rightSubLabel = ""
     var rightSubVal = ""
-    var rightSubCol = pal.cyan
+    var rightSubCol = wp.cyan
 
     if let rng = s.vehicleRangeKm {
         r2Label = "剩余续航"
         r2Val = "\(fmt1(rng)) km"
-        r2Color = pal.starWhite
+        r2Color = wp.starWhite
         if let vt = bat.voltageText {
-            rightSubLabel = "电池电压"
+            rightSubLabel = "电压"
             rightSubVal = vt
-            rightSubCol = pal.cyan
+            rightSubCol = wp.cyan
         } else {
             rightSubLabel = "航向方位"
             rightSubVal = "\(s.compassLabel) \(fmtDeg3(s.headingDegrees))°"
-            rightSubCol = pal.iceLabel
+            rightSubCol = wp.iceLabel
         }
     } else {
         if let vt = bat.voltageText {
-            r2Label = "电池电压"
+            r2Label = "电压"
             r2Val = vt
-            r2Color = pal.cyan
+            r2Color = wp.cyan
             if let nom = s.batteryNominalVoltage {
                 rightSubLabel = bat.isEstimated ? "电压估算" : "标称电压"
                 rightSubVal = "\(nom)V 平台"
-                rightSubCol = pal.cyan
             } else {
                 rightSubLabel = "航向方位"
                 rightSubVal = "\(s.compassLabel) \(fmtDeg3(s.headingDegrees))°"
-                rightSubCol = pal.iceLabel
+                rightSubCol = wp.iceLabel
             }
         } else {
             r2Label = "航向"
             r2Val = "\(s.compassLabel) \(fmtDeg3(s.headingDegrees))°"
-            r2Color = pal.starWhite
-            if s.batterySourceKind == NinebotThemeBatterySource.xiaohaBLE {
-                rightSubLabel = "电量来源"
-                rightSubVal = "小哈锂电"
-                rightSubCol = pal.emerald
-            } else if s.batterySourceKind == NinebotThemeBatterySource.smartBMS {
-                rightSubLabel = "电量来源"
-                rightSubVal = "蓝牙 BMS"
-                rightSubCol = pal.emerald
-            } else {
-                rightSubLabel = "定位状态"
-                rightSubVal = s.hasGPSFix ? ("GPS " + (s.gpsAccuracyMeters > 0.0 ? "±\(fmt0(s.gpsAccuracyMeters))m" : "实时")) : "定位中"
-                rightSubCol = pal.iceLabel
-            }
+            r2Color = wp.starWhite
+            rightSubLabel = "定位状态"
+            rightSubVal = s.hasGPSFix ? "GPS ±\(fmt0(dMax(1.0, s.gpsAccuracyMeters)))m" : "定位中"
+            rightSubCol = wp.iceLabel
         }
     }
 
-    canvas.drawText(
-        text: r2Label,
-        x: rightWingR, y: labelY,
-        size: 13.0, weight: DashFontWeight.bold, color: pal.iceLabel,
-        align: DashTextAlign.right
-    )
-    canvas.drawText(
-        text: r2Val,
-        x: rightWingR, y: bigValY,
-        size: 24.0, weight: DashFontWeight.heavy, color: r2Color,
-        align: DashTextAlign.right, monoDigits: true
-    )
+    canvas.drawText(text: r2Label, x: rightWingR, y: labelY, size: mSp(m, 12.5), weight: DashFontWeight.bold, color: wp.iceLabel, align: DashTextAlign.right)
+    canvas.drawText(text: r2Val, x: rightWingR, y: bigValY, size: mSp(m, 22.0), weight: DashFontWeight.heavy, color: r2Color, align: DashTextAlign.right, monoDigits: true)
 
-    // Sleek animated plasma battery progress bar spanning Right Wing (x = 604..820, width = 216)
-    let barRect = DashRect(x: rightWingL, y: 419.0, width: rightWingR - rightWingL, height: 6.0)
-    canvas.drawPill(
-        rect: barRect,
-        fill: rgba(255.0, 255.0, 255.0, 0.10),
-        stroke: rgba(255.0, 255.0, 255.0, 0.14),
-        radius: 3.0
-    )
-    if hasBatteryBar && fx.batFill > 0.01 {
-        let fw = dMax(6.0, barRect.width * fx.batFill)
+    let barRect = DashRect(x: rightWingL, y: barY - mHy(m, 3.0), width: wingW, height: mHy(m, 5.5))
+    canvas.drawPill(rect: barRect, fill: rgba(255.0, 255.0, 255.0, 0.10), stroke: rgba(255.0, 255.0, 255.0, 0.10), radius: mPx(m, 2.8))
+    if hasBatteryBar && fx.batFrac > 0.01 {
+        let fw = dMax(6.0, barRect.width * fx.batFrac)
         let fillRect = DashRect(x: barRect.minX, y: barRect.minY, width: fw, height: barRect.height)
-        canvas.save()
-        canvas.setShadow(blur: 8.0, color: withAlpha(batColor, 0.72))
-        canvas.drawPill(rect: fillRect, fill: batColor, stroke: batColor, radius: 3.0)
-        canvas.restore()
+        canvas.drawPill(rect: fillRect, fill: batColor, stroke: batColor, radius: mPx(m, 2.8))
     }
 
-    // Right bottom sub-row (always populated with non-redundant context!)
-    canvas.drawText(
-        text: rightSubLabel,
-        x: rightWingL, y: subRowY,
-        size: 13.0, weight: DashFontWeight.bold, color: pal.iceLabel,
-        align: DashTextAlign.left
-    )
-    canvas.drawText(
-        text: rightSubVal,
-        x: rightWingR, y: subRowY,
-        size: 15.0, weight: DashFontWeight.heavy, color: rightSubCol,
-        align: DashTextAlign.right, monoDigits: true
-    )
+    canvas.drawText(text: rightSubLabel, x: rightWingL, y: subRowY, size: mSp(m, 12.5), weight: DashFontWeight.bold, color: wp.iceLabel, align: DashTextAlign.left)
+    canvas.drawText(text: rightSubVal, x: rightWingR, y: subRowY, size: mSp(m, 14.5), weight: DashFontWeight.heavy, color: rightSubCol, align: DashTextAlign.right, monoDigits: true)
 }

@@ -43,7 +43,17 @@ struct GuidanceFrame {
 }
 
 extension RidePanel {
-    func drawNavigationMap(_ frame: GuidanceFrame) {
+    func drawNavigationMap(_ frame: GuidanceFrame, in viewport: CGRect) {
+        let source = GuidanceFrame.mapRect
+        guard viewport.width > 0, viewport.height > 0 else { return }
+        let scale = min(viewport.width / source.width, viewport.height / source.height)
+        let ctx = c.ctx
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.clip(to: viewport)
+        ctx.translateBy(x: viewport.midX, y: viewport.midY)
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.translateBy(x: -source.midX, y: -source.midY)
         if frame.car { drawCarMap(frame) }
         else { navMap(frame) }
     }

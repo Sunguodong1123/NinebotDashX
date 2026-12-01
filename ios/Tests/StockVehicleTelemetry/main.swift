@@ -34,7 +34,7 @@ for field in StockVehicleField.allCases {
         precondition(!allowed(VehicleBLEFrame(src: frame.src, dst: frame.dst, command: frame.command,
                                              index: frame.index, payload: Data([byte]))))
     }
-    for index: UInt8 in [0x27, 0x5e, 0, 255] {
+    for index: UInt8 in [0x27, 0x5f, 0, 255] {
         precondition(!allowed(VehicleBLEFrame(src: frame.src, dst: frame.dst, command: frame.command,
                                              index: index, payload: frame.payload)))
     }
@@ -47,13 +47,14 @@ precondition(StockVehicleField.allCases.map { Array(try! $0.request.encode()) } 
     [0x5a,0xa5,1,0x3e,1,1,0xb5,2], [0x5a,0xa5,1,0x3e,1,1,0x25,2],
     [0x5a,0xa5,1,0x3e,1,1,0xbd,2], [0x5a,0xa5,1,0x3e,1,1,0xaf,2], [0x5a,0xa5,1,0x3e,1,1,0x26,2],
     [0x5a,0xa5,1,0x3e,4,1,0x8a,10],
-    [0x5a,0xa5,1,0x3e,1,1,0xb9,2], [0x5a,0xa5,1,0x3e,1,1,0xba,2]
+    [0x5a,0xa5,1,0x3e,1,1,0xb9,2], [0x5a,0xa5,1,0x3e,1,1,0xba,2],
+    [0x5a,0xa5,1,0x3e,1,1,0x5e,2]
 ])
 precondition(!allowed(VehicleBLEFrame(src: 0x3e, dst: 1, command: 1, index: 0x8a, payload: Data([10]))))
 precondition(!allowed(VehicleBLEFrame(src: 0x3e, dst: 4, command: 1, index: 0xb5, payload: Data([2]))))
 precondition(allowed(VehicleBLEFrame(src: 0x3e, dst: 0x23, command: 0x71, index: 0, payload: Data([1])), active: false))
 precondition(allowed(VehicleBLEFrame(src: 0x3e, dst: 0x23, command: 0x71, index: 0, payload: Data([0])), projection: false))
-print("Eight exact read frames permitted in the active authenticated session; navigation unaffected.")
+print("Exact stock read frames permitted in the active authenticated session; navigation unaffected.")
 
 precondition(request(0, false) == nil && request(0) == .battery)
 reply(.battery, [89, 0], at: 0.01, source: 4)
@@ -82,12 +83,14 @@ precondition(request(0.22) == .runningTime)
 reply(.runningTime, [0x06,0x07], at: 0.23)
 let tripReadings = polls.readings(at: 0.24)
 precondition(tripReadings.tripDistanceKm == 9.3 && tripReadings.runningTimeSec == 1798)
+precondition(request(0.25) == .nos)
+reply(.nos, [100,1], at: 0.26)
 precondition(request(0.395) == .power)
 reply(.power, [0x12,0xfd], at: 0.4)
 precondition(polls.readings(at: 0.41).watts == -750)
 precondition(request(0.66) == .power)
 reply(.power, [0, 0], at: 0.68)
-precondition(polls.readings(at: 0.7).watts == 0 && messages.count == 6)
+precondition(polls.readings(at: 0.7).watts == 0 && messages.count == 7)
 precondition(polls.readings(at: 3.3).watts == nil && polls.readings(at: 3.3).batteryPercent == 89)
 precondition(polls.readings(at: 9.09).batteryPercent == nil && polls.readings(at: 9.09).rangeKm == nil)
 var tripDisplay = TelemetrySnapshot()
@@ -119,6 +122,8 @@ precondition(request(10.88) == .tripDistance)
 reply(.tripDistance, [0xff,0xff], at: 10.89)
 precondition(request(10.90) == .runningTime)
 reply(.runningTime, [1], at: 10.91)
+precondition(request(10.92) == .nos)
+reply(.nos, [0xff,0xff], at: 10.93)
 precondition(polls.readings(at: 11).tripDistanceKm == nil && polls.readings(at: 11).runningTimeSec == nil)
 precondition(request(11) == nil && request(14.83) == .battery)
 reply(.battery, [255,0], at: 14.84)
@@ -154,12 +159,12 @@ polls.sendFailed(at: 0) { messages.append($0) }
 precondition(request(0.01) == .range)
 reply(.range, [5,0], at: 0.02)
 var slowOrder: [StockVehicleField] = []
-for now in [20.0, 40, 60, 80, 100, 120] {
+for now in [20.0, 40, 60, 80, 100, 120, 140] {
     let field = request(now)!
     slowOrder.append(field)
     reply(field, [1,0], at: now + 0.01)
 }
-precondition(slowOrder == [.power, .speed, .tripDistance, .runningTime, .battery, .range])
+precondition(slowOrder == [.power, .speed, .tripDistance, .runningTime, .nos, .battery, .range])
 print("Transport failure and sparse dashboard ticks do not starve other fields.")
 
 polls = StockVehicleTelemetry()
@@ -178,7 +183,9 @@ precondition(request(0.056) == .tripDistance)
 reply(.tripDistance, [0,0], at: 0.057)
 precondition(request(0.058) == .runningTime)
 reply(.runningTime, [0,0], at: 0.059)
-precondition(request(0.06) == .preciseRange)
+precondition(request(0.06) == .nos)
+reply(.nos, [0,1], at: 0.061)
+precondition(request(0.062) == .preciseRange)
 reply(.range, [0x39,0x03], at: 0.07)
 precondition(polls.readings(at: 0.07).rangeKm == nil)
 reply(.preciseRange, [0x7a,0x02], at: 0.08)
@@ -202,7 +209,9 @@ precondition(request(0.16) == nil && request(1.0) == .power)
 reply(.power, [42,0], at: 1.01)
 precondition(request(1.012) == .speed)
 reply(.speed, [0,0], at: 1.015)
-precondition(request(1.02) == .preciseRange)
+precondition(request(1.02) == .nos)
+reply(.nos, [0,1], at: 1.022)
+precondition(request(1.025) == .preciseRange)
 reply(.preciseRange, [0xff,0xff], at: 1.03)
 precondition(polls.readings(at: 1.04).rangeKm == nil && polls.readings(at: 1.04).watts == 42)
 polls = StockVehicleTelemetry(rangeMode: .precise)
@@ -232,6 +241,19 @@ precondition(estimate(18, nil, nil) == (18, .bluetooth))
 precondition(estimate(nil, 17, 9) == (17, .gps))
 precondition(estimate(nil, nil, nil) == (0, .waiting))
 
+precondition(selector.select(bluetooth: nil, gps: 0, fixTime: 12, phoneSpeed: 0,
+                             compensatedGPSSpeed: 3) == (3, .gps))
+precondition(selector.select(bluetooth: nil, gps: nil, fixTime: nil, phoneSpeed: 0,
+                             compensatedGPSSpeed: 3) == (0, .waiting))
+precondition(selector.select(bluetooth: 20, gps: 23, fixTime: 13, phoneSpeed: 23,
+                             compensatedGPSSpeed: 28) == (20, .bluetooth))
+precondition(selector.select(bluetooth: 24, gps: 24.5, fixTime: 14, phoneSpeed: 24.5,
+                             compensatedGPSSpeed: 28) == (26, .blended))
+precondition(selector.select(bluetooth: 24, gps: 26, fixTime: 15, phoneSpeed: 26,
+                             compensatedGPSSpeed: 29) == (24, .bluetooth))
+precondition(selector.select(bluetooth: 24, gps: 27, fixTime: 16, phoneSpeed: 27,
+                             compensatedGPSSpeed: 30) == (30, .gps))
+
 var gpsOnlyPoller = StockVehicleTelemetry()
 for tick in 0..<100 {
     let now = Double(tick) / 10
@@ -247,9 +269,18 @@ let packet: [UInt8] = [1, 0, 130, 120, 70, 65, 0, 0, 0, 0]
 let expected = StockTires(frontPressureBar: 2.4, frontTemperatureC: 25, rearPressureBar: 2.6, rearTemperatureC: 30)
 precondition(StockTires.decode(Data(packet)) == expected)
 precondition(StockTires.decode(Data(packet.dropLast())) == nil)
+precondition(StockTires.decode(Data(packet + [255, 255])) == expected)
 precondition(StockTires.decode(Data(repeating: 0, count: 10))?.hasSamples == false)
 precondition(StockTires.decode(Data([0, 0, 0, 122, 0, 35, 0, 0, 0, 0])) ==
              StockTires(frontPressureBar: 2.44, frontTemperatureC: -5))
+let tireAlerts: [(Double?, Double?, Int)] = [
+    (nil, nil, 0), (1.85, 51, 0), (3.10, nil, 0),
+    (1.84, nil, 1), (1.55, nil, 1), (3.35, nil, 1), (nil, 52, 1),
+    (1.54, nil, 2), (3.36, nil, 2), (nil, 62, 2), (3.20, 62, 2)
+]
+for (pressure, temperature, level) in tireAlerts {
+    precondition(StockTires.alertLevel(pressureBar: pressure, temperatureC: temperature) == level)
+}
 polls = StockVehicleTelemetry()
 reply(.tires, packet, at: 0, source: 4)
 precondition(!polls.readings(at: 0).tires.hasSamples)
@@ -265,8 +296,8 @@ reply(.tires, packet, at: 0.13, source: 4, command: 2)
 reply(.tires, [1, 2], at: 0.14, source: 4)
 precondition(!polls.readings(at: 0.15).tires.hasSamples)
 reply(.tires, packet, at: 1.2, source: 4)
-precondition(polls.readings(at: 61.19).tires == expected)
-precondition(!polls.readings(at: 61.21).tires.hasSamples)
+precondition(polls.readings(at: 76.19).tires == expected)
+precondition(!polls.readings(at: 76.21).tires.hasSamples)
 
 polls = StockVehicleTelemetry()
 var tireAttempts: [Double] = []
@@ -283,6 +314,82 @@ for tick in 0..<3800 {
 precondition(tireAttempts.count == 3 && tireAttempts[1] - tireAttempts[0] >= 60 &&
              tireAttempts[2] - tireAttempts[1] >= 300)
 print("PASS OEM tire payload, strict matching, missing samples, expiry and unsupported-board backoff")
+
+precondition(StockVehicleField.nos.decode(Data([0, 1])) == 0)
+precondition(StockVehicleField.nos.decode(Data([100, 1])) == 100)
+for invalid: [UInt8] in [[100, 0], [255, 0], [101, 1], [255, 255], [1], [1, 1, 0]] {
+    precondition(StockVehicleField.nos.decode(Data(invalid)) == nil)
+}
+
+polls = StockVehicleTelemetry()
+func reachNos(after start: TimeInterval, watts: Int16) -> TimeInterval {
+    let bits = UInt16(bitPattern: watts)
+    for offset in 0..<100 {
+        let now = start + Double(offset) * 0.04
+        guard let field = request(now) else { continue }
+        if field == .nos { return now }
+        let payload = field == .power ? [UInt8(truncatingIfNeeded: bits), UInt8(bits >> 8)] : [0, 0]
+        reply(field, payload, at: now + 0.01)
+    }
+    preconditionFailure("waiting for NOS request")
+}
+
+var time = reachNos(after: 0, watts: 1600)
+reply(.nos, [100,1], at: time + 0.01, source: 4)
+precondition(polls.readings(at: time + 0.01).nosPercent == nil)
+reply(.nos, [100,1], at: time + 0.02)
+let firstNos = polls.readings(at: time + 0.02)
+precondition(firstNos.nosPercent == 100 && firstNos.nosReleaseStartedAt == nil)
+
+time = reachNos(after: time + 0.4, watts: 1600)
+let onset = time + 0.01
+reply(.nos, [94,1], at: onset)
+precondition(polls.readings(at: time + 0.02).nosReleaseStartedAt == onset)
+time = reachNos(after: time + 0.4, watts: 1600)
+reply(.nos, [90,1], at: time + 0.01)
+var nosFrame = TelemetrySnapshot()
+polls.readings(at: time + 0.02).apply(to: &nosFrame)
+precondition(nosFrame.stockVehicle.nosPercent == 90 && nosFrame.stockVehicle.nosReleaseStartedAt == onset)
+precondition(polls.readings(at: time + 1.3).nosReleaseStartedAt == nil)
+
+time = reachNos(after: time + 0.4, watts: 1600)
+reply(.nos, [91,1], at: time + 0.01)
+precondition(polls.readings(at: time + 0.02).nosReleaseStartedAt == nil)
+time = reachNos(after: time + 0.4, watts: -400)
+reply(.nos, [84,1], at: time + 0.01)
+precondition(polls.readings(at: time + 0.02).nosPercent == 84 && polls.readings(at: time + 0.02).nosReleaseStartedAt == nil)
+
+time = reachNos(after: time + 2.6, watts: 1600)
+precondition(polls.readings(at: time).nosPercent == nil)
+reply(.nos, [75,1], at: time + 0.01)
+precondition(polls.readings(at: time + 0.02).nosReleaseStartedAt == nil)
+time = reachNos(after: time + 0.4, watts: 1600)
+reply(.nos, [68,1], at: time + 0.01)
+precondition(polls.readings(at: time + 0.02).nosReleaseStartedAt != nil)
+time = reachNos(after: time + 0.4, watts: 1600)
+reply(.nos, [255,255], at: time + 0.01)
+precondition(polls.readings(at: time + 0.02).nosPercent == nil && polls.readings(at: time + 0.02).nosReleaseStartedAt == nil)
+polls = StockVehicleTelemetry()
+time = reachNos(after: time + 0.1, watts: 1600)
+reply(.nos, [56,1], at: time + 0.01)
+precondition(polls.readings(at: time + 0.02).nosReleaseStartedAt == nil)
+
+polls = StockVehicleTelemetry()
+var nosAttempts: [TimeInterval] = []
+var speedReads = 0
+for tick in 0..<3800 {
+    let now = Double(tick) / 10
+    guard let field = request(now) else { continue }
+    if field == .nos {
+        nosAttempts.append(now)
+    } else {
+        if field == .speed { speedReads += 1 }
+        reply(field, [0,0], at: now + 0.01)
+    }
+}
+precondition(nosAttempts.count == 3 && nosAttempts[1] - nosAttempts[0] >= 60 &&
+             nosAttempts[2] - nosAttempts[1] >= 300 && speedReads > 400)
+print("PASS NOS decoding, inferred release, expiry, reconnect and independent read backoff")
 
 let statusRequests: [(DashboardStatusTheme, [UInt8])] = [(.day, [1, 0, 0, 0]), (.night, [1, 0, 1, 0])]
 for (mode, payload) in statusRequests {

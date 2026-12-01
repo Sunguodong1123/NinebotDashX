@@ -2,6 +2,7 @@
 // NinebotDashX uses its own telemetry, wallpaper and navigation; local adaptations are noted.
 package com.zyfzsi.ninebotdash.core.telemetry
 
+import app.ninebot.dash.LivePowerDisplay
 import com.zyfzsi.ninebotdash.core.battery.BatterySourceKind
 import java.util.Locale
 import kotlin.math.abs
@@ -21,6 +22,18 @@ enum class TelemetrySource(val rawValue: String, val shortLabel: String) {
     companion object {
         fun fromRaw(raw: String?): TelemetrySource? = entries.firstOrNull { it.rawValue == raw }
     }
+}
+
+/** Fresh or explicitly simulated front/rear TPMS values. */
+data class TirePressureReading(
+    val frontPressureBar: Double? = null,
+    val frontTemperatureC: Double? = null,
+    val rearPressureBar: Double? = null,
+    val rearTemperatureC: Double? = null
+) {
+    val hasSamples: Boolean
+        get() = frontPressureBar != null || frontTemperatureC != null ||
+            rearPressureBar != null || rearTemperatureC != null
 }
 
 /** Immutable telemetry frame consumed by the offscreen renderer. */
@@ -61,7 +74,13 @@ data class TelemetrySnapshot(
     val navigationActive: Boolean = false,
     val durationLabel: String = "骑行时长",
     val speedSourceLabel: String = "等待车速",
-    val needleGlow: Float? = null
+    val needleGlow: Float? = null,
+    val powerDisplay: LivePowerDisplay = LivePowerDisplay.WATTS,
+    val usesVehicleTripDistance: Boolean = false,
+    val tirePressure: TirePressureReading = TirePressureReading(),
+    val nosPercent: Int? = null,
+    val nosReleasing: Boolean = false,
+    val nosGlowIntensity: Double = 0.0
 ) {
     val compassLabel: String
         get() {

@@ -43,13 +43,25 @@ precondition(hold.update(1400,at:1.3)==1400)
 precondition(hold.update(-522,at:10)==0)
 print("PASS observed levels, signed W/kW, auto scales, peak hold and source loss")
 
+let percentages = PowerPercentDisplay()
+for (watts, text) in [(0.0, "0"), (86, "2"), (4200, "100"), (4500, "100"),
+                      (-10, "-1"), (-250, "-25"), (-1000, "-100"), (-1250, "-100"), (-0.3, "0")] {
+    precondition(percentages.text(for: watts) == text)
+}
+let custom = PowerPercentDisplay(driveWatts: 5000, regenWatts: 2000)
+precondition(custom.text(for: 3000) == "60" && custom.text(for: -500) == "-25")
+precondition(PowerPercentDisplay(driveWatts: 0, regenWatts: -1) == percentages)
+precondition(percentages.text(for: .nan) == "—")
+print("PASS W% reference values, signed recovery, saturation, and custom reference values")
+
 let renderer = DashboardRenderer()
 func pixels(_ image:CGImage) -> Data {
-    var data = Data(count:848*480*4)
+    let width = image.width, height = image.height
+    var data = Data(count: width * height * 4)
     data.withUnsafeMutableBytes { buf in
-        let ctx = CGContext(data:buf.baseAddress,width:848,height:480,bitsPerComponent:8,bytesPerRow:848*4,
+        let ctx = CGContext(data:buf.baseAddress,width:width,height:height,bitsPerComponent:8,bytesPerRow:width*4,
                             space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue)!
-        ctx.draw(image,in:CGRect(x:0,y:0,width:848,height:480))
+        ctx.draw(image,in:CGRect(x:0,y:0,width:width,height:height))
     }
     return data
 }
@@ -95,6 +107,27 @@ for (theme,region) in regions {
     }
     print("PASS \(theme.title) 8 power states, preview and video input")
 }
+
+for (theme, region) in regions {
+    for watts in [4500.0, -250.0] {
+        var frame = snap
+        frame.vehiclePowerWatts = watts
+        frame.cockpitLastWatts = watts
+        frame.cockpitPowerMix = 1
+        let wattsImage = DashboardRenderer().renderPreviewImage(snapshot: frame, theme: theme)!.cgImage!
+        frame.powerPercentDisplay = percentages
+        let percentRenderer = DashboardRenderer()
+        let percentImage = percentRenderer.renderPreviewImage(snapshot: frame, theme: theme)!.cgImage!
+        precondition(pixels(wattsImage.cropping(to: region)!) != pixels(percentImage.cropping(to: region)!),
+                     "W% display did not change the power region in \(theme)")
+        let videoRenderer = DashboardRenderer()
+        let buffer = videoRenderer.makePixelBuffer()!
+        precondition(videoRenderer.render(snapshot: frame, theme: theme, into: buffer))
+        precondition(pixels(percentImage) == pixels(videoRenderer.previewFrame(from: buffer)!.cgImage!),
+                     "W% preview and projection did not match in \(theme)")
+    }
+}
+print("PASS W% output and recovery in preview and video for every theme")
 
 // Measure only pixels outside the power ticks. This distinguishes a diffuse halo from a change of tick color.
 func outerRed(_ image: CGImage, center: CGPoint, radius: CGFloat) -> (light: Int, area: Int) {

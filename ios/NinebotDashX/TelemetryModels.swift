@@ -29,49 +29,6 @@ enum SpeedometerScale {
     }
 }
 
-/// Shared animation sample for the phone preview and the encoded frame.
-struct SpeedEffectsFrame {
-    static let redlineStart = 0.75
-    var intensity = 0.0
-    var sweep = 0.0
-    var recordProgress: Double?
-
-    var isAnimating: Bool { intensity > 0 || recordProgress != nil }
-}
-
-struct SpeedEffectsTracker {
-    private var previousPeak: Double?
-    private var recordStarted: TimeInterval?
-    private let recordDuration = 1.2
-
-    mutating func sample(speed: Double, peak: Double, scale: Int, uptime: TimeInterval, enabled: Bool) -> SpeedEffectsFrame {
-        guard speed.isFinite, peak.isFinite, uptime.isFinite else { return SpeedEffectsFrame() }
-        let displayedPeak = (max(0, peak) * 10).rounded()
-        defer { previousPeak = displayedPeak }
-        if !enabled || previousPeak.map({ displayedPeak < $0 }) == true {
-            recordStarted = nil
-        }
-        guard enabled else { return SpeedEffectsFrame() }
-
-        if let start = recordStarted, uptime-start >= recordDuration || uptime < start {
-            recordStarted = nil
-        }
-        // Let a sweep finish during steady acceleration instead of restarting on every tenth.
-        if let last = previousPeak, displayedPeak > last, displayedPeak >= 10, recordStarted == nil {
-            recordStarted = uptime
-        }
-
-        let fraction = speed / Double(SpeedometerScale.maximum(for: scale))
-        let start = SpeedEffectsFrame.redlineStart
-        let level = min(1, max(0, (fraction-start)/(1-start)))
-        let intensity = level * level * (3-2*level)
-        let period = 1.6
-        return SpeedEffectsFrame(intensity: intensity,
-                                 sweep: uptime.truncatingRemainder(dividingBy: period)/period,
-                                 recordProgress: recordStarted.map { (uptime-$0)/recordDuration })
-    }
-}
-
 /// Power levels use separate discharge and recovery scales. Trip peaks set the scale,
 /// while the current signed reading controls the direction, label and active segments.
 struct MotorPowerGauge {
@@ -166,16 +123,51 @@ struct MotorPowerPeakHold {
     }
 }
 
+struct PowerPercentDisplay: Equatable {
+    static let defaultDriveWatts = 4200
+    static let defaultRegenWatts = 1000
+    let driveWatts: Int
+    let regenWatts: Int
+
+    init(driveWatts: Int = Self.defaultDriveWatts, regenWatts: Int = Self.defaultRegenWatts) {
+        let range = TelemetrySnapshot.validPowerReference
+        self.driveWatts = range.contains(driveWatts) ? driveWatts : Self.defaultDriveWatts
+        self.regenWatts = range.contains(regenWatts) ? regenWatts : Self.defaultRegenWatts
+    }
+
+    func text(for watts: Double) -> String {
+        guard watts.isFinite else { return "—" }
+        let reference = watts < 0 ? regenWatts : driveWatts
+        let boundedWatts = min(Double(driveWatts), max(-Double(regenWatts), watts))
+        let percent = (boundedWatts * 100 / Double(reference)).rounded()
+        return String(format: "%.0f", percent == 0 ? 0 : percent)
+    }
+}
+
+enum NOSGlowPulse {
+    static func intensity(at now: TimeInterval, since releaseStart: TimeInterval?) -> Double {
+        guard let releaseStart, releaseStart.isFinite, now.isFinite, now >= releaseStart else { return 0 }
+        let phase = (now - releaseStart).truncatingRemainder(dividingBy: 1.02)
+        return smooth(phase / 0.17) * (1 - smooth((phase - 0.21) / 0.49))
+    }
+
+    private static func smooth(_ fraction: Double) -> Double {
+        let fraction = min(1, max(0, fraction))
+        return fraction * fraction * (3 - 2 * fraction)
+    }
+}
+
 /// One immutable frame of everything the dashboard draws.
 struct TelemetrySnapshot {
     static let validPowerReference = 1...100_000
+    var powerPercentDisplay: PowerPercentDisplay? = nil
+    var nosGlowIntensity: Double = 0
     var cockpitReferenceWatts: Int? = nil
     var cockpitPowerMix: Double = 0
     var cockpitLastWatts: Double = 0
     var dialLimit = SpeedometerScale.defaultMaximum
     var heldOutputWatts = 0.0
     var roundDialOutput: Double?
-    var speedEffects = SpeedEffectsFrame()
     var speedHistory: [Double] = []
     var speedSource: DashboardSpeedSource = .waiting
     var speedKph: Double = 0
@@ -298,6 +290,20 @@ enum DashboardSpeedSource: String {
     case gps = "GPS 车速"
 }
 
+enum SpeedSensitivityLevel: Double, CaseIterable {
+    case light = 0.8
+    case standard = 1.4
+    case strong = 2.0
+
+    var title: String {
+        switch self {
+        case .light: return "轻度"
+        case .standard: return "标准"
+        case .strong: return "激进"
+        }
+    }
+}
+
 /// Advance hysteresis only on distinct GPS fixes, independently of the render frame rate.
 struct DashboardSpeedSelector {
     private var high = false
@@ -307,10 +313,10 @@ struct DashboardSpeedSelector {
     private var stopped = true
 
     mutating func select(bluetooth: Double?, gps: Double?, fixTime: TimeInterval?,
-                         phoneSpeed: Double) -> (Double, DashboardSpeedSource) {
+                         phoneSpeed: Double, compensatedGPSSpeed: Double? = nil) -> (Double, DashboardSpeedSource) {
         guard let bluetooth else {
             self = Self()
-            return gps == nil ? (0, .waiting) : (phoneSpeed, .gps)
+            return gps == nil ? (0, .waiting) : (compensatedGPSSpeed ?? phoneSpeed, .gps)
         }
         if stopped { stopped = bluetooth < 2.2 } else { stopped = bluetooth <= 1.5 }
         let wheel = stopped ? 0 : bluetooth
@@ -334,9 +340,9 @@ struct DashboardSpeedSelector {
             if let aboveSince, fixTime - aboveSince >= 0.4 { high = true }
             if let belowSince, fixTime - belowSince >= 2 { high = false }
         }
-        if high { return (gps <= 1.5 ? 0 : gps, .gps) }
+        if high { return (compensatedGPSSpeed ?? (gps <= 1.5 ? 0 : gps), .gps) }
         if gps > 24 && gps < 25 {
-            return (wheel + (gps - wheel) * (gps - 24), .blended)
+            return (wheel + ((compensatedGPSSpeed ?? gps) - wheel) * (gps - 24), .blended)
         }
         return (wheel, .bluetooth)
     }

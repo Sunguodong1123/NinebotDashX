@@ -10,7 +10,15 @@ struct SettingsView: View {
             Form {
                 Section("仪表盘") {
                     SpeedScaleControl(maximum: $controller.dialLimit)
-                    Toggle("极速动态", isOn: $controller.speedEffectsEnabled)
+                    Toggle("实时功率显示为 W%", isOn: $controller.powerPercentEnabled)
+                    if controller.powerPercentEnabled {
+                        NavigationLink {
+                            PowerPercentReferenceEditor(reference: $controller.powerPercentReference)
+                        } label: {
+                            LabeledContent("W% 换算基准",
+                                           value: "\(controller.powerPercentReference.driveWatts) / \(controller.powerPercentReference.regenWatts) W")
+                        }
+                    }
                     NavigationLink {
                         PowerReferenceEditor(reference: $controller.cockpitReferenceWatts)
                     } label: {
@@ -48,6 +56,26 @@ struct SettingsView: View {
                         Text("仅 GPS").tag(false)
                         Text("蓝牙＋GPS").tag(true)
                     }.pickerStyle(.segmented)
+                    Toggle(isOn: $controller.speedSensitivityEnabled) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("车速灵敏度优化")
+                            Text("融合手机惯导，让起步、刹车时车速更跟手")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    if controller.speedSensitivityEnabled {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("加速跟手度")
+                            Picker("加速跟手度", selection: $controller.speedSensitivityLevel) {
+                                ForEach(SpeedSensitivityLevel.allCases, id: \.self) { level in
+                                    Text(level.title).tag(level)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                        }
+                        .padding(.vertical, 4)
+                    }
                     LabeledContent("当前来源", value: controller.demoMode ? "模拟骑行" : controller.uiSpeedSource.rawValue)
                 }
 
@@ -102,6 +130,55 @@ struct ActivityShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
+private struct PowerPercentReferenceEditor: View {
+    @Binding var reference: PowerPercentDisplay
+    @Environment(\.dismiss) private var dismiss
+    @State private var driveDraft = ""
+    @State private var regenDraft = ""
+
+    var body: some View {
+        Form {
+            Section {
+                wattsField("输出达到 100%", draft: $driveDraft)
+                wattsField("回收达到 100%", draft: $regenDraft)
+            } footer: {
+                Text("默认以 4,200 W 输出和 1,000 W 回收为基准。回收读数使用负号。")
+            }
+            Button("应用") {
+                guard let driveWatts = parse(driveDraft), let regenWatts = parse(regenDraft) else { return }
+                reference = PowerPercentDisplay(driveWatts: driveWatts, regenWatts: regenWatts)
+                dismiss()
+            }.disabled(parse(driveDraft) == nil || parse(regenDraft) == nil)
+            Button("恢复默认值") {
+                reference = PowerPercentDisplay()
+                dismiss()
+            }
+        }
+        .navigationTitle("W% 换算基准")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            driveDraft = String(reference.driveWatts)
+            regenDraft = String(reference.regenWatts)
+        }
+    }
+
+    private func wattsField(_ title: String, draft: Binding<String>) -> some View {
+        HStack {
+            Text(title)
+            TextField(title, text: draft)
+                .multilineTextAlignment(.trailing)
+                .keyboardType(.numberPad)
+            Text("W").foregroundStyle(.secondary)
+        }
+    }
+
+    private func parse(_ draft: String) -> Int? {
+        guard let watts = Int(draft.trimmingCharacters(in: .whitespacesAndNewlines)),
+              TelemetrySnapshot.validPowerReference.contains(watts) else { return nil }
+        return watts
+    }
+}
+
 private struct PowerReferenceEditor: View {
     @Binding var reference: Int?
     @Environment(\.dismiss) private var dismiss
@@ -121,7 +198,7 @@ private struct PowerReferenceEditor: View {
                     Text("W").foregroundStyle(.secondary)
                 }
             } footer: {
-                Text("默认根据本次输出和回收峰值分别调整满刻度。也可以设置固定量程。表内数字显示实时瓦数。")
+                Text("默认根据本次输出和回收峰值分别调整满刻度。也可以设置固定量程。")
             }
             Button("应用") {
                 reference = watts

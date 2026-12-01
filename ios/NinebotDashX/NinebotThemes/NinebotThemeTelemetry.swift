@@ -15,6 +15,7 @@ struct NinebotThemeTelemetry: Equatable {
     let avgSpeedKmh: Double
     let tripDistanceKm: Double
     let tripDurationSec: TimeInterval
+    let usesVehicleTripDistance: Bool
     let usesVehicleRunningTime: Bool
     let altitudeMeters: Double
     let altitudeText: String
@@ -24,6 +25,7 @@ struct NinebotThemeTelemetry: Equatable {
     let longitudinalG: Double
     let telemetrySource: NinebotThemeSpeedSource
     let vehiclePowerWatts: Double?
+    let powerPercentDisplay: PowerPercentDisplay?
     let displayedOutputWatts: Double?
     let peakPowerWatts: Double
     let peakRegenWatts: Double
@@ -39,16 +41,22 @@ struct NinebotThemeTelemetry: Equatable {
     let isSimulated: Bool
     let maxScaleKmh: Double
     let powerScaleOverride: Double?
+    let showsNavigation: Bool
+    let tires: StockTires
+    let nosPercent: Int?
+    let nosReleasing: Bool
+    let nosGlowIntensity: Double
 
     var batteryNominalVoltage: Int? { nil }
     var batteryIsEstimated: Bool { batterySourceKind == .voltageEstimated }
 
-    init(_ snapshot: TelemetrySnapshot, mapAccuracy: Double?, theme: DashboardTheme) {
+    init(_ snapshot: TelemetrySnapshot, mapAccuracy: Double?, theme: DashboardTheme, showsNavigation: Bool = false) {
         speedKmh = snapshot.speedKph.isFinite ? max(0, snapshot.speedKph) : 0
         maxSpeedKmh = snapshot.maxSpeedKph.isFinite ? max(speedKmh, snapshot.maxSpeedKph) : speedKmh
         avgSpeedKmh = snapshot.avgSpeedKph.isFinite ? max(0, snapshot.avgSpeedKph) : 0
         tripDistanceKm = max(0, snapshot.displayedTripDistanceKm)
         tripDurationSec = max(0, snapshot.displayedTripDurationSec)
+        usesVehicleTripDistance = !snapshot.isSimulated && snapshot.stockVehicle.tripDistanceKm != nil
         usesVehicleRunningTime = snapshot.vehicleRunningTimeSec != nil
         let altitude = snapshot.altitudeMeters.flatMap { $0.isFinite ? $0 : nil }
         altitudeMeters = altitude ?? 0
@@ -64,6 +72,7 @@ struct NinebotThemeTelemetry: Equatable {
         case .gps, .waiting: telemetrySource = .gpsIMU
         }
         vehiclePowerWatts = snapshot.vehiclePowerWatts.flatMap { $0.isFinite ? $0 : nil }
+        powerPercentDisplay = snapshot.powerPercentDisplay
         if (theme == .sport || theme == .bmwSport), let output = snapshot.roundDialOutput, output.isFinite {
             displayedOutputWatts = min(1, max(0, output)) * MotorPowerGauge(snapshot).outputScale
         } else {
@@ -87,6 +96,11 @@ struct NinebotThemeTelemetry: Equatable {
         batteryLevel = snapshot.phonePercent.map { Double(min(100, max(0, $0))) / 100 } ?? -1
         speedHistory = snapshot.speedHistory.map { $0.isFinite ? $0 : 0 }
         timestamp = snapshot.timestamp
+        self.showsNavigation = showsNavigation
+        tires = snapshot.stockVehicle.tires
+        nosPercent = snapshot.stockVehicle.nosPercent
+        nosReleasing = snapshot.stockVehicle.nosReleaseStartedAt != nil
+        nosGlowIntensity = snapshot.nosGlowIntensity
         maxScaleKmh = Double(SpeedometerScale.maximum(for: snapshot.dialLimit))
         powerScaleOverride = theme == .virtualCockpit ? snapshot.cockpitReferenceWatts.flatMap {
             TelemetrySnapshot.validPowerReference.contains($0) ? Double($0) : nil

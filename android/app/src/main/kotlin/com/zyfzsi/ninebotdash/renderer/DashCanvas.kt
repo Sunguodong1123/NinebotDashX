@@ -1,4 +1,4 @@
-// From NinebotDash v1.5.2 (6f69fda), zyfzsi and contributors, GPL-3.0.
+// From NinebotDash v1.6.0 (4ed3b90), zyfzsi and contributors, GPL-3.0.
 // NinebotDashX uses its own telemetry, wallpaper and navigation; local adaptations are noted.
 package com.zyfzsi.ninebotdash.renderer
 
@@ -120,8 +120,37 @@ class DashPath {
     }
 }
 
+enum class KeepoutAnchor {
+    NONE, TOP_RIGHT, TOP_LEFT, BOTTOM_RIGHT, BOTTOM_LEFT
+}
+
+data class DashScreenProfile(
+    val id: String,
+    val width: Double,
+    val height: Double,
+    val physicalInches: Double,
+    val topInset: Double = 0.0,
+    val bottomInset: Double = 0.0,
+    val leftInset: Double = 0.0,
+    val rightInset: Double = 0.0,
+    val floatingAnchor: KeepoutAnchor = KeepoutAnchor.NONE,
+    val floatingKeepout: DashRect? = null,
+    val extraKeepouts: List<DashRect> = emptyList()
+) {
+    companion object {
+        val FIVE_INCH = DashScreenProfile(
+            id = "5inch", width = DASH_WIDTH, height = DASH_HEIGHT, physicalInches = 5.0,
+            topInset = NINEBOT_TOP_BAR.maxY, floatingAnchor = KeepoutAnchor.TOP_RIGHT,
+            floatingKeepout = NINEBOT_RIGHT_BOX
+        )
+    }
+}
+
 interface DashCanvas {
+    val screen: DashScreenProfile get() = DashScreenProfile.FIVE_INCH
     fun drawWallpaper() = Unit
+    fun drawNOSBackdrop() = Unit
+    fun drawNavigationViewport(bounds: DashRect, alpha: Double) = Unit
     fun save()
     fun restore()
     fun clipRect(rect: DashRect)
@@ -259,6 +288,20 @@ fun lightenColor(c: DashColor, k: Double): DashColor {
 fun dMin(a: Double, b: Double): Double = min(a, b)
 fun dMax(a: Double, b: Double): Double = max(a, b)
 fun dClamp(v: Double, lo: Double, hi: Double): Double = min(max(v, lo), hi)
+fun dLerp(a: Double, b: Double, t: Double): Double =
+    a + (b - a) * dClamp(t, 0.0, 1.0)
+fun smoothstep(t: Double): Double {
+    val u = dClamp(t, 0.0, 1.0)
+    return u * u * (3.0 - 2.0 * u)
+}
+fun lerpPoint(a: DashPoint, b: DashPoint, t: Double): DashPoint =
+    DashPoint(x = dLerp(a.x, b.x, t), y = dLerp(a.y, b.y, t))
+fun lerpRect(a: DashRect, b: DashRect, t: Double): DashRect =
+    DashRect(
+        x = dLerp(a.x, b.x, t), y = dLerp(a.y, b.y, t),
+        width = dLerp(a.width, b.width, t), height = dLerp(a.height, b.height, t)
+    )
+fun strLen(s: String): Int = s.length
 fun iMin(a: Int, b: Int): Int = min(a, b)
 fun iMax(a: Int, b: Int): Int = max(a, b)
 fun iClamp(v: Int, lo: Int, hi: Int): Int = min(max(v, lo), hi)

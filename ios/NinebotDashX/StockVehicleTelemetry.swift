@@ -10,6 +10,7 @@ enum StockVehicleField: UInt8, CaseIterable {
     case tires = 0x8a
     case tripDistance = 0xb9
     case runningTime = 0xba
+    case nos = 0x5e
 
     static let display: UInt8 = 0x01
     static let bluetooth: UInt8 = 0x04
@@ -32,16 +33,16 @@ enum StockVehicleField: UInt8, CaseIterable {
     var interval: TimeInterval {
         switch self {
         case .tires: return 30
-        case .speed: return 0.5
+        case .speed, .nos: return 0.5
         case .power: return 0.25
         default: return 2.5
         }
     }
     var lifetime: TimeInterval {
         switch self {
-        case .tires: return 60
+        case .tires: return 75
         case .speed: return 1.5
-        case .power: return 2.5
+        case .power, .nos: return 2.5
         default: return 9
         }
     }
@@ -49,6 +50,7 @@ enum StockVehicleField: UInt8, CaseIterable {
         switch self {
         case .tires: return 1.25
         case .tripDistance, .runningTime: return 0.5
+        case .nos: return 0.35
         default: return 0.8
         }
     }
@@ -62,6 +64,7 @@ enum StockVehicleField: UInt8, CaseIterable {
         case .tires: return "原厂胎压与胎温"
         case .tripDistance: return "原车本次里程"
         case .runningTime: return "原车运行时长"
+        case .nos: return "原厂 NOS 余量"
         }
     }
 
@@ -78,6 +81,8 @@ enum StockVehicleField: UInt8, CaseIterable {
         case .runningTime: return word == .max ? nil : Double(word)
         case .power: return Double(Int16(bitPattern: word))
         case .speed: return word <= 3000 ? Double(word) / 10 : nil
+        // OpenNinebot's MMAX90 Gen2 mapping. Drop unknown encodings and sentinels.
+        case .nos: return (256...356).contains(word) ? Double(word - 256) : nil
         case .battery, .tires: return nil
         }
     }
@@ -96,8 +101,23 @@ struct StockTires: Equatable {
         frontPressureBar != nil || frontTemperatureC != nil || rearPressureBar != nil || rearTemperatureC != nil
     }
 
+    // NinebotDash v1.6.0 TPMS display thresholds.
+    static func alertLevel(pressureBar: Double?, temperatureC: Double?) -> Int {
+        let pressure = pressureBar ?? .nan
+        let temperature = temperatureC ?? .nan
+        if (pressure.isFinite && (pressure < 1.55 || pressure > 3.35)) ||
+            (temperature.isFinite && temperature >= 62) {
+            return 2
+        }
+        if (pressure.isFinite && (pressure < 1.85 || pressure > 3.10)) ||
+            (temperature.isFinite && temperature >= 52) {
+            return 1
+        }
+        return 0
+    }
+
     static func decode(_ data: Data) -> Self? {
-        guard data.count == payloadLength else { return nil }
+        guard data.count >= payloadLength else { return nil }
         let bytes = Array(data.prefix(6))
         func sample(_ offset: Int) -> Double? {
             bytes[offset] == 0 ? nil : Double(bytes[offset])
@@ -119,6 +139,8 @@ struct StockVehicleReadings {
     var tires = StockTires()
     var tripDistanceKm: Double?
     var runningTimeSec: TimeInterval?
+    var nosPercent: Int?
+    var nosReleaseStartedAt: TimeInterval?
 
     static func rangeText(_ km: Double?) -> String {
         km.map { String(format: "%.1f km", $0) } ?? "—"
@@ -154,6 +176,10 @@ struct StockVehicleTelemetry {
     private var failed: Set<StockVehicleField> = []
     private var cursor = 0
     private var pending: (field: StockVehicleField, deadline: TimeInterval)?
+    private var nosRelease: (onset: TimeInterval, expires: TimeInterval)?
+    private static let nosDecreaseWindow: TimeInterval = 1.6
+    private static let nosPowerWindow: TimeInterval = 1.25
+    private static let nosReleaseHold: TimeInterval = 1.25
 
     private(set) var rangeMode: VehicleRangeMode
     private var pendingRangeObsolete = false
@@ -189,7 +215,7 @@ struct StockVehicleTelemetry {
         }
         guard canSend else { return nil }
         let fields: [StockVehicleField] = [.battery, rangeMode.field, .power, .speed, .tires,
-                                          .tripDistance, .runningTime]
+                                          .tripDistance, .runningTime, .nos]
         for offset in fields.indices {
             let index = (cursor + offset) % fields.count
             let field = fields[index]
@@ -242,14 +268,38 @@ struct StockVehicleTelemetry {
                 report("\(field.label)已收到有效回包")
             }
         }
+        if field == .nos {
+            observeNos(value, at: now)
+        } else if field == .power && value <= 0 {
+            nosRelease = nil
+        }
         samples[field] = Sample(value: value, time: now)
+    }
+
+    private func hasPositivePower(at now: TimeInterval) -> Bool {
+        guard let power = samples[.power] else { return false }
+        return power.value > 0 && (0..<Self.nosPowerWindow).contains(now - power.time)
+    }
+
+    // The register describes remaining NOS, so corroborate each inferred release with stock power.
+    private mutating func observeNos(_ remaining: Double, at now: TimeInterval) {
+        guard let previous = samples[.nos], now > previous.time, now - previous.time < Self.nosDecreaseWindow,
+              remaining <= previous.value, hasPositivePower(at: now) else {
+            nosRelease = nil
+            return
+        }
+        guard remaining < previous.value else { return }
+        let onset = nosRelease.flatMap { now < $0.expires ? $0.onset : nil } ?? now
+        nosRelease = (onset, now + Self.nosReleaseHold)
     }
 
     private mutating func deferField(_ field: StockVehicleField, at now: TimeInterval,
                                      reason: String, report: (String) -> Void) {
         pending = nil
+        if field == .nos { samples[.nos] = nil }
+        if field == .nos || field == .power { nosRelease = nil }
         let first = failed.insert(field).inserted
-        let slowerRetry = field == .tires || field == .tripDistance || field == .runningTime
+        let slowerRetry = field == .tires || field == .tripDistance || field == .runningTime || field == .nos
         due[field] = now + (slowerRetry ? (first ? 60 : 300) : (first ? 4 : 15))
         if first { report("\(field.label)：\(reason)，稍后再试") }
     }
@@ -265,8 +315,13 @@ struct StockVehicleTelemetry {
         } else {
             tires = StockTires()
         }
+        let nos = value(.nos).map(Int.init)
+        let releaseOnset = nos != nil && hasPositivePower(at: now) ? nosRelease.flatMap {
+            ($0.onset..<$0.expires).contains(now) ? $0.onset : nil
+        } : nil
         return StockVehicleReadings(batteryPercent: value(.battery).map(Int.init), rangeKm: value(rangeMode.field),
                                     watts: value(.power), speedKph: value(.speed), rangeMode: rangeMode, tires: tires,
-                                    tripDistanceKm: value(.tripDistance), runningTimeSec: value(.runningTime))
+                                    tripDistanceKm: value(.tripDistance), runningTimeSec: value(.runningTime),
+                                    nosPercent: nos, nosReleaseStartedAt: releaseOnset)
     }
 }

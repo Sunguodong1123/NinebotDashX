@@ -8,6 +8,7 @@ import android.graphics.*;
 import android.location.*;
 import android.net.Uri;
 import android.os.*;
+import android.text.InputType;
 import android.view.*;
 import android.widget.*;
 import java.util.*;
@@ -18,6 +19,7 @@ public final class MainActivity extends Activity {
     CarMapAction carMap;
     private CruiseMapPage cruisePage;
     private Ride.AccelerationDisplayFilter demoAcceleration = new Ride.AccelerationDisplayFilter();
+    private long demoStartedAt;
     private LinearLayout page;
     private TextView navLine,navTitle;
     private TextView tireExampleLabel;
@@ -79,8 +81,7 @@ public final class MainActivity extends Activity {
         public void onLocationChanged(Location l){
             RideNavigation.get(MainActivity.this).locate(l);
             if(!RideService.active && l.hasSpeed() && l.hasAccuracy() && l.getAccuracy()<=40){
-                RideService.ride.gps(l.getElapsedRealtimeNanos()/1000000,l.getSpeed()*3.6,l.hasBearing()?l.getBearing():Double.NaN,
-                    l.hasAltitude()?l.getAltitude():Double.NaN,SystemClock.elapsedRealtime());
+                RideService.reportGps(MainActivity.this,l,SystemClock.elapsedRealtime());
             }
         }
         public void onStatusChanged(String p,int s,Bundle b){} public void onProviderEnabled(String p){} public void onProviderDisabled(String p){}
@@ -89,7 +90,10 @@ public final class MainActivity extends Activity {
         if(!wantsNavigationGPS||checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED)return;
         RideNavigation.get(this).compass.enable(this);
         LocationManager lm=getSystemService(LocationManager.class);
-        if(lm.isProviderEnabled(LocationManager.GPS_PROVIDER))lm.requestLocationUpdates(LocationManager.GPS_PROVIDER,750,0,navigationGPS);
+        if(lm.isProviderEnabled(LocationManager.GPS_PROVIDER)){
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER,750,0,navigationGPS);
+            RideService.SpeedMotion.get(this).enable(this);
+        }
     }
     void syncNavigationTheme(){
         int wanted=prefs.getInt("theme",3);
@@ -142,7 +146,15 @@ public final class MainActivity extends Activity {
         TextView heading=new TextView(this);heading.setText("仪表实时预览");heading.setTextSize(17);heading.setTypeface(Typeface.DEFAULT_BOLD);
         header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
         demo=new Switch(this);demo.setText("5 寸 · 模拟骑行");header.addView(demo);
-        demo.setOnCheckedChangeListener((b,on)->{demoAcceleration=new Ride.AccelerationDisplayFilter();if(on&&(RideService.active||RideService.pairing)){b.setChecked(false);toast("请先停止实车连接");}});
+        demo.setOnCheckedChangeListener((button, enabled) -> {
+            if (enabled && (RideService.active || RideService.pairing)) {
+                button.setChecked(false);
+                toast("请先停止实车连接");
+                return;
+            }
+            demoAcceleration = new Ride.AccelerationDisplayFilter();
+            demoStartedAt = enabled ? SystemClock.elapsedRealtime() : 0;
+        });
         preview=new Preview();preview.setBackground(rounded(0xff000000,13));preview.setClipToOutline(true);root.addView(preview);
         tireExampleLabel=label("胎压示例",12);
         tireExampleLabel.setTextColor(0xffa7b4cb);
@@ -186,9 +198,11 @@ public final class MainActivity extends Activity {
             RideService.ride.setHybrid(hybrid);
         }));
         speedSource=label("",14);
+        addSpeedSensitivitySettings();
         label("速度表最高刻度",16);String[] limits=new String[Dashboard.LIMITS.length];int current=0;
         for(int i=0;i<limits.length;i++){limits[i]=Dashboard.LIMITS[i]+" km/h";if(prefs.getInt("scale",80)==Dashboard.LIMITS[i])current=i;}
         Spinner scale=new Spinner(this);scale.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,limits));root.addView(scale);scale.setSelection(current);scale.setOnItemSelectedListener(listener(i->prefs.edit().putInt("scale",Dashboard.LIMITS[i]).apply()));
+        addLivePowerSettings();
         button("为当前主题选择照片或 GIF",v->{wallTheme=prefs.getInt("theme",3);Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,8);});
         button("恢复当前主题默认壁纸",v->prefs.edit().remove("wall."+Dashboard.IDS[prefs.getInt("theme",3)]).apply());
         option("精准续航通道（按车型支持）","precise",false).setOnCheckedChangeListener((b,on)->{prefs.edit().putBoolean("precise",on).apply();synchronized(RideService.ride){RideService.ride.rangeAt=-1;}});
@@ -196,6 +210,108 @@ public final class MainActivity extends Activity {
         label("应用更新",18);
         button("检查更新",v->ReleaseUpdates.check(this,(Button)v));
     }
+
+    private void addSpeedSensitivitySettings() {
+        RideService.SpeedMotion motion = RideService.SpeedMotion.get(this);
+        Switch enabled = option("车速灵敏度优化", RideService.SpeedMotion.ENABLED_KEY, true);
+        TextView title = label("加速跟手度", 14);
+        Spinner picker = new Spinner(this);
+        RideService.SpeedMotion.Sensitivity[] levels = RideService.SpeedMotion.Sensitivity.values();
+        String[] labels = Arrays.stream(levels).map(level -> level.label).toArray(String[]::new);
+        picker.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, labels));
+        root.addView(picker);
+        picker.setSelection(RideService.SpeedMotion.Sensitivity.fromPreferences(prefs).ordinal());
+        picker.setOnItemSelectedListener(listener(index -> {
+            RideService.SpeedMotion.Sensitivity level = levels[index];
+            prefs.edit().putInt(RideService.SpeedMotion.SENSITIVITY_KEY, level.lagMillis).apply();
+            motion.setSensitivity(level);
+        }));
+        int visibility = enabled.isChecked() ? View.VISIBLE : View.GONE;
+        title.setVisibility(visibility);
+        picker.setVisibility(visibility);
+        enabled.setOnCheckedChangeListener((button, on) -> {
+            prefs.edit().putBoolean(RideService.SpeedMotion.ENABLED_KEY, on).apply();
+            motion.setEnabled(on);
+            title.setVisibility(on ? View.VISIBLE : View.GONE);
+            picker.setVisibility(on ? View.VISIBLE : View.GONE);
+        });
+    }
+
+    private void addLivePowerSettings() {
+        Switch percentage = option("实时功率显示为 W%", LivePowerDisplay.ENABLED_KEY, false);
+        Button reference = button("", view -> editLivePowerReferences((Button) view));
+        updateLivePowerReferenceLabel(reference, LivePowerDisplay.fromPreferences(prefs));
+        reference.setVisibility(percentage.isChecked() ? View.VISIBLE : View.GONE);
+        percentage.setOnCheckedChangeListener((view, enabled) -> {
+            prefs.edit().putBoolean(LivePowerDisplay.ENABLED_KEY, enabled).apply();
+            if (enabled) updateLivePowerReferenceLabel(reference, LivePowerDisplay.fromPreferences(prefs));
+            reference.setVisibility(enabled ? View.VISIBLE : View.GONE);
+            preview.requestFrame();
+        });
+    }
+
+    private void updateLivePowerReferenceLabel(Button button, LivePowerDisplay display) {
+        button.setText("输出 " + display.getDriveWatts() + " W    回收 " + display.getRegenWatts() + " W");
+    }
+
+    private void editLivePowerReferences(Button reference) {
+        LivePowerDisplay display = LivePowerDisplay.fromPreferences(prefs);
+        LinearLayout fields = new LinearLayout(this);
+        fields.setOrientation(LinearLayout.VERTICAL);
+        fields.setPadding(dp(24), dp(8), dp(24), dp(8));
+        EditText drive = addPowerReferenceField(fields, "输出基准（W）", display.getDriveWatts());
+        EditText regen = addPowerReferenceField(fields, "回收基准（W）", display.getRegenWatts());
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("实时功率 W% 基准")
+                .setView(fields)
+                .setNegativeButton("取消", null)
+                .setNeutralButton("恢复默认", (prompt, which) -> saveLivePowerReferences(reference,
+                        LivePowerDisplay.DEFAULT_DRIVE_WATTS, LivePowerDisplay.DEFAULT_REGEN_WATTS))
+                .setPositiveButton("保存", null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            int driveWatts = readPowerReference(drive);
+            int regenWatts = readPowerReference(regen);
+            if (driveWatts <= 0 || regenWatts <= 0) return;
+            saveLivePowerReferences(reference, driveWatts, regenWatts);
+            dialog.dismiss();
+        }));
+        dialog.show();
+    }
+
+    private void saveLivePowerReferences(Button reference, int driveWatts, int regenWatts) {
+        prefs.edit().putInt(LivePowerDisplay.DRIVE_WATTS_KEY, driveWatts)
+                .putInt(LivePowerDisplay.REGEN_WATTS_KEY, regenWatts).apply();
+        updateLivePowerReferenceLabel(reference, LivePowerDisplay.fromPreferences(prefs));
+        preview.requestFrame();
+    }
+
+    private EditText addPowerReferenceField(LinearLayout parent, String name, int value) {
+        TextView title = new TextView(this);
+        title.setText(name);
+        EditText field = new EditText(this);
+        field.setId(View.generateViewId());
+        field.setSingleLine(true);
+        field.setInputType(InputType.TYPE_CLASS_NUMBER);
+        field.setText(String.valueOf(value));
+        title.setLabelFor(field.getId());
+        parent.addView(title);
+        parent.addView(field, new LinearLayout.LayoutParams(-1, -2));
+        return field;
+    }
+
+    private int readPowerReference(EditText field) {
+        try {
+            int watts = Integer.parseInt(field.getText().toString().trim());
+            if (watts > 0 && watts <= LivePowerDisplay.MAX_REFERENCE_WATTS) return watts;
+        } catch (NumberFormatException ignored) {
+            // Keep the dialog open so the reference value can be corrected.
+        }
+        field.setError("请输入 1 到 " + LivePowerDisplay.MAX_REFERENCE_WATTS + " 之间的整数");
+        return 0;
+    }
+
     private interface Choice {void select(int value);}
     private AdapterView.OnItemSelectedListener listener(Choice cb){return new AdapterView.OnItemSelectedListener(){
         public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int i,long id){cb.select(i);}
@@ -299,7 +415,7 @@ public final class MainActivity extends Activity {
     protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("wallTheme",wallTheme);carMap.save(out);}
     void toast(String text){Toast.makeText(this,text,Toast.LENGTH_LONG).show();}
     protected void onResume(){super.onResume();visible=true;RideNavigation nav=RideNavigation.get(this);cruisePage.active=nav.enabled();updateBanner.check();wantsNavigationGPS|=nav.destination!=null || prefs.getInt("theme",3)==RideNavigation.THEME;startNavigationGPS();ui.post(tick);}
-    protected void onPause(){super.onPause();visible=false;cruisePage.active=false;RideNavigation.get(this).compass.disable(this);getSystemService(LocationManager.class).removeUpdates(navigationGPS);ui.removeCallbacks(tick);}
+    protected void onPause(){super.onPause();visible=false;cruisePage.active=false;RideNavigation.get(this).compass.disable(this);RideService.SpeedMotion.get(this).disable(this);getSystemService(LocationManager.class).removeUpdates(navigationGPS);ui.removeCallbacks(tick);}
     protected void onDestroy(){
         if (RideNavigation.get(this).webPage == cruisePage) RideNavigation.get(this).webPage = null;
         cruisePage.reset();
@@ -324,7 +440,7 @@ public final class MainActivity extends Activity {
             long now=SystemClock.elapsedRealtime();
             int limit=prefs.getInt("scale",80);String id=Dashboard.IDS[prefs.getInt("theme",3)];
             String wallpaper=prefs.getString("wall."+id,"");
-            Ride ride=demo.isChecked()?Ride.demo(now,limit,demoAcceleration)
+            Ride ride=demo.isChecked()?Ride.demo(now,limit,demoAcceleration,Math.max(0,now-demoStartedAt))
                 :RideService.ride.previewSnapshot(now,limit,!RideService.active&&!RideService.pairing);
             Bitmap next=spare;spare=null;busy=true;
             worker.execute(()->{

@@ -29,6 +29,55 @@ final class DashCanvas {
         }
     }
 
+    /// Draw below the data layer and outside the instrument's native overlays.
+    static func drawNOSAmbient(in ctx: CGContext, screen: DashScreenProfile,
+                               intensity: Double, light: Bool = false) {
+        guard intensity.isFinite, intensity > 0 else { return }
+        let width = screen.width, bottom = screen.height
+        let allowed = CGMutablePath()
+        allowed.addRect(CGRect(x: 0, y: screen.topInset, width: width, height: bottom - screen.topInset))
+        if let keepout = screen.floatingKeepout {
+            allowed.addRect(CGRect(x: keepout.x, y: keepout.y, width: keepout.width, height: keepout.height))
+        }
+
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.addPath(allowed)
+        ctx.clip(using: .evenOdd)
+        ctx.setAlpha(min(1, intensity) * (light ? 0.78 : 1))
+        let floorDepth = bottom * (116.0 / 480.0)
+        ctx.drawLinearGradient(nosFloorGlow, start: CGPoint(x: 0, y: bottom),
+                               end: CGPoint(x: 0, y: bottom - floorDepth), options: [])
+
+        let radius = bottom * (286.0 / 480.0)
+        for edge in [0.0, width] {
+            ctx.saveGState()
+            ctx.translateBy(x: edge, y: bottom * (418.0 / 480.0))
+            ctx.scaleBy(x: 0.52, y: 1)
+            let center = CGPoint(x: edge == 0 ? -10 : 10, y: 0)
+            ctx.drawRadialGradient(nosSideGlow, startCenter: center, startRadius: 0,
+                                   endCenter: center, endRadius: radius, options: [])
+            ctx.restoreGState()
+        }
+    }
+
+    private static let nosFloorGlow = makeNOSGradient(
+        colors: [(222, 16, 57, 0.49), (216, 9, 50, 0.23), (191, 4, 42, 0.055), (179, 3, 38, 0)],
+        locations: [0, 0.27, 0.62, 1]
+    )
+    private static let nosSideGlow = makeNOSGradient(
+        colors: [(244, 25, 68, 0.60), (229, 13, 57, 0.37), (207, 7, 44, 0.11), (192, 0, 39, 0)],
+        locations: [0, 0.24, 0.60, 1]
+    )
+
+    private static func makeNOSGradient(colors: [(CGFloat, CGFloat, CGFloat, CGFloat)],
+                                        locations: [CGFloat]) -> CGGradient {
+        let colors = colors.map { r, g, b, a in
+            UIColor(red: r / 255, green: g / 255, blue: b / 255, alpha: a).cgColor
+        }
+        return CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: locations)!
+    }
+
     func fill(_ rect: CGRect, color: UIColor) {
         ctx.setFillColor(color.cgColor)
         ctx.fill(rect)

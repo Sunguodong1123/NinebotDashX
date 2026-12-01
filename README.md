@@ -59,7 +59,7 @@ python3 tools/make-update-source.py "$ipa" "$apk" --aapt "$ANDROID_HOME/build-to
 | 项目 | 本项目中的用途 |
 | --- | --- |
 | [midi89888i/NinebotDashX](https://github.com/midi89888i/NinebotDashX) | iOS 工程基于此项目的 `e252ee9` 继续开发。 |
-| [zyfzsi/NinebotDash](https://github.com/zyfzsi/NinebotDash/tree/v1.5.2) | 十款仪表的绘制和动效改编自 Fancy 的 v1.5.2（`6f69fda`），按 [GPL-3.0](LICENSES/NinebotDash-GPL-3.0.txt) 保留。DashX 提供地图、车辆数据和胎压图层，流萤·萨姆沿用原版角色图层。 |
+| [zyfzsi/NinebotDash](https://github.com/zyfzsi/NinebotDash/tree/v1.6.0) | 十款仪表的绘制、动效和响应式布局改编自 Fancy 的 v1.5.2（`6f69fda`）及 v1.6.0（`4ed3b90`），按 [GPL-3.0](LICENSES/NinebotDash-GPL-3.0.txt) 保留。DashX 提供地图和车辆数据，胎压告警参考 v1.6.0，流萤·萨姆沿用原版角色图层。 |
 | [xmz28/CarWithin](https://github.com/xmz28/CarWithin) | iOS 本机 CarPlay 接收模块改编自 v1.0.6，来源与许可证见 `ios/CarWithinReceiver`。地图视频解码器改编自 v1.0.6 的 `App/TailingH264Decoder.swift`（源自 xmz28/ninebot_pro）。双端工程组织参考；Android 版复用提交 `2ae5355` 的 Five-inch UDP 协议、AVC 封装和 EGL 编码器输入实现（NinebotProtocol、Avc、GpuEncoderSurface）。 |
 | [ZaNgVVB/carwithin](https://github.com/ZaNgVVB/carwithin) | iOS 上游注明的车辆 BLE 配对、认证及 ANT BMS 读取来源。 |
 | [xmz28/ninebot_pro](https://github.com/xmz28/ninebot_pro) | 五寸仪表 UDP 视频分片与心跳协议。 |

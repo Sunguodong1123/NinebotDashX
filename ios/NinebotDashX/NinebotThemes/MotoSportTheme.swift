@@ -1,11 +1,10 @@
-// Adapted from zyfzsi/NinebotDash v1.5.2, commit 6f69fda.
+// Adapted from zyfzsi/NinebotDash v1.6.0, commit 4ed3b90.
 // Original source: https://github.com/zyfzsi/NinebotDash
 // SPDX-License-Identifier: GPL-3.0-only
 
 import Foundation
 
-// MARK: - Theme 4: Moto Sport TFT v2 (Cross-Platform Theme Source)
-// Auto-synced to Android Kotlin via `Tools/sync_themes.py`.
+// MARK: - Theme 4: Moto Sport TFT (Enlarged Center Gauges + Collapsible Left Energy Ladder + Original Speed Band)
 
 struct MotoPalette: Equatable, Sendable {
     let cyan: DashColor
@@ -18,23 +17,37 @@ struct MotoPalette: Equatable, Sendable {
     let label: DashColor
 }
 
-struct MotoGLadderTick: Equatable, Sendable {
-    let text: String
-    let idx: Int
-}
-
 struct MotoCapsuleSpec: Equatable, Sendable {
     let label: String
     let value: String
     let unit: String
-    let inverted: Bool
     let accent: DashColor
 }
 
-func drawMotoSportTheme(canvas: NinebotThemeCanvas, powerFX: PowerFXState, s: NinebotThemeTelemetry) {
-    let w = DASH_WIDTH
-    let h = DASH_HEIGHT
+private func makeMotoThemePalette(_ p: MotoPalette) -> DashThemePalette {
+    return DashThemePalette(
+        isDark: true,
+        bgPrimary: rgba(8.0, 11.0, 16.0),
+        surfaceFill: rgba(16.0, 22.0, 32.0),
+        surfaceStroke: rgba(24.0, 216.0, 245.0, 0.35),
+        trackFill: rgba(150.0, 164.0, 180.0, 0.22),
+        textPrimary: p.white,
+        textSecondary: p.label,
+        textMuted: p.muted,
+        accentPrimary: p.cyan,
+        accentSecondary: p.lime,
+        accentWarn: p.orange,
+        accentDanger: p.crimson,
+        accentRegen: p.lime
+    )
+}
 
+func drawMotoSportTheme(
+    canvas: NinebotThemeCanvas,
+    powerFX: PowerFXState,
+    reactiveFX: ReactiveThemeState,
+    s: NinebotThemeTelemetry
+) {
     let pal = MotoPalette(
         cyan: rgba(24.0, 216.0, 245.0),
         cyanSoft: rgba(24.0, 216.0, 245.0, 0.32),
@@ -45,172 +58,161 @@ func drawMotoSportTheme(canvas: NinebotThemeCanvas, powerFX: PowerFXState, s: Ni
         muted: rgba(150.0, 166.0, 186.0),
         label: rgba(196.0, 208.0, 224.0)
     )
+    let themePal = makeMotoThemePalette(pal)
+    let ctx = beginReactiveThemeFrame(
+        themeKey: "motosport",
+        canvas: canvas,
+        state: reactiveFX,
+        powerFX: powerFX,
+        s: s
+    )
+    let stage = resolveResponsiveStage(ctx: ctx, policy: UpperLayoutPolicy.expandHeroWhenNoNav)
+    let m = ctx.metrics
+    let sp = ctx.screen
 
-    // 1. Matte motorsport cockpit background
+    // Pure black outer canvas keeps native keepouts strictly R+G+B == 0
+    canvas.fillRect(
+        rect: DashRect(x: 0.0, y: 0.0, width: sp.width, height: sp.height),
+        color: rgba(0.0, 0.0, 0.0)
+    )
+
+    canvas.save()
+    canvas.clipOutKeepouts()
+
+    let wr = stage.workRect
     canvas.fillLinearGradient(
-        rect: DashRect(x: 0.0, y: 0.0, width: w, height: h),
-        x1: w * 0.5, y1: 0.0, x2: w * 0.5, y2: h,
+        rect: wr,
+        x1: wr.midX, y1: wr.minY, x2: wr.midX, y2: wr.maxY,
         colors: [rgba(14.0, 19.0, 26.0), rgba(8.0, 11.0, 16.0), rgba(12.0, 16.0, 23.0)]
     )
+    canvas.drawNOSBackdrop()
     canvas.drawRadialGlow(
-        cx: 300.0, cy: 186.0, radius: 300.0,
-        innerColor: rgba(30.0, 64.0, 96.0, 0.20),
+        cx: stage.upperHeroSlot.rect.minX + stage.upperHeroSlot.rect.width * 0.50,
+        cy: wr.minY + mHy(m, 146.0),
+        radius: mPx(m, 320.0),
+        innerColor: rgba(30.0, 64.0, 96.0, 0.22),
         outerColor: rgba(8.0, 11.0, 16.0, 0.0)
     )
+
+    // 1. Dynamic Navigation Viewport (mounts in-place & mirrors automatically on top-left keepout)
+    drawNavViewportWidget(canvas: canvas, slot: stage.navSlot, slideOffsetX: stage.navSlideOffsetX)
 
     let maxScale = dMax(40.0, s.maxScaleKmh)
     let orangeSpeed = maxScale * 0.75
     let redSpeed = maxScale * 0.875
 
-    // 2. Header row
-    drawMotoHeader(canvas: canvas, s: s, pal: pal)
-    drawMotoHorizontalCyanDivider(canvas: canvas, y: 113.0, startX: 20.0, endX: 604.0)
+    // 2. Compact Header Row + Higher Cyan Divider (`y = 104` on 5-inch) so the middle cockpit stretches taller!
+    let heroR = stage.upperHeroSlot.rect
+    let leftWingAlpha = heroR.width >= mWx(m, 480.0) ? dClamp(1.0 - stage.navMixEase * 1.35, 0.0, 1.0) : 0.0
+    drawMotoHeader(canvas: canvas, heroRect: heroR, leftWingAlpha: leftWingAlpha, ctx: ctx, pal: pal)
 
-    // 3. Cockpit row
-    drawMotoDynGLadder(canvas: canvas, g: s.longitudinalG, pal: pal)
-    drawMotoHeroSpeed(canvas: canvas, s: s, orangeSpeed: orangeSpeed, redSpeed: redSpeed, pal: pal)
-    drawMotoPowerGauge(canvas: canvas, powerFX: powerFX, cx: 530.0, cy: 198.0, radius: 54.0, s: s, pal: pal)
+    let divY = heroR.minY + mHy(m, 56.0)
+    drawMotoHorizontalCyanDivider(
+        canvas: canvas,
+        y: divY,
+        startX: heroR.minX + mWx(m, 16.0),
+        endX: heroR.maxX - mWx(m, 8.0)
+    )
 
-    // 4. Full-width rising ramp speed bar
-    drawMotoFullWidthBottomSpeedBand(canvas: canvas, s: s, maxScale: maxScale, orangeSpeed: orangeSpeed, redSpeed: redSpeed, pal: pal)
+    // 3. Vertically Expanded Middle Cockpit (`y = 104..297` on 5-inch):
+    //    - Left: Pluggable 9-Rung Slanted Energy / Pace Ladder (collapses dynamically when Navigation mounts!)
+    //    - Center: Enlarged `172pt` (`skew: 0.19`) Hero Speed + bottom-right `km/h`
+    //    - Right: Enlarged `63px` radius `drawPowerArc` Power / G Gauge
+    let isCompactHero = heroR.width < mWx(m, 450.0)
+    let gaugeR = mPx(m, isCompactHero ? 49.0 : 63.0)
+    let gaugeCx = heroR.maxX - gaugeR - mWx(m, isCompactHero ? 24.0 : 18.0)
+    let gaugeCy = divY + mHy(m, isCompactHero ? 88.0 : 94.0)
 
-    // 5. Bottom slanted info capsules
-    drawMotoBottomCapsules(canvas: canvas, s: s, pal: pal)
+    let speedRightX = isCompactHero
+        ? dMin(heroR.minX + heroR.width * 0.49, gaugeCx - gaugeR - mWx(m, 54.0))
+        : dMin(heroR.minX + heroR.width * 0.638, gaugeCx - gaugeR - mWx(m, 76.0))
+    let speedCy = divY + mHy(m, isCompactHero ? 82.0 : 91.0)
+    let speedText = "\(iMax(0, roundInt(s.speedKmh)))"
+    let speedBasePt = isCompactHero
+        ? (strLen(speedText) >= 3 ? 96.0 : 138.0)
+        : (strLen(speedText) >= 3 ? 134.0 : 172.0)
+    let speedBottomY = speedCy + mSp(m, speedBasePt) * 0.3524
+
+    if leftWingAlpha > 0.02 {
+        let slideX = -mWx(m, 32.0) * stage.navMixEase
+        drawMotoCollapsibleEnergyWing(
+            canvas: canvas,
+            x0: heroR.minX + mWx(m, 14.0) + slideX,
+            topY: divY + mHy(m, 17.0),
+            bottomY: speedBottomY,
+            alpha: leftWingAlpha,
+            maxScale: maxScale,
+            ctx: ctx,
+            pal: pal
+        )
+    }
+
+    drawMotoHeroSpeed(
+        canvas: canvas,
+        rightX: speedRightX,
+        cy: speedCy,
+        size: mSp(m, speedBasePt),
+        compact: isCompactHero,
+        ctx: ctx,
+        orangeSpeed: orangeSpeed,
+        redSpeed: redSpeed,
+        pal: pal
+    )
+
+    drawMotoPowerGauge(
+        canvas: canvas,
+        cx: gaugeCx,
+        cy: gaugeCy,
+        radius: gaugeR,
+        compact: isCompactHero,
+        ctx: ctx,
+        pal: pal
+    )
+    // 4. Original Full-Width Rising Ramp Speed Band (anchored slightly lower to give the middle gauges maximum vertical room)
+    let bandLeft = stage.lowerLeftSlot.rect.minX + mWx(m, 16.0)
+    let bandRight = stage.lowerRightSlot.rect.maxX - mWx(m, 18.0)
+    let ribbonBottomY = wr.maxY - mHy(m, 66.0)
+    let highTrackY = dMax(ribbonBottomY - mHy(m, 84.0), stage.upperFreeRect.maxY + mHy(m, 34.0))
+    let lowTrackY = ribbonBottomY - mHy(m, 32.0)
+
+    drawMotoFullWidthBottomSpeedBand(
+        canvas: canvas,
+        bandLeft: bandLeft,
+        bandRight: bandRight,
+        lowTrackY: lowTrackY,
+        highTrackY: highTrackY,
+        ribbonBottomY: ribbonBottomY,
+        ctx: ctx,
+        maxScale: maxScale,
+        orangeSpeed: orangeSpeed,
+        redSpeed: redSpeed,
+        pal: pal
+    )
+
+    // 5. Bottom Frameless Info Strip + Compact Priority TPMS
+    let capRect = DashRect(
+        x: stage.lowerLeftSlot.rect.minX + mWx(m, 12.0),
+        y: ribbonBottomY + mHy(m, 10.0),
+        width: dMax(160.0, (stage.lowerRightSlot.rect.maxX - mWx(m, 12.0)) - (stage.lowerLeftSlot.rect.minX + mWx(m, 12.0))),
+        height: mHy(m, 44.0)
+    )
+    drawMotoBottomCapsules(canvas: canvas, rect: capRect, ctx: ctx, pal: pal, themePal: themePal)
+
+    canvas.restore()
 }
 
-private func drawMotoHeader(canvas: NinebotThemeCanvas, s: NinebotThemeTelemetry, pal: MotoPalette) {
-    drawMotoSportSlashes(canvas: canvas, ox: 24.0, oy: 61.0, stripeWidth: 7.0, height: 22.0, slant: 6.0, pal: pal)
-    canvas.drawText(
-        text: "动态 PRO", x: 62.0, y: 72.0,
-        size: 20.0, weight: DashFontWeight.heavy, color: pal.cyan,
-        align: DashTextAlign.left, glowColor: pal.cyanSoft, skew: 0.08
-    )
-
-    let isCtrl = s.telemetrySource == NinebotThemeSpeedSource.externalController && s.bleConnected
-    let isBLE = (s.telemetrySource == NinebotThemeSpeedSource.vehicleBLE && s.bleConnected) || isCtrl
-    let dotColor: DashColor
-    let srcLabel: String
-    if isCtrl {
-        dotColor = pal.lime
-        srcLabel = "外控实时"
-    } else if isBLE {
-        dotColor = pal.lime
-        srcLabel = "BLE 实时"
-    } else if s.isSimulated {
-        dotColor = pal.cyan
-        srcLabel = "模拟骑行"
-    } else if s.hasGPSFix {
-        dotColor = pal.lime
-        srcLabel = s.gpsAccuracyMeters >= 0.0 ? "GPS ±\(fmt0(s.gpsAccuracyMeters))m" : "GPS 已锁"
-    } else {
-        dotColor = pal.orange
-        srcLabel = "GPS 定位中"
-    }
-    canvas.fillCircle(cx: 29.0, cy: 98.0, radius: 4.2, color: dotColor)
-    canvas.drawText(
-        text: srcLabel, x: 39.0, y: 98.0,
-        size: 14.0, weight: DashFontWeight.bold,
-        color: isBLE ? pal.lime : pal.label,
-        align: DashTextAlign.left, monoDigits: true
-    )
-
-    // Center: trip odometer + heading
-    canvas.drawText(
-        text: "里程", x: 200.0, y: 74.0,
-        size: 15.0, weight: DashFontWeight.bold, color: pal.label, align: DashTextAlign.left
-    )
-    let tripStr = s.tripDistanceKm >= 100.0 ? fmt1(s.tripDistanceKm) : fmt2(s.tripDistanceKm)
-    canvas.drawText(
-        text: tripStr, x: 372.0, y: 73.0,
-        size: 27.0, weight: DashFontWeight.heavy, color: pal.white,
-        align: DashTextAlign.right, monoDigits: true, skew: 0.10
-    )
-    canvas.drawText(
-        text: "km", x: 378.0, y: 77.0,
-        size: 14.0, weight: DashFontWeight.bold, color: pal.muted, align: DashTextAlign.left
-    )
-    canvas.drawText(
-        text: "航向 \(s.compassLabel) \(fmtDeg3(s.headingDegrees))°", x: 200.0, y: 99.0,
-        size: 14.0, weight: DashFontWeight.bold, color: pal.muted,
-        align: DashTextAlign.left, monoDigits: true
-    )
-
-    // Right: unified abstracted vehicle battery + mandatory live voltage when available
-    let bat = resolveBatteryPresentation(s: s)
-    let pct = bat.percent
-    let batColor: DashColor
-    if let p = pct {
-        if p <= 15 {
-            batColor = pal.crimson
-        } else if p <= 30 {
-            batColor = pal.orange
-        } else {
-            batColor = pal.lime
-        }
-    } else if bat.voltageText != nil {
-        batColor = pal.cyan
-    } else {
-        batColor = pal.muted
-    }
-
-    let icon = DashRect(x: 458.0, y: 64.0, width: 34.0, height: 17.0)
-    canvas.drawPill(rect: icon, fill: rgba(255.0, 255.0, 255.0, 0.04), stroke: rgba(225.0, 235.0, 245.0, 0.85), radius: 3.5)
-    canvas.fillRect(
-        rect: DashRect(x: icon.maxX + 1.5, y: icon.midY - 3.5, width: 3.0, height: 7.0),
-        color: rgba(225.0, 235.0, 245.0, 0.85)
-    )
-    if let p = pct {
-        if p > 0 {
-            let inner = icon.insetBy(dx: 3.0, dy: 3.0)
-            canvas.fillRect(
-                rect: DashRect(x: inner.minX, y: inner.minY, width: dMax(2.0, inner.width * toDouble(p) / 100.0), height: inner.height),
-                color: batColor
-            )
-        }
-    }
-    let pctFontSize = bat.percentText.count >= 5 ? 20.5 : 23.0
-    canvas.drawText(
-        text: bat.percentText, x: 502.0, y: 73.0,
-        size: pctFontSize, weight: DashFontWeight.heavy, color: pct != nil ? pal.white : pal.muted,
-        align: DashTextAlign.left, monoDigits: true
-    )
-    canvas.drawText(
-        text: bat.tag, x: 602.0, y: 74.0,
-        size: 13.0, weight: DashFontWeight.bold, color: batColor, align: DashTextAlign.right
-    )
-
-    let secondLine: String
-    let secondColor: DashColor
-    if let vt = bat.voltageText {
-        if let rng = s.vehicleRangeKm {
-            secondLine = "\(vt)  \(fmt0(rng))km"
-        } else {
-            secondLine = "电压 \(vt)"
-        }
-        secondColor = pal.cyan
-    } else {
-        if let rng = s.vehicleRangeKm {
-            secondLine = "续航 \(fmt0(rng)) km"
-            secondColor = rgba(182.0, 236.0, 150.0)
-        } else {
-            secondLine = "海拔 \(s.altitudeText) m"
-            secondColor = pal.label
-        }
-    }
-    canvas.drawText(
-        text: secondLine, x: 458.0, y: 99.0,
-        size: 15.0, weight: DashFontWeight.bold,
-        color: secondColor,
-        align: DashTextAlign.left, monoDigits: true
-    )
+private func makeMotoSlantedRectPath(x: Double, y: Double, width: Double, height: Double, slantDx: Double) -> DashPath {
+    let p = DashPath()
+    p.moveTo(x + slantDx, y)
+    p.lineTo(x + width + slantDx, y)
+    p.lineTo(x + width, y + height)
+    p.lineTo(x, y + height)
+    p.close()
+    return p
 }
 
 private func drawMotoSportSlashes(canvas: NinebotThemeCanvas, ox: Double, oy: Double, stripeWidth: Double, height: Double, slant: Double, pal: MotoPalette) {
-    let colors: [DashColor] = [
-        pal.cyan,
-        pal.lime,
-        pal.orange
-    ]
+    let colors: [DashColor] = [pal.cyan, pal.lime, pal.orange]
     for i in 0..<colors.count {
         let bx = ox + toDouble(i) * (stripeWidth + 2.0)
         let path = makeMotoSlantedRectPath(x: bx, y: oy, width: stripeWidth, height: height, slantDx: slant)
@@ -219,13 +221,14 @@ private func drawMotoSportSlashes(canvas: NinebotThemeCanvas, ox: Double, oy: Do
 }
 
 private func drawMotoHorizontalCyanDivider(canvas: NinebotThemeCanvas, y: Double, startX: Double, endX: Double) {
+    let w = dMax(20.0, endX - startX)
     canvas.fillLinearGradient(
-        rect: DashRect(x: startX, y: y - 1.0, width: endX - startX, height: 8.0),
+        rect: DashRect(x: startX, y: y - 1.0, width: w, height: 8.0),
         x1: startX, y1: y, x2: startX, y2: y + 7.0,
         colors: [rgba(24.0, 216.0, 245.0, 0.18), rgba(24.0, 216.0, 245.0, 0.0)]
     )
     canvas.fillLinearGradient(
-        rect: DashRect(x: startX, y: y - 1.1, width: endX - startX, height: 2.2),
+        rect: DashRect(x: startX, y: y - 1.1, width: w, height: 2.2),
         x1: startX, y1: y, x2: endX, y2: y,
         colors: [
             rgba(24.0, 216.0, 245.0, 0.10),
@@ -237,85 +240,312 @@ private func drawMotoHorizontalCyanDivider(canvas: NinebotThemeCanvas, y: Double
     )
 }
 
-private func drawMotoDynGLadder(canvas: NinebotThemeCanvas, g: Double, pal: MotoPalette) {
-    let absG = dMin(dAbs(g), 1.0)
-    let gColor: DashColor
-    if absG < 0.05 {
-        gColor = pal.muted
-    } else if g >= 0.0 {
-        gColor = absG > 0.45 ? pal.lime : pal.cyan
-    } else {
-        gColor = absG > 0.45 ? pal.crimson : pal.orange
-    }
+private func drawMotoHeader(
+    canvas: NinebotThemeCanvas,
+    heroRect: DashRect,
+    leftWingAlpha: Double,
+    ctx: DashThemeContext,
+    pal: MotoPalette
+) {
+    let m = ctx.metrics
+    let s = ctx.s
+    let x0 = heroRect.minX + mWx(m, 16.0)
+    let x1 = heroRect.maxX - mWx(m, 10.0)
+    let row1Y = heroRect.minY + mHy(m, 20.0)
+    let row2Y = heroRect.minY + mHy(m, 43.0)
+    let isCompact = heroRect.width < mWx(m, 450.0)
 
-    canvas.drawText(
-        text: g < -0.05 ? "减速" : "加速", x: 24.0, y: 133.0,
-        size: 15.0, weight: DashFontWeight.heavy, color: pal.white, align: DashTextAlign.left
+    drawMotoSportSlashes(
+        canvas: canvas,
+        ox: x0, oy: row1Y - mHy(m, 10.0),
+        stripeWidth: mWx(m, 6.8), height: mHy(m, 20.0), slant: mWx(m, 5.6),
+        pal: pal
     )
-    let gStr = absG < 0.03 ? "0.00G" : "\(fmtSigned2(g))G"
     canvas.drawText(
-        text: gStr, x: 150.0, y: 133.0,
-        size: 16.0, weight: DashFontWeight.heavy, color: gColor,
-        align: DashTextAlign.right, monoDigits: true
+        text: s.formattedDuration, x: x0 + mWx(m, 36.0), y: row1Y,
+        size: mSp(m, 20.0), weight: DashFontWeight.heavy, color: pal.white,
+        align: DashTextAlign.left, monoDigits: true, skew: 0.08
     )
 
-    let rungs = 9
-    let topY = 152.0
-    let rungH = 8.0
-    let gap = 4.0
-    let rightX = 116.0
-    let litCount = roundInt(dMin(absG / 0.80, 1.0) * toDouble(rungs))
+    let src = sourceIndicator(s: s, darkStyle: true)
+    canvas.fillCircle(cx: x0 + mWx(m, 5.0), cy: row2Y, radius: mPx(m, 4.0), color: src.color)
+    canvas.drawText(
+        text: src.label, x: x0 + mWx(m, 15.0), y: row2Y,
+        size: mSp(m, 13.5), weight: DashFontWeight.bold, color: pal.label,
+        align: DashTextAlign.left, monoDigits: true
+    )
 
-    for i in 0..<rungs {
-        let fromBottom = (rungs - 1) - i
-        let y = topY + toDouble(i) * (rungH + gap)
-        let frac = toDouble(fromBottom) / toDouble(rungs - 1)
-        let leftX = 92.0 - frac * 66.0
-        let isLit = fromBottom < litCount
-
-        let fill: DashColor
-        if !isLit {
-            fill = rgba(150.0, 164.0, 180.0, 0.22)
-        } else if g >= 0.0 {
-            fill = fromBottom >= 5 ? pal.lime : pal.cyan
-        } else {
-            fill = fromBottom >= 5 ? pal.crimson : pal.orange
-        }
-
-        let path = DashPath()
-        path.moveTo(leftX + 3.0, y)
-        path.lineTo(rightX, y)
-        path.lineTo(rightX, y + rungH)
-        path.lineTo(leftX, y + rungH)
-        path.close()
-        canvas.save()
-        if isLit {
-            canvas.setShadow(blur: 6.0, color: withAlpha(fill, 0.55))
-        }
-        canvas.fillPath(path: path, color: fill)
-        canvas.restore()
-    }
-
-    let ticks: [MotoGLadderTick] = [
-        MotoGLadderTick(text: "0.8", idx: 0),
-        MotoGLadderTick(text: "0.4", idx: 4),
-        MotoGLadderTick(text: "0", idx: 8)
-    ]
-    for tick in ticks {
+    if !isCompact {
+        let midX = heroRect.midX - mWx(m, 12.0)
         canvas.drawText(
-            text: tick.text,
-            x: rightX + 8.0,
-            y: topY + toDouble(tick.idx) * (rungH + gap) + rungH * 0.5,
-            size: 13.0, weight: DashFontWeight.bold, color: pal.label,
+            text: s.usesVehicleTripDistance ? "原车" : "里程",
+            x: midX - mWx(m, 86.0), y: row1Y + mHy(m, 1.0),
+            size: mSp(m, 14.5), weight: DashFontWeight.bold, color: pal.label, align: DashTextAlign.left
+        )
+        let tripKm = dMax(0.0, s.tripDistanceKm)
+        let tripStr = tripKm >= 100.0 ? fmt1(tripKm) : fmt2(tripKm)
+        canvas.drawText(
+            text: tripStr, x: midX + mWx(m, 62.0), y: row1Y,
+            size: mSp(m, 26.0), weight: DashFontWeight.heavy, color: pal.white,
+            align: DashTextAlign.right, monoDigits: true, skew: 0.10
+        )
+        canvas.drawText(
+            text: "km", x: midX + mWx(m, 68.0), y: row1Y + mHy(m, 3.5),
+            size: mSp(m, 13.5), weight: DashFontWeight.bold, color: pal.muted, align: DashTextAlign.left
+        )
+        canvas.drawText(
+            text: "航向 \(s.compassLabel) \(fmtDeg3(s.headingDegrees))°",
+            x: midX - mWx(m, 86.0), y: row2Y,
+            size: mSp(m, 13.5), weight: DashFontWeight.bold, color: pal.muted,
             align: DashTextAlign.left, monoDigits: true
+        )
+    }
+
+    // Right Header:
+    // - When Left Energy Wing is hidden (during Navigation), displays full Battery % + Live Voltage (`79.4V 55km`) so nothing is ever lost.
+    // - When Left Energy Wing is visible (Cruise), highlights Remaining Range / Voltage cleanly without duplicating giant SOC twice!
+    let bat = ctx.battery
+    let compactBatAlpha = bat.hasData ? dClamp(1.0 - leftWingAlpha, 0.0, 1.0) : 1.0
+    let cruiseHeaderAlpha = bat.hasData ? leftWingAlpha : 0.0
+
+    if cruiseHeaderAlpha > 0.02 {
+        if let rng = s.vehicleRangeKm {
+            canvas.drawText(
+                text: "\(fmt0(rng))", x: x1 - mWx(m, 32.0), y: row1Y,
+                size: mSp(m, 23.0), weight: DashFontWeight.heavy, color: withAlpha(pal.lime, cruiseHeaderAlpha),
+                align: DashTextAlign.right, monoDigits: true, skew: 0.08
+            )
+            canvas.drawText(
+                text: "km", x: x1, y: row1Y + mHy(m, 2.0),
+                size: mSp(m, 13.0), weight: DashFontWeight.bold, color: withAlpha(pal.label, cruiseHeaderAlpha),
+                align: DashTextAlign.right
+            )
+            let subTxt = bat.voltageText != nil ? "续航 · \(bat.voltageText ?? "")" : "预估剩余续航"
+            canvas.drawText(
+                text: subTxt, x: x1, y: row2Y,
+                size: mSp(m, 13.5), weight: DashFontWeight.bold, color: withAlpha(pal.cyan, cruiseHeaderAlpha),
+                align: DashTextAlign.right, monoDigits: true
+            )
+        } else {
+            let vMain = bat.voltageText ?? bat.percentText
+            canvas.drawText(
+                text: vMain, x: x1, y: row1Y,
+                size: mSp(m, 21.0), weight: DashFontWeight.heavy, color: withAlpha(pal.cyan, cruiseHeaderAlpha),
+                align: DashTextAlign.right, monoDigits: true
+            )
+            canvas.drawText(
+                text: "极速 \(fmt1(s.maxSpeedKmh)) km/h", x: x1, y: row2Y,
+                size: mSp(m, 13.5), weight: DashFontWeight.bold, color: withAlpha(pal.orange, cruiseHeaderAlpha),
+                align: DashTextAlign.right, monoDigits: true
+            )
+        }
+    }
+
+    if compactBatAlpha > 0.02 {
+        let batColor: DashColor
+        if let p = bat.percent {
+            batColor = p <= 15 ? pal.crimson : (p <= 30 ? pal.orange : pal.lime)
+        } else if bat.voltageText != nil {
+            batColor = pal.cyan
+        } else {
+            batColor = pal.muted
+        }
+
+        canvas.drawText(
+            text: bat.percentText, x: x1 - mWx(m, 38.0), y: row1Y,
+            size: mSp(m, 21.0), weight: DashFontWeight.heavy,
+            color: withAlpha(bat.percent != nil ? pal.white : pal.muted, compactBatAlpha),
+            align: DashTextAlign.right, monoDigits: true
+        )
+        canvas.drawText(
+            text: bat.tag, x: x1, y: row1Y + mHy(m, 1.0),
+            size: mSp(m, 13.0), weight: DashFontWeight.bold, color: withAlpha(batColor, compactBatAlpha), align: DashTextAlign.right
+        )
+
+        let secondLine: String
+        let secondCol: DashColor
+        if let vt = bat.voltageText {
+            if let rng = s.vehicleRangeKm {
+                secondLine = "\(vt)  \(fmt0(rng))km"
+            } else {
+                secondLine = "电压 \(vt)"
+            }
+            secondCol = pal.cyan
+        } else {
+            if let rng = s.vehicleRangeKm {
+                secondLine = "续航 \(fmt0(rng)) km"
+                secondCol = rgba(182.0, 236.0, 150.0)
+            } else {
+                secondLine = "极速 \(fmt1(s.maxSpeedKmh)) km/h"
+                secondCol = pal.label
+            }
+        }
+        canvas.drawText(
+            text: secondLine, x: x1, y: row2Y,
+            size: mSp(m, 14.0), weight: DashFontWeight.bold, color: withAlpha(secondCol, compactBatAlpha),
+            align: DashTextAlign.right, monoDigits: true
         )
     }
 }
 
-private func drawMotoHeroSpeed(canvas: NinebotThemeCanvas, s: NinebotThemeTelemetry, orangeSpeed: Double, redSpeed: Double, pal: MotoPalette) {
+/// Pluggable Left Cockpit Wing using the iconic original Moto Sport 9-rung stepped slanted silhouette!
+/// - With vehicle battery / BMS / Xiaoha / voltage (`bat.hasData`): renders Practical Vehicle Energy & Live Voltage Ladder (`100 / 50 / 0`).
+/// - In pure GPS-only mode (`!bat.hasData`): automatically morphs into a Live Speed Pace Ladder (`配速 Δ`) so it is never stuck at `--`.
+/// - Smoothly collapses & hides (`alpha -> 0`) when the Navigation Map widget mounts on the left!
+private func drawMotoCollapsibleEnergyWing(
+    canvas: NinebotThemeCanvas,
+    x0: Double,
+    topY: Double,
+    bottomY: Double,
+    alpha: Double,
+    maxScale: Double,
+    ctx: DashThemeContext,
+    pal: MotoPalette
+) {
+    let m = ctx.metrics
+    let s = ctx.s
+    let bat = ctx.battery
+    let a = dClamp(alpha, 0.0, 1.0)
+    guard a > 0.02 else { return }
+
+    let rungs = 9
+    let rungTopY = topY + mHy(m, 21.0)
+    let ladderH = dMax(mHy(m, 72.0), bottomY - rungTopY)
+    let gap = ladderH * 0.036
+    let rungH = (ladderH - gap * toDouble(rungs - 1)) / toDouble(rungs)
+    let rightX = x0 + mWx(m, 86.0)
+    let headerRightX = rightX
+
+    if bat.hasData {
+        let frac: Double
+        let valText: String
+        let valColor: DashColor
+        if let p = bat.percent {
+            frac = dClamp(toDouble(p) / 100.0, 0.0, 1.0)
+            valText = "\(p)%"
+            valColor = p <= 15 ? pal.crimson : (p <= 30 ? pal.orange : pal.lime)
+        } else {
+            frac = dClamp(ctx.fx.batFrac, 0.15, 1.0)
+            valText = bat.voltageText ?? "--"
+            valColor = pal.cyan
+        }
+
+        canvas.drawText(
+            text: bat.tag, x: x0, y: topY,
+            size: mSp(m, 14.0), weight: DashFontWeight.heavy, color: withAlpha(pal.white, a), align: DashTextAlign.left
+        )
+        canvas.drawText(
+            text: valText, x: headerRightX, y: topY - mHy(m, 0.5),
+            size: mSp(m, 18.0), weight: DashFontWeight.heavy, color: withAlpha(valColor, a),
+            align: DashTextAlign.right, monoDigits: true, skew: 0.08
+        )
+
+        let litCount = iMax(frac > 0.02 ? 1 : 0, roundInt(frac * toDouble(rungs)))
+        let lowWarn = (bat.percent ?? 100) <= 20
+
+        for i in 0..<rungs {
+            let fromBottom = (rungs - 1) - i
+            let y = rungTopY + toDouble(i) * (rungH + gap)
+            let wFrac = toDouble(fromBottom) / toDouble(rungs - 1)
+            let leftX = x0 + mWx(m, 55.0 - wFrac * 55.0)
+            let isLit = fromBottom < litCount
+
+            let fill: DashColor
+            if !isLit {
+                fill = rgba(150.0, 164.0, 180.0, 0.22 * a)
+            } else if lowWarn {
+                fill = withAlpha(fromBottom == 0 ? pal.crimson : pal.orange, a)
+            } else if fromBottom >= 6 {
+                fill = withAlpha(pal.lime, a)
+            } else if fromBottom >= 2 {
+                fill = withAlpha(pal.cyan, a)
+            } else {
+                fill = withAlpha(pal.orange, a)
+            }
+
+            let path = DashPath()
+            path.moveTo(leftX + mWx(m, 3.2), y)
+            path.lineTo(rightX, y)
+            path.lineTo(rightX, y + rungH)
+            path.lineTo(leftX, y + rungH)
+            path.close()
+
+            canvas.save()
+            if isLit {
+                canvas.setShadow(blur: mPx(m, 6.0), color: withAlpha(fill, 0.52))
+            }
+            canvas.fillPath(path: path, color: fill)
+            canvas.restore()
+        }
+    } else {
+        // Pure GPS-only fallback: Live Speed Pace Ladder (`配速` + `Δ km/h` vs Avg Speed)
+        let delta = s.speedKmh - s.avgSpeedKmh
+        let prefix = delta >= 0.05 ? "+" : (delta <= -0.05 ? "-" : "")
+        let deltaCol = delta >= 0.0 ? pal.cyan : pal.orange
+        canvas.drawText(
+            text: "配速", x: x0, y: topY,
+            size: mSp(m, 14.0), weight: DashFontWeight.heavy, color: withAlpha(pal.white, a), align: DashTextAlign.left
+        )
+        canvas.drawText(
+            text: "\(prefix)\(fmt1(dAbs(delta)))", x: headerRightX, y: topY - mHy(m, 0.5),
+            size: mSp(m, 17.5), weight: DashFontWeight.heavy, color: withAlpha(deltaCol, a),
+            align: DashTextAlign.right, monoDigits: true, skew: 0.08
+        )
+
+        let speedRatio = dClamp(s.speedKmh / dMax(40.0, maxScale), 0.0, 1.0)
+        let litCount = s.speedKmh > 0.5 ? iMax(1, roundInt(speedRatio * toDouble(rungs))) : 0
+
+        for i in 0..<rungs {
+            let fromBottom = (rungs - 1) - i
+            let y = rungTopY + toDouble(i) * (rungH + gap)
+            let wFrac = toDouble(fromBottom) / toDouble(rungs - 1)
+            let leftX = x0 + mWx(m, 55.0 - wFrac * 55.0)
+            let isLit = fromBottom < litCount
+
+            let fill: DashColor
+            if !isLit {
+                fill = rgba(150.0, 164.0, 180.0, 0.22 * a)
+            } else if fromBottom >= 7 {
+                fill = withAlpha(pal.crimson, a)
+            } else if fromBottom >= 5 {
+                fill = withAlpha(pal.orange, a)
+            } else {
+                fill = withAlpha(pal.cyan, a)
+            }
+
+            let path = DashPath()
+            path.moveTo(leftX + mWx(m, 3.2), y)
+            path.lineTo(rightX, y)
+            path.lineTo(rightX, y + rungH)
+            path.lineTo(leftX, y + rungH)
+            path.close()
+
+            canvas.save()
+            if isLit {
+                canvas.setShadow(blur: mPx(m, 6.0), color: withAlpha(fill, 0.50))
+            }
+            canvas.fillPath(path: path, color: fill)
+            canvas.restore()
+        }
+    }
+}
+
+/// Vertically expanded original Moto Sport center speed numerals (`172pt`, `skew: 0.19`, right-aligned, bottom-right `km/h`).
+private func drawMotoHeroSpeed(
+    canvas: NinebotThemeCanvas,
+    rightX: Double,
+    cy: Double,
+    size: Double,
+    compact: Bool,
+    ctx: DashThemeContext,
+    orangeSpeed: Double,
+    redSpeed: Double,
+    pal: MotoPalette
+) {
+    let m = ctx.metrics
+    let s = ctx.s
     let displaySpeed = iMax(0, roundInt(s.speedKmh))
     let text = "\(displaySpeed)"
-    let size = text.count >= 3 ? 118.0 : 150.0
 
     let glow: DashColor
     let digitColor: DashColor
@@ -331,121 +561,165 @@ private func drawMotoHeroSpeed(canvas: NinebotThemeCanvas, s: NinebotThemeTeleme
     }
 
     canvas.drawText(
-        text: text, x: 386.0, y: 190.0,
+        text: text, x: rightX, y: cy,
         size: size, weight: DashFontWeight.heavy, color: digitColor,
-        align: DashTextAlign.right, monoDigits: true, glowColor: glow, skew: 0.19
+        align: DashTextAlign.right, monoDigits: true,
+        glowColor: glow, skew: 0.19
     )
     canvas.drawText(
-        text: "km/h", x: 396.0, y: 232.0,
-        size: 18.0, weight: DashFontWeight.heavy, color: pal.label,
+        text: "km/h", x: rightX + mWx(m, 10.0), y: cy + mHy(m, compact ? 40.0 : 50.0),
+        size: mSp(m, compact ? 16.5 : 19.5), weight: DashFontWeight.heavy, color: pal.label,
         align: DashTextAlign.left, skew: 0.10
     )
-
-    drawMotoModeBadge(canvas: canvas, speedKmh: s.speedKmh, orangeSpeed: orangeSpeed, redSpeed: redSpeed, pal: pal)
 }
 
-private func drawMotoModeBadge(canvas: NinebotThemeCanvas, speedKmh: Double, orangeSpeed: Double, redSpeed: Double, pal: MotoPalette) {
-    let label: String
-    let accent: DashColor
-    let fontSize: Double
-    if speedKmh < 1.5 {
-        label = "N"
-        accent = pal.lime
-        fontSize = 30.0
-    } else if speedKmh < orangeSpeed * 0.66 {
-        label = "D"
-        accent = pal.cyan
-        fontSize = 30.0
-    } else if speedKmh < redSpeed {
-        label = "S"
-        accent = pal.orange
-        fontSize = 30.0
+/// Enlarged original Moto Sport circular `drawPowerArc` gauge (`radius = 63px` on cruise, `lineWidth = 12.5px`),
+/// seamlessly serving Power (`W`) <-> Longitudinal G (`±G`) via `ctx.fx.powerMix`.
+private func drawMotoPowerGauge(
+    canvas: NinebotThemeCanvas,
+    cx: Double,
+    cy: Double,
+    radius: Double,
+    compact: Bool,
+    ctx: DashThemeContext,
+    pal: MotoPalette
+) {
+    let m = ctx.metrics
+    let s = ctx.s
+    let pm = dClamp(ctx.fx.powerMix, 0.0, 1.0)
+    let gm = 1.0 - pm
+    let outF = dClamp(ctx.fx.loadOutFrac, 0.0, 1.0)
+    let regF = dClamp(ctx.fx.loadRegenFrac, 0.0, 1.0)
+    let holdF = dClamp(ctx.fx.loadHoldFrac, 0.0, 1.0)
+
+    let arcLevel: PowerLevel
+    if regF > 0.02 && regF >= outF {
+        arcLevel = PowerLevel.regen
+    } else if outF >= 0.85 {
+        arcLevel = PowerLevel.max
+    } else if outF >= 0.60 {
+        arcLevel = PowerLevel.boost
+    } else if outF >= 0.30 {
+        arcLevel = PowerLevel.sport
+    } else if outF > 0.015 {
+        arcLevel = PowerLevel.eco
     } else {
-        label = "S+"
-        accent = pal.crimson
-        fontSize = 23.0
+        arcLevel = PowerLevel.idle
     }
-
-    let box = DashRect(x: 404.0, y: 126.0, width: 42.0, height: 40.0)
-    canvas.drawRadialGlow(
-        cx: box.midX, cy: box.midY, radius: 34.0,
-        innerColor: withAlpha(accent, 0.20), outerColor: rgba(0.0, 0.0, 0.0, 0.0)
+    let synthWatts: Double? = regF > 0.02 && regF >= outF ? (-regF * 800.0) : (outF > 0.015 ? outF * 3000.0 : 0.0)
+    let arcReading = PowerReading(
+        watts: pm >= 0.5 ? (s.vehiclePowerWatts ?? ctx.fx.lastValidPowerWatts) : synthWatts,
+        outputScale: ctx.power.outputScale,
+        regenScale: ctx.power.regenScale,
+        outputFrac: outF,
+        regenFrac: regF,
+        holdFrac: holdF,
+        level: arcLevel,
+        flash: ctx.power.flash
     )
-    let framePath = makeMotoSlantedRectPath(x: box.minX, y: box.minY, width: box.width, height: box.height, slantDx: 6.0)
-    canvas.fillPath(path: framePath, color: withAlpha(accent, 0.16))
-    canvas.strokePath(path: framePath, color: withAlpha(accent, 0.75), lineWidth: 1.8)
+    let accent = powerAccent(arcReading, dark: true)
 
-    canvas.drawText(
-        text: label, x: box.midX + 3.0, y: box.midY + 1.0,
-        size: fontSize, weight: DashFontWeight.heavy, color: accent,
-        align: DashTextAlign.center, glowColor: withAlpha(accent, 0.45), skew: 0.14
-    )
-}
-
-private func drawMotoPowerGauge(canvas: NinebotThemeCanvas, powerFX: PowerFXState, cx: Double, cy: Double, radius: Double, s: NinebotThemeTelemetry, pal: MotoPalette) {
-    let r = computePowerReading(state: powerFX, s: s)
-    let accent = powerAccent(r, dark: true)
-
-    let glowAlpha = r.isRegen ? 0.10 : (0.08 + 0.30 * r.outputFrac + 0.12 * r.flash)
-    canvas.save()
-    canvas.clipOutNinebotKeepouts()
+    let glowAlpha = arcReading.isRegen ? 0.10 : (0.08 + 0.30 * outF + 0.12 * arcReading.flash)
     canvas.drawRadialGlow(
-        cx: cx, cy: cy - 4.0, radius: radius + 24.0 + 20.0 * r.outputFrac,
+        cx: cx, cy: cy - mHy(m, 4.0), radius: radius + mPx(m, 26.0 + 22.0 * outF),
         innerColor: withAlpha(accent, glowAlpha), outerColor: rgba(0.0, 0.0, 0.0, 0.0)
     )
-    canvas.restore()
 
+    let scaleWidth = mPx(m, compact ? 11.0 : 12.6)
+    let scaleStart = 160.0
+    let regenSweep = 26.0
+    let outputSweep = 194.0
+    let zeroAngle = scaleStart + regenSweep
     drawPowerArc(
-        canvas: canvas, cx: cx, cy: cy, radius: radius, lineWidth: 11.0,
-        startDeg: 160.0, regenSweep: 26.0, outputSweep: 194.0, segments: 20, reading: r, dark: true
+        canvas: canvas, cx: cx, cy: cy, radius: radius, lineWidth: scaleWidth,
+        startDeg: scaleStart, regenSweep: regenSweep, outputSweep: outputSweep,
+        segments: 20, reading: arcReading, dark: true
     )
+    // Follow the power scale outside its lit segments. The shorter compact lead-in clears km/h.
+    drawNOSArc(canvas: canvas, ctx: ctx, cx: cx, cy: cy,
+               radius: radius + scaleWidth * 1.32 + mPx(m, 2.5),
+               start: scaleStart + (compact ? 12.0 : 0.0), end: zeroAngle + outputSweep,
+               labelX: cx, labelY: cy + radius + mHy(m, 19),
+               gap: (zeroAngle - 4)...(zeroAngle + 4))
 
-    let parts = splitPowerValue(r.watts)
-    let valSize = (parts.value.count >= 4 ? 27.0 : 31.0) + 6.0 * r.outputFrac
-    let valColor = r.watts == nil ? pal.muted : (r.isRegen ? powerRegenColor(dark: true) : pal.white)
-    canvas.drawText(
-        text: parts.value, x: cx, y: cy - 5.0,
-        size: valSize, weight: DashFontWeight.heavy, color: valColor,
-        align: DashTextAlign.center, monoDigits: true,
-        glowColor: r.isOutput ? withAlpha(accent, 0.30 + 0.55 * r.outputFrac) : nil,
-        skew: 0.10
-    )
+    if pm > 0.02 {
+        let w = s.vehiclePowerWatts ?? ctx.fx.lastValidPowerWatts
+        let parts = splitPowerValue(w, percentage: s.powerPercentDisplay, compact: false)
+        let valBase = compact ? (strLen(parts.value) >= 4 ? 26.0 : 30.0) : (strLen(parts.value) >= 4 ? 30.5 : 35.0)
+        let valSize = mSp(m, valBase + 5.0 * outF)
+        let valColor = w < -15.0 ? powerRegenColor(dark: true) : pal.white
+        canvas.drawText(
+            text: parts.value, x: cx, y: cy - mHy(m, 6.0),
+            size: valSize, weight: DashFontWeight.heavy, color: withAlpha(valColor, pm),
+            align: DashTextAlign.center, monoDigits: true,
+            glowColor: w > 15.0 ? withAlpha(accent, (0.30 + 0.55 * outF) * pm) : nil,
+            skew: 0.10
+        )
 
-    let tag: String
-    switch r.level {
-    case PowerLevel.unavailable: tag = "功率 \(parts.unit)"
-    case PowerLevel.regen: tag = "回收 \(parts.unit)"
-    case PowerLevel.idle: tag = "功率 \(parts.unit)"
-    default: tag = "\(r.level.en)  \(parts.unit)"
+        let tag = w < -15.0 ? "回收 \(parts.unit)" : "功率 \(parts.unit)"
+        let tagCol = dAbs(w) <= 15.0 ? pal.muted : accent
+        canvas.drawText(
+            text: tag, x: cx, y: cy + mHy(m, compact ? 20.0 : 23.0),
+            size: mSp(m, compact ? 13.0 : 14.0), weight: DashFontWeight.heavy, color: withAlpha(tagCol, pm),
+            align: DashTextAlign.center,
+            glowColor: arcLevel == PowerLevel.max ? withAlpha(accent, (0.4 + 0.5 * arcReading.flash) * pm) : nil
+        )
+
+        let rowY = cy + radius * 0.90
+        let regenText = s.peakRegenWatts < -10.0 ? "\(roundInt(s.peakRegenWatts))W" : "--"
+        let peakText = s.peakPowerWatts > 10.0 ? "\(roundInt(s.peakPowerWatts))W" : "--"
+        canvas.drawText(
+            text: "峰值 \(peakText)", x: cx - mWx(m, 10.0), y: rowY,
+            size: mSp(m, compact ? 12.0 : 13.5), weight: DashFontWeight.heavy, color: withAlpha(pal.orange, pm),
+            align: DashTextAlign.left, monoDigits: true
+        )
+        canvas.drawText(
+            text: regenText, x: cx - mWx(m, 18.0), y: rowY,
+            size: mSp(m, compact ? 11.5 : 12.5), weight: DashFontWeight.bold, color: powerRegenColor(dark: true, alpha: 0.82 * pm),
+            align: DashTextAlign.right, monoDigits: true
+        )
     }
-    let tagColor = (r.level == PowerLevel.idle || r.level == PowerLevel.unavailable) ? pal.muted : accent
-    canvas.drawText(
-        text: tag, x: cx, y: cy + 20.0,
-        size: 13.0, weight: DashFontWeight.heavy, color: tagColor,
-        align: DashTextAlign.center,
-        glowColor: r.level == PowerLevel.max ? withAlpha(accent, 0.4 + 0.5 * r.flash) : nil
-    )
 
-    let rowY = cy + 48.0
-    let regenText = s.peakRegenWatts < -10.0 ? formatPowerCompact(s.peakRegenWatts) : "--"
-    let peakText = s.peakPowerWatts > 10.0 ? formatPowerCompact(s.peakPowerWatts) : "--"
-    canvas.drawText(
-        text: "峰值 \(peakText)", x: cx - 4.0, y: rowY,
-        size: 14.0, weight: DashFontWeight.heavy, color: pal.orange,
-        align: DashTextAlign.left, monoDigits: true
-    )
-    canvas.drawText(
-        text: regenText, x: cx - 12.0, y: rowY,
-        size: 12.5, weight: DashFontWeight.bold, color: powerRegenColor(dark: true, alpha: 0.8),
-        align: DashTextAlign.right, monoDigits: true
-    )
+    if gm > 0.02 {
+        let g = s.longitudinalG
+        let gStr = dAbs(g) < 0.03 ? "0.00" : fmtSigned2(g)
+        let valSize = mSp(m, (compact ? 27.0 : 31.0) + 4.0 * outF)
+        let gCol = g < -0.04 ? powerRegenColor(dark: true) : pal.white
+        canvas.drawText(
+            text: gStr, x: cx, y: cy - mHy(m, 6.0),
+            size: valSize, weight: DashFontWeight.heavy, color: withAlpha(gCol, gm),
+            align: DashTextAlign.center, monoDigits: true,
+            glowColor: outF > 0.05 ? withAlpha(accent, 0.45 * gm) : nil,
+            skew: 0.10
+        )
+        let gTag = g < -0.04 ? "制动 G" : "加速 G"
+        let gTagCol = dAbs(g) < 0.04 ? pal.muted : accent
+        canvas.drawText(
+            text: gTag, x: cx, y: cy + mHy(m, compact ? 20.0 : 23.0),
+            size: mSp(m, compact ? 13.0 : 14.0), weight: DashFontWeight.heavy, color: withAlpha(gTagCol, gm),
+            align: DashTextAlign.center
+        )
+        let rowY = cy + radius * 0.90
+        canvas.drawText(
+            text: "峰值 \(fmt2(ctx.fx.gPeak))G", x: cx, y: rowY,
+            size: mSp(m, compact ? 12.0 : 13.0), weight: DashFontWeight.heavy, color: withAlpha(pal.cyan, gm),
+            align: DashTextAlign.center, monoDigits: true
+        )
+    }
 }
 
-private func motoSpeedX(_ kmh: Double, maxScale: Double, lowKneeSpeed: Double, plateauStartX: Double, plateauMaxX: Double) -> Double {
+private func motoSpeedX(
+    _ kmh: Double,
+    maxScale: Double,
+    lowKneeSpeed: Double,
+    zeroX: Double,
+    plateauStartX: Double,
+    plateauMaxX: Double
+) -> Double {
     let v = dClamp(kmh, 0.0, maxScale)
     if v <= lowKneeSpeed {
         let t = v / dMax(lowKneeSpeed, 1.0)
-        return 56.0 + t * (plateauStartX - 56.0)
+        return zeroX + t * (plateauStartX - zeroX)
     } else {
         let t = (v - lowKneeSpeed) / dMax(maxScale - lowKneeSpeed, 1.0)
         return plateauStartX + t * (plateauMaxX - plateauStartX)
@@ -474,6 +748,7 @@ private func drawMotoZoneSlab(
     dimColors: [DashColor],
     litColors: [DashColor]
 ) {
+    guard x1 > x0 + 1.0 else { return }
     let dropH = bottomY - topY
     canvas.save()
     canvas.clipPath(path: makeMotoSlabPath(x0: x0, x1: x1, topY: topY, bottomY: bottomY, slantK: slantK), evenOdd: false)
@@ -493,47 +768,55 @@ private func drawMotoZoneSlab(
     canvas.restore()
 }
 
+/// Restored original Moto Sport full-width rising ramp speed band:
+/// curved quad-bezier knee, 3-zone slanted slabs, glossy sheen, glowing cursor, notched ticks, and crimson-stroked redline numerals.
 private func drawMotoFullWidthBottomSpeedBand(
     canvas: NinebotThemeCanvas,
-    s: NinebotThemeTelemetry,
+    bandLeft: Double,
+    bandRight: Double,
+    lowTrackY: Double,
+    highTrackY: Double,
+    ribbonBottomY: Double,
+    ctx: DashThemeContext,
     maxScale: Double,
     orangeSpeed: Double,
     redSpeed: Double,
     pal: MotoPalette
 ) {
-    let speed = dClamp(s.speedKmh, 0.0, maxScale)
+    let m = ctx.metrics
+    let speed = dClamp(ctx.s.speedKmh, 0.0, maxScale)
+    let lowStartX = bandLeft
+    let trackEndX = dMax(lowStartX + 180.0, bandRight)
+    let span = trackEndX - lowStartX
 
-    let lowTrackY = 368.0
-    let highTrackY = 316.0
-    let ribbonBottomY = 400.0
-    let lowStartX = 24.0
-    let kneeStartX = 150.0
-    let kneeEndX = 192.0
-    let plateauStartX = 206.0
-    let plateauMaxX = 804.0
-    let trackEndX = 826.0
+    let zeroX = lowStartX + span * 0.040
+    let ribbonStartX = lowStartX + span * 0.0425
+    let kneeStartX = lowStartX + span * 0.157
+    let kneeEndX = lowStartX + span * 0.210
+    let plateauStartX = lowStartX + span * 0.227
+    let plateauMaxX = trackEndX - mWx(m, 22.0)
     let slantK = 0.30
 
     let lowKneeSpeed = dMin(20.0, maxScale * 0.25)
-    let orangeStartX = motoSpeedX(orangeSpeed, maxScale: maxScale, lowKneeSpeed: lowKneeSpeed, plateauStartX: plateauStartX, plateauMaxX: plateauMaxX)
-    let redStartX = motoSpeedX(redSpeed, maxScale: maxScale, lowKneeSpeed: lowKneeSpeed, plateauStartX: plateauStartX, plateauMaxX: plateauMaxX)
-    let liveX = motoSpeedX(speed, maxScale: maxScale, lowKneeSpeed: lowKneeSpeed, plateauStartX: plateauStartX, plateauMaxX: plateauMaxX)
+    let orangeStartX = motoSpeedX(orangeSpeed, maxScale: maxScale, lowKneeSpeed: lowKneeSpeed, zeroX: zeroX, plateauStartX: plateauStartX, plateauMaxX: plateauMaxX)
+    let redStartX = motoSpeedX(redSpeed, maxScale: maxScale, lowKneeSpeed: lowKneeSpeed, zeroX: zeroX, plateauStartX: plateauStartX, plateauMaxX: plateauMaxX)
+    let liveX = motoSpeedX(speed, maxScale: maxScale, lowKneeSpeed: lowKneeSpeed, zeroX: zeroX, plateauStartX: plateauStartX, plateauMaxX: plateauMaxX)
     let inOrange = speed >= orangeSpeed
     let inRed = speed >= redSpeed
 
-    let lowBodyTopY = lowTrackY + 9.0
-    let highBodyTopY = highTrackY + 9.0
+    let lowBodyTopY = lowTrackY + mHy(m, 9.0)
+    let highBodyTopY = highTrackY + mHy(m, 9.0)
     let lowDropH = ribbonBottomY - lowBodyTopY
     let highDropH = ribbonBottomY - highBodyTopY
 
     // 1. Ribbon silhouette
     let fullRibbon = DashPath()
-    fullRibbon.moveTo(58.0, lowBodyTopY)
-    fullRibbon.lineTo(kneeStartX + 4.0, lowBodyTopY)
-    fullRibbon.lineTo(kneeEndX + 4.0, highBodyTopY)
-    fullRibbon.lineTo(trackEndX - 2.0, highBodyTopY)
-    fullRibbon.lineTo(trackEndX - 2.0 - highDropH * slantK, ribbonBottomY)
-    fullRibbon.lineTo(58.0 - lowDropH * slantK, ribbonBottomY)
+    fullRibbon.moveTo(ribbonStartX, lowBodyTopY)
+    fullRibbon.lineTo(kneeStartX + mWx(m, 4.0), lowBodyTopY)
+    fullRibbon.lineTo(kneeEndX + mWx(m, 4.0), highBodyTopY)
+    fullRibbon.lineTo(trackEndX - mWx(m, 2.0), highBodyTopY)
+    fullRibbon.lineTo(trackEndX - mWx(m, 2.0) - highDropH * slantK, ribbonBottomY)
+    fullRibbon.lineTo(ribbonStartX - lowDropH * slantK, ribbonBottomY)
     fullRibbon.close()
 
     canvas.save()
@@ -541,84 +824,83 @@ private func drawMotoFullWidthBottomSpeedBand(
 
     // 2. Unlit slate body
     canvas.fillLinearGradient(
-        rect: DashRect(x: 20.0, y: highBodyTopY, width: 820.0, height: highDropH),
-        x1: 420.0, y1: highBodyTopY, x2: 420.0, y2: ribbonBottomY,
+        rect: DashRect(x: lowStartX - mWx(m, 4.0), y: highBodyTopY, width: span + mWx(m, 16.0), height: highDropH),
+        x1: lowStartX + span * 0.5, y1: highBodyTopY, x2: lowStartX + span * 0.5, y2: ribbonBottomY,
         colors: [rgba(84.0, 98.0, 116.0, 0.42), rgba(52.0, 62.0, 76.0, 0.30)]
     )
 
-    // 3. Orange / red zones
+    // 3. Orange / red slanted zones
     drawMotoZoneSlab(
-        canvas: canvas, x0: orangeStartX, x1: redStartX - 3.0, liveX: liveX,
+        canvas: canvas, x0: orangeStartX, x1: redStartX - mWx(m, 3.0), liveX: liveX,
         topY: highBodyTopY, bottomY: ribbonBottomY, slantK: slantK,
         dimColors: [rgba(200.0, 92.0, 22.0, 0.42), rgba(160.0, 64.0, 16.0, 0.34)],
         litColors: [rgba(255.0, 170.0, 46.0), rgba(255.0, 98.0, 18.0)]
     )
     drawMotoZoneSlab(
-        canvas: canvas, x0: redStartX + 2.0, x1: trackEndX - 2.0, liveX: liveX,
+        canvas: canvas, x0: redStartX + mWx(m, 2.0), x1: trackEndX - mWx(m, 2.0), liveX: liveX,
         topY: highBodyTopY, bottomY: ribbonBottomY, slantK: slantK,
         dimColors: [rgba(200.0, 30.0, 40.0, 0.40), rgba(150.0, 18.0, 26.0, 0.32)],
         litColors: [rgba(255.0, 60.0, 70.0), rgba(222.0, 18.0, 32.0)]
     )
 
-    // 4. Live speed fill
+    // 4. Live speed fill + glossy sheen + glowing slanted cursor
     if speed > 0.4 {
         let normalMaxX = dMin(liveX, orangeStartX)
-        if normalMaxX > 40.0 {
-            let active = makeMotoSlabPath(x0: 20.0, x1: normalMaxX, topY: highBodyTopY, bottomY: ribbonBottomY, slantK: slantK)
+        if normalMaxX > lowStartX + mWx(m, 12.0) {
+            let active = makeMotoSlabPath(x0: lowStartX - mWx(m, 4.0), x1: normalMaxX, topY: highBodyTopY, bottomY: ribbonBottomY, slantK: slantK)
             canvas.save()
             canvas.clipPath(path: active, evenOdd: false)
             canvas.fillLinearGradient(
-                rect: DashRect(x: 0.0, y: highBodyTopY, width: dMax(1.0, normalMaxX + 4.0), height: highDropH),
-                x1: 40.0, y1: highBodyTopY, x2: dMax(60.0, liveX), y2: highBodyTopY,
+                rect: DashRect(x: 0.0, y: highBodyTopY, width: dMax(1.0, normalMaxX + mWx(m, 4.0)), height: highDropH),
+                x1: lowStartX + mWx(m, 16.0), y1: highBodyTopY, x2: dMax(lowStartX + mWx(m, 36.0), liveX), y2: highBodyTopY,
                 colors: [rgba(10.0, 92.0, 170.0, 0.92), rgba(24.0, 176.0, 236.0, 0.96), rgba(190.0, 240.0, 255.0)]
             )
             canvas.fillLinearGradient(
-                rect: DashRect(x: 0.0, y: highBodyTopY, width: normalMaxX + 4.0, height: highDropH * 0.45),
+                rect: DashRect(x: 0.0, y: highBodyTopY, width: normalMaxX + mWx(m, 4.0), height: highDropH * 0.45),
                 x1: 0.0, y1: highBodyTopY, x2: 0.0, y2: highBodyTopY + highDropH * 0.45,
                 colors: [rgba(255.0, 255.0, 255.0, 0.22), rgba(255.0, 255.0, 255.0, 0.0)]
             )
             canvas.restore()
         }
 
-        // Leading slanted cursor
         canvas.save()
         let cursorGlow = inRed ? pal.crimson : (inOrange ? pal.orange : rgba(60.0, 228.0, 255.0, 0.95))
-        canvas.setShadow(blur: 14.0, color: cursorGlow)
+        canvas.setShadow(blur: mPx(m, 14.0), color: cursorGlow)
         canvas.drawLine(
-            x1: liveX, y1: highBodyTopY - 2.0,
-            x2: liveX - (highDropH + 2.0) * slantK, y2: ribbonBottomY,
-            color: pal.white, width: 4.5
+            x1: liveX, y1: highBodyTopY - mHy(m, 2.0),
+            x2: liveX - (highDropH + mHy(m, 2.0)) * slantK, y2: ribbonBottomY,
+            color: pal.white, width: mLine(m, 4.5)
         )
         canvas.restore()
     }
 
-    // Seam
-    let seamTopX = kneeEndX + 4.0
+    // Diagonal seam at knee
+    let seamTopX = kneeEndX + mWx(m, 4.0)
     canvas.drawLine(
         x1: seamTopX, y1: highBodyTopY,
         x2: seamTopX - highDropH * slantK, y2: ribbonBottomY,
-        color: rgba(8.0, 11.0, 16.0, 0.75), width: 3.0
+        color: rgba(8.0, 11.0, 16.0, 0.75), width: mLine(m, 3.0)
     )
     canvas.restore()
 
-    canvas.strokePath(path: fullRibbon, color: rgba(255.0, 255.0, 255.0, 0.18), lineWidth: 1.4)
+    canvas.strokePath(path: fullRibbon, color: rgba(255.0, 255.0, 255.0, 0.18), lineWidth: mLine(m, 1.4))
 
-    // 5. Top rising spine
+    // 5. Original Curved Quadratic-Bezier White Rising Spine + Glowing Crimson Redline Spine
     let whiteSpine = DashPath()
     whiteSpine.moveTo(lowStartX, lowTrackY)
-    whiteSpine.lineTo(kneeStartX - 8.0, lowTrackY)
-    whiteSpine.quadTo(kneeStartX, lowTrackY, kneeStartX + 6.0, lowTrackY - 12.0)
-    whiteSpine.lineTo(kneeEndX - 8.0, highTrackY + 12.0)
-    whiteSpine.quadTo(kneeEndX, highTrackY, kneeEndX + 8.0, highTrackY)
-    whiteSpine.lineTo(orangeStartX - 3.0, highTrackY)
-    canvas.strokePath(path: whiteSpine, color: pal.white, lineWidth: 5.0, cap: DashLineCap.butt, join: DashLineJoin.round, dash: nil)
+    whiteSpine.lineTo(kneeStartX - mWx(m, 8.0), lowTrackY)
+    whiteSpine.quadTo(kneeStartX, lowTrackY, kneeStartX + mWx(m, 6.0), lowTrackY - mHy(m, 12.0))
+    whiteSpine.lineTo(kneeEndX - mWx(m, 8.0), highTrackY + mHy(m, 12.0))
+    whiteSpine.quadTo(kneeEndX, highTrackY, kneeEndX + mWx(m, 8.0), highTrackY)
+    whiteSpine.lineTo(orangeStartX - mWx(m, 3.0), highTrackY)
+    canvas.strokePath(path: whiteSpine, color: pal.white, lineWidth: mLine(m, 5.0), cap: DashLineCap.butt, join: DashLineJoin.round, dash: nil)
 
     canvas.save()
-    canvas.setShadow(blur: 9.0, color: rgba(255.0, 24.0, 38.0, 0.65))
-    canvas.drawLine(x1: orangeStartX + 2.0, y1: highTrackY, x2: trackEndX, y2: highTrackY, color: pal.crimson, width: 5.5)
+    canvas.setShadow(blur: mPx(m, 9.0), color: rgba(255.0, 24.0, 38.0, 0.65))
+    canvas.drawLine(x1: orangeStartX + mWx(m, 2.0), y1: highTrackY, x2: trackEndX, y2: highTrackY, color: pal.crimson, width: mLine(m, 5.5))
     canvas.restore()
 
-    // 6. Ticks
+    // 6. Original Notched Ticks (`0, 10` on low shelf + major/minor notches along upper spine)
     let upperTicks: [Double]
     if maxScale <= 65.0 {
         upperTicks = [20.0, 30.0, 40.0, 50.0, 60.0]
@@ -632,47 +914,47 @@ private func drawMotoFullWidthBottomSpeedBand(
 
     let lowTicks: [Double] = [0.0, 10.0]
     for lv in lowTicks {
-        let tx = motoSpeedX(lv, maxScale: maxScale, lowKneeSpeed: lowKneeSpeed, plateauStartX: plateauStartX, plateauMaxX: plateauMaxX)
-        canvas.drawLine(x1: tx, y1: lowTrackY - 3.5, x2: tx, y2: lowTrackY + 5.0, color: rgba(8.0, 11.0, 16.0), width: 2.4)
-        canvas.drawLine(x1: tx, y1: lowTrackY + 3.0, x2: tx - 2.5, y2: lowTrackY + 9.0, color: pal.white, width: 2.2)
+        let tx = motoSpeedX(lv, maxScale: maxScale, lowKneeSpeed: lowKneeSpeed, zeroX: zeroX, plateauStartX: plateauStartX, plateauMaxX: plateauMaxX)
+        canvas.drawLine(x1: tx, y1: lowTrackY - mHy(m, 3.5), x2: tx, y2: lowTrackY + mHy(m, 5.0), color: rgba(8.0, 11.0, 16.0), width: mLine(m, 2.4))
+        canvas.drawLine(x1: tx, y1: lowTrackY + mHy(m, 3.0), x2: tx - mWx(m, 2.5), y2: lowTrackY + mHy(m, 9.0), color: pal.white, width: mLine(m, 2.2))
     }
 
     let subCount = upperTicks.count * 2 - 1
     for i in 0..<subCount {
         let frac = toDouble(i) / toDouble(iMax(1, subCount - 1))
         let tickVal = lowKneeSpeed + frac * (maxScale - lowKneeSpeed)
-        let tx = motoSpeedX(tickVal, maxScale: maxScale, lowKneeSpeed: lowKneeSpeed, plateauStartX: plateauStartX, plateauMaxX: plateauMaxX)
+        let tx = motoSpeedX(tickVal, maxScale: maxScale, lowKneeSpeed: lowKneeSpeed, zeroX: zeroX, plateauStartX: plateauStartX, plateauMaxX: plateauMaxX)
         let isMajor = (i % 2 == 0)
-        canvas.drawLine(x1: tx, y1: highTrackY - 4.0, x2: tx, y2: highTrackY + 4.0, color: rgba(8.0, 11.0, 16.0), width: 2.6)
+        canvas.drawLine(x1: tx, y1: highTrackY - mHy(m, 4.0), x2: tx, y2: highTrackY + mHy(m, 4.0), color: rgba(8.0, 11.0, 16.0), width: mLine(m, 2.6))
         canvas.drawLine(
-            x1: tx + 1.0, y1: highTrackY + 3.5,
-            x2: tx - 2.0, y2: highTrackY + (isMajor ? 10.0 : 7.0),
+            x1: tx + mWx(m, 1.0), y1: highTrackY + mHy(m, 3.5),
+            x2: tx - mWx(m, 2.0), y2: highTrackY + mHy(m, isMajor ? 10.0 : 7.0),
             color: tickVal >= orangeSpeed ? pal.crimson : rgba(226.0, 234.0, 244.0, 0.9),
-            width: isMajor ? 2.4 : 1.6
+            width: mLine(m, isMajor ? 2.4 : 1.6)
         )
     }
 
-    // 7. Slanted numerals
-    let x0Pos = motoSpeedX(0.0, maxScale: maxScale, lowKneeSpeed: lowKneeSpeed, plateauStartX: plateauStartX, plateauMaxX: plateauMaxX)
-    let x10Pos = motoSpeedX(10.0, maxScale: maxScale, lowKneeSpeed: lowKneeSpeed, plateauStartX: plateauStartX, plateauMaxX: plateauMaxX)
+    // 7. Original Slanted Scale Numerals (`0`, `10`, `20..50`, + Crimson-Stroked `60, 70, 80`)
+    let x0Pos = motoSpeedX(0.0, maxScale: maxScale, lowKneeSpeed: lowKneeSpeed, zeroX: zeroX, plateauStartX: plateauStartX, plateauMaxX: plateauMaxX)
+    let x10Pos = motoSpeedX(10.0, maxScale: maxScale, lowKneeSpeed: lowKneeSpeed, zeroX: zeroX, plateauStartX: plateauStartX, plateauMaxX: plateauMaxX)
     canvas.drawText(
-        text: "0", x: x0Pos + 2.0, y: lowTrackY - 22.0,
-        size: 25.0, weight: DashFontWeight.heavy, color: pal.white,
+        text: "0", x: x0Pos + mWx(m, 2.0), y: lowTrackY - mHy(m, 22.0),
+        size: mSp(m, 25.0), weight: DashFontWeight.heavy, color: pal.white,
         align: DashTextAlign.center, monoDigits: true, skew: 0.22
     )
     canvas.drawText(
-        text: "10", x: x10Pos + 2.0, y: lowTrackY - 20.0,
-        size: 18.0, weight: DashFontWeight.bold, color: rgba(226.0, 234.0, 244.0),
+        text: "10", x: x10Pos + mWx(m, 2.0), y: lowTrackY - mHy(m, 20.0),
+        size: mSp(m, 18.0), weight: DashFontWeight.bold, color: rgba(226.0, 234.0, 244.0),
         align: DashTextAlign.center, monoDigits: true, skew: 0.20
     )
     for tickVal in upperTicks {
-        let tx = motoSpeedX(tickVal, maxScale: maxScale, lowKneeSpeed: lowKneeSpeed, plateauStartX: plateauStartX, plateauMaxX: plateauMaxX) + 4.0
+        let tx = motoSpeedX(tickVal, maxScale: maxScale, lowKneeSpeed: lowKneeSpeed, zeroX: zeroX, plateauStartX: plateauStartX, plateauMaxX: plateauMaxX) + mWx(m, 4.0)
         let label = "\(toInt(tickVal))"
         let reached = speed + 0.5 >= tickVal
         if tickVal >= orangeSpeed {
             canvas.drawText(
-                text: label, x: tx, y: highTrackY - 21.0,
-                size: 24.0, weight: DashFontWeight.heavy,
+                text: label, x: tx, y: highTrackY - mHy(m, 21.0),
+                size: mSp(m, 24.0), weight: DashFontWeight.heavy,
                 color: reached ? rgba(255.0, 220.0, 222.0) : rgba(68.0, 10.0, 14.0, 0.85),
                 align: DashTextAlign.center, monoDigits: true,
                 glowColor: rgba(255.0, 24.0, 38.0, 0.62), skew: 0.22,
@@ -680,8 +962,8 @@ private func drawMotoFullWidthBottomSpeedBand(
             )
         } else {
             canvas.drawText(
-                text: label, x: tx, y: highTrackY - 20.0,
-                size: 22.0, weight: DashFontWeight.heavy,
+                text: label, x: tx, y: highTrackY - mHy(m, 20.0),
+                size: mSp(m, 22.0), weight: DashFontWeight.heavy,
                 color: reached ? pal.white : rgba(200.0, 212.0, 226.0, 0.78),
                 align: DashTextAlign.center, monoDigits: true, skew: 0.22
             )
@@ -689,65 +971,80 @@ private func drawMotoFullWidthBottomSpeedBand(
     }
 }
 
-private func drawMotoBottomCapsules(canvas: NinebotThemeCanvas, s: NinebotThemeTelemetry, pal: MotoPalette) {
-    let y = 414.0
-    let h = 44.0
-    let slant = 12.0
-    let gap = 14.0
-    let totalW = 808.0 - slant
-    let w = (totalW - gap * 2.0) / 3.0
-    let tabW = 62.0
+private func drawMotoBottomCapsules(
+    canvas: NinebotThemeCanvas,
+    rect: DashRect,
+    ctx: DashThemeContext,
+    pal: MotoPalette,
+    themePal: DashThemePalette
+) {
+    let m = ctx.metrics
+    let s = ctx.s
+    let rngOrHead = resolveMetricSlot(blePrimary: MetricKind.vehicleRange, gpsFallback: MetricKind.compassHeading, ctx: ctx, pal: themePal)
 
     let caps: [MotoCapsuleSpec] = [
-        MotoCapsuleSpec(label: "计时", value: s.formattedDuration, unit: "", inverted: true, accent: pal.cyan),
-        MotoCapsuleSpec(label: "极速", value: fmt1(s.maxSpeedKmh), unit: "km/h", inverted: false, accent: rgba(255.0, 168.0, 70.0)),
-        MotoCapsuleSpec(label: "均速", value: fmt1(s.avgSpeedKmh), unit: "km/h", inverted: false, accent: pal.cyan)
+        MotoCapsuleSpec(label: "极速", value: fmt1(s.maxSpeedKmh), unit: "km/h", accent: rgba(255.0, 168.0, 70.0)),
+        MotoCapsuleSpec(label: "均速", value: fmt1(s.avgSpeedKmh), unit: "km/h", accent: pal.cyan),
+        MotoCapsuleSpec(label: rngOrHead.label, value: rngOrHead.value, unit: rngOrHead.unit, accent: pal.lime)
     ]
 
-    for i in 0..<caps.count {
-        let cap = caps[i]
-        let x = 20.0 + toDouble(i) * (w + gap)
-        let full = makeMotoSlantedRectPath(x: x, y: y, width: w, height: h, slantDx: slant)
-        let tab = makeMotoSlantedRectPath(x: x, y: y, width: tabW, height: h, slantDx: slant)
+    let gap = mWx(m, 14.0)
+    let showTires = hasPriorityTirePressure(ctx)
 
-        canvas.save()
-        if cap.inverted {
-            canvas.setShadow(blur: 10.0, color: rgba(220.0, 240.0, 255.0, 0.22))
+    // Spec v3.2: Frameless cluster bottom strip + compact subordinate TPMS
+    canvas.drawLine(
+        x1: rect.minX + mWx(m, 4.0), y1: rect.minY + mHy(m, 2.0),
+        x2: rect.maxX - mWx(m, 4.0), y2: rect.minY + mHy(m, 2.0),
+        color: rgba(24.0, 216.0, 245.0, 0.18), width: mLine(m, 1.4)
+    )
+
+    var cursorX = rect.minX + mWx(m, 4.0)
+    let midY = rect.midY + mHy(m, 2.0)
+
+    if showTires {
+        let tpW = dMin(mWx(m, 218.0), rect.width * 0.36)
+        let innerTp = DashRect(x: cursorX, y: midY - mHy(m, 12.0), width: tpW, height: mHy(m, 24.0))
+        drawTirePressureWidget(canvas: canvas, rect: innerTp, ctx: ctx, pal: themePal)
+        cursorX += tpW + gap
+    }
+
+    let remCount = caps.count
+    let remW = dMax(80.0, rect.maxX - cursorX)
+    let itemW = dMax(48.0, (remW - gap * toDouble(iMax(0, remCount - 1))) / toDouble(iMax(1, remCount)))
+
+    for k in 0..<remCount {
+        let c = caps[k]
+        let x = cursorX + toDouble(k) * (itemW + gap)
+        if showTires || k > 0 {
+            canvas.drawLine(
+                x1: x - gap * 0.5 + mWx(m, 3.0), y1: rect.minY + mHy(m, 8.0),
+                x2: x - gap * 0.5 - mWx(m, 3.0), y2: rect.maxY - mHy(m, 6.0),
+                color: withAlpha(c.accent, 0.38), width: mLine(m, 1.8), cap: DashLineCap.round
+            )
         }
-        canvas.fillPath(path: full, color: cap.inverted ? rgba(244.0, 249.0, 255.0, 0.97) : rgba(18.0, 26.0, 36.0, 0.86))
-        canvas.restore()
-
-        canvas.fillPath(path: tab, color: cap.inverted ? rgba(16.0, 146.0, 182.0) : rgba(255.0, 255.0, 255.0, 0.08))
-        canvas.strokePath(path: full, color: cap.inverted ? pal.white : rgba(225.0, 235.0, 246.0, 0.82), lineWidth: 1.8)
 
         canvas.drawText(
-            text: cap.label, x: x + tabW * 0.5 + slant * 0.5, y: y + h * 0.5,
-            size: 15.0, weight: DashFontWeight.heavy,
-            color: cap.inverted ? pal.white : pal.label, align: DashTextAlign.center
+            text: c.label, x: x + mWx(m, 6.0), y: midY,
+            size: mSp(m, 13.0), weight: DashFontWeight.heavy, color: pal.label, align: DashTextAlign.left
         )
-
-        let valueRight = cap.unit.isEmpty ? (x + w - 16.0) : (x + w - 52.0)
-        canvas.drawText(
-            text: cap.value, x: valueRight, y: y + h * 0.5,
-            size: 25.0, weight: DashFontWeight.heavy,
-            color: cap.inverted ? rgba(14.0, 20.0, 30.0) : cap.accent,
-            align: DashTextAlign.right, monoDigits: true, skew: 0.08
-        )
-        if !cap.unit.isEmpty {
+        let rightEdge = x + itemW - mWx(m, 6.0)
+        if c.unit.isEmpty {
             canvas.drawText(
-                text: cap.unit, x: valueRight + 6.0, y: y + h * 0.5 + 3.0,
-                size: 12.5, weight: DashFontWeight.bold, color: pal.muted, align: DashTextAlign.left
+                text: c.value, x: rightEdge, y: midY,
+                size: mSp(m, 20.0), weight: DashFontWeight.heavy, color: c.accent,
+                align: DashTextAlign.right, monoDigits: true, skew: 0.08
+            )
+        } else {
+            canvas.drawText(
+                text: c.unit, x: rightEdge, y: midY + mHy(m, 2.5),
+                size: mSp(m, 12.0), weight: DashFontWeight.bold, color: pal.muted, align: DashTextAlign.right
+            )
+            let unitShift = strLen(c.unit) >= 3 ? mWx(m, 34.0) : (strLen(c.unit) == 2 ? mWx(m, 23.0) : mWx(m, 16.0))
+            canvas.drawText(
+                text: c.value, x: rightEdge - unitShift, y: midY,
+                size: mSp(m, 22.0), weight: DashFontWeight.heavy, color: c.accent,
+                align: DashTextAlign.right, monoDigits: true, skew: 0.08
             )
         }
     }
-}
-
-private func makeMotoSlantedRectPath(x: Double, y: Double, width: Double, height: Double, slantDx: Double) -> DashPath {
-    let p = DashPath()
-    p.moveTo(x + slantDx, y)
-    p.lineTo(x + slantDx + width, y)
-    p.lineTo(x + width, y + height)
-    p.lineTo(x, y + height)
-    p.close()
-    return p
 }
