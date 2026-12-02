@@ -1,14 +1,14 @@
 # NinebotDashX
 
-把骑行仪表投到九号电动自行车的五寸车机。当前公开版为 iOS **2.9.4（构建 87）** 和 Android **0.4.22**。
+把骑行仪表投到九号电动自行车的五寸车机。当前公开版为 iOS **2.9.4（构建 88）** 和 Android **0.4.23**。
 
 [下载最新版 IPA 和 APK](https://github.com/huajiaoshu520/NinebotDashX/releases/latest)
 
 首页会检查 GitHub 新版本。更新卡片显示已安装版本和可下载版本，点「前往下载」打开对应 Release。点 × 只隐藏当前这次发布，设置里仍可手动检查。
 
-iOS 从构建 87 起使用独立标识 `com.huajiaoshu520.ninebotdashx`。iPhone 会将它作为新 App 安装，旧版本的设置留在原 App。
+iOS 公开版从构建 87 起使用独立标识 `com.huajiaoshu520.ninebotdashx`。首次从旧标识切换时，iPhone 会将它作为新 App 安装，原设置留在旧 App。已安装公开版构建 87 的用户可用原签名覆盖更新。
 
-打开「仪表主题 → 主题商店」即可下载钛曜巨盘、月球、光点、掌上街机和投币乐园。已下载的主题可离线使用，从右向左滑动可更新或删除。五套主题由 NinebotDash v1.6.2 改编，修改日期为 2026-12-02。NinebotDashX 为非官方衍生版本。 [主题商店说明](docs/theme-store.md) · [上游许可与声明](LICENSES/NinebotDash-theme-upstream/NOTICE)
+打开「仪表主题 → 主题商店」即可下载风切线、星轨邮局、钛曜巨盘、月球、光点、掌上街机和投币乐园。从 iOS 构建 88 和 Android 0.4.23 起，App 支持 v2 矢量主题，GitHub Actions 上架兼容主题后即可在商店下载。已下载的主题可离线使用，从右向左滑动可更新或删除。NinebotDashX 为非官方衍生版本，主题来源、作者和改编日期见商店详情。 [主题商店说明](docs/theme-store.md) · [上游许可与声明](LICENSES/NinebotDash-theme-upstream/NOTICE)
 
 支持原厂胎压遥测的车辆会在仪表上显示前后轮胎压和胎温。离车时手机可在预览画面内直接查看 F／R 示例读数，读到实测值时优先显示实测。实车投屏时，支持的仪表会根据画面亮度切换原厂状态栏配色。
 
