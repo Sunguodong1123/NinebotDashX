@@ -38,6 +38,8 @@ class AndroidDashCanvas(
 
     private val shadowStack = ArrayDeque<ShadowState?>()
     private var currentShadow: ShadowState? = null
+    override var hasWallpaper = false
+        private set
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -54,8 +56,9 @@ class AndroidDashCanvas(
     private val tempRectF = RectF()
     private val tempTextBounds = Rect()
 
-    fun bind(canvas: Canvas) {
+    fun bind(canvas: Canvas, wallpaperVisible: Boolean = false) {
         this.canvas = canvas
+        hasWallpaper = wallpaperVisible
         shadowStack.clear()
         currentShadow = null
     }
@@ -302,6 +305,7 @@ class AndroidDashCanvas(
             return
         }
 
+        drawWallpaperTextOutline(text, drawX, baselineY, color)
         textPaint.style = Paint.Style.FILL
         textPaint.color = toArgb(color)
         if (glowColor != null) {
@@ -335,6 +339,8 @@ class AndroidDashCanvas(
         val baseline = y.toFloat() + cap * 0.5f
 
         val fallback = colors.lastOrNull() ?: rgba(255.0, 255.0, 255.0)
+
+        drawWallpaperTextOutline(text, x0, baseline, colors.firstOrNull() ?: fallback)
 
         // 1. Glow pass
         textPaint.shader = null
@@ -432,6 +438,20 @@ class AndroidDashCanvas(
         } else {
             strokePaint.clearShadowLayer()
         }
+    }
+
+    private fun drawWallpaperTextOutline(text: String, x: Float, y: Float, color: DashColor) {
+        if (!hasWallpaper || color.a <= 0.0) return
+        val brightness = (54 * color.r + 183 * color.g + 19 * color.b) / 256
+        val contrast = if (brightness >= 125) 0 else 255
+        val alpha = (color.a.coerceIn(0.0, 1.0) * 225).roundToInt()
+        textPaint.style = Paint.Style.STROKE
+        textPaint.strokeWidth = (textPaint.textSize * 0.045f).coerceIn(1.25f, 3.25f)
+        textPaint.strokeJoin = Paint.Join.ROUND
+        textPaint.color = Color.argb(alpha, contrast, contrast, contrast)
+        textPaint.clearShadowLayer()
+        canvas.drawText(text, x, y, textPaint)
+        textPaint.style = Paint.Style.FILL
     }
 
     private fun configureTextPaint(

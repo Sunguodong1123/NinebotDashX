@@ -290,6 +290,7 @@ final class DashPath {
 
 protocol NinebotThemeCanvas: AnyObject {
     var screen: DashScreenProfile { get }
+    var hasWallpaper: Bool { get }
     func drawNOSBackdrop()
     func drawNavigation(in rect: DashRect, alpha: Double)
     func save()
@@ -345,6 +346,8 @@ protocol NinebotThemeCanvas: AnyObject {
 }
 
 extension NinebotThemeCanvas {
+    var hasWallpaper: Bool { false }
+
     func clipOutNinebotKeepouts() {
         clipOutKeepouts()
     }

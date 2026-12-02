@@ -148,6 +148,7 @@ data class DashScreenProfile(
 
 interface DashCanvas {
     val screen: DashScreenProfile get() = DashScreenProfile.FIVE_INCH
+    val hasWallpaper: Boolean get() = false
     fun drawWallpaper() = Unit
     fun drawNOSBackdrop() = Unit
     fun drawNavigationViewport(bounds: DashRect, alpha: Double) = Unit

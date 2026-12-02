@@ -306,21 +306,23 @@ private func drawWarpTunnelScene(
         }
     }
 
-    // Dark translucent cockpit floor veil below midLoadSlot for crystal-clear telemetry contrast
-    let veilTop = stage.midLoadSlot.rect.minY - mHy(m, 8.0)
-    canvas.fillLinearGradient(
-        rect: DashRect(x: work.minX, y: veilTop, width: work.width, height: dMax(20.0, work.maxY - veilTop)),
-        x1: work.midX, y1: veilTop, x2: work.midX, y2: work.maxY,
-        colors: [rgba(2.0, 5.0, 14.0, 0.0), rgba(2.0, 6.0, 16.0, 0.72), rgba(1.0, 4.0, 12.0, 0.90)],
-        locations: [0.0, 0.40, 1.0]
-    )
+    if !canvas.hasWallpaper {
+        // Dark translucent cockpit floor veil below midLoadSlot for crystal-clear telemetry contrast
+        let veilTop = stage.midLoadSlot.rect.minY - mHy(m, 8.0)
+        canvas.fillLinearGradient(
+            rect: DashRect(x: work.minX, y: veilTop, width: work.width, height: dMax(20.0, work.maxY - veilTop)),
+            x1: work.midX, y1: veilTop, x2: work.midX, y2: work.maxY,
+            colors: [rgba(2.0, 5.0, 14.0, 0.0), rgba(2.0, 6.0, 16.0, 0.72), rgba(1.0, 4.0, 12.0, 0.90)],
+            locations: [0.0, 0.40, 1.0]
+        )
 
-    // Soft top feather along workRect.minY
-    canvas.fillLinearGradient(
-        rect: DashRect(x: work.minX, y: work.minY, width: work.width, height: mHy(m, 24.0)),
-        x1: work.midX, y1: work.minY, x2: work.midX, y2: work.minY + mHy(m, 24.0),
-        colors: [rgba(0.0, 0.0, 0.0, 0.92), rgba(0.0, 0.0, 0.0, 0.0)]
-    )
+        // Soft top feather along workRect.minY
+        canvas.fillLinearGradient(
+            rect: DashRect(x: work.minX, y: work.minY, width: work.width, height: mHy(m, 24.0)),
+            x1: work.midX, y1: work.minY, x2: work.midX, y2: work.minY + mHy(m, 24.0),
+            colors: [rgba(0.0, 0.0, 0.0, 0.92), rgba(0.0, 0.0, 0.0, 0.0)]
+        )
+    }
 
     canvas.restore()
 }

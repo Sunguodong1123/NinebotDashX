@@ -34,7 +34,7 @@ final class NinebotThemeRenderer {
                                            height: canvas.size.height - headerHeight))
             }
             let target = NinebotThemeGraphics(ctx: canvas.ctx, colorSpace: colorSpace, fontProvider: self,
-                                              showsWallpaper: canvas.wallpaper != nil, theme: theme,
+                                              hasWallpaper: canvas.wallpaper != nil, theme: theme,
                                               style: canvas.themeStyle, screen: screen, navigation: drawNavigation,
                                               nosGlowIntensity: snapshot.nosGlowIntensity)
             switch theme {
@@ -90,7 +90,7 @@ private final class NinebotThemeGraphics: NinebotThemeCanvas {
     private let ctx: CGContext
     private let colorSpace: CGColorSpace
     private let fontProvider: NinebotThemeRenderer
-    private let showsWallpaper: Bool
+    let hasWallpaper: Bool
     private let theme: DashboardTheme
     private let style: ThemeStyle
     private let navigation: ((CGRect) -> Void)?
@@ -98,12 +98,12 @@ private final class NinebotThemeGraphics: NinebotThemeCanvas {
     let screen: DashScreenProfile
 
     init(ctx: CGContext, colorSpace: CGColorSpace, fontProvider: NinebotThemeRenderer,
-         showsWallpaper: Bool, theme: DashboardTheme, style: ThemeStyle, screen: DashScreenProfile,
+         hasWallpaper: Bool, theme: DashboardTheme, style: ThemeStyle, screen: DashScreenProfile,
          navigation: ((CGRect) -> Void)?, nosGlowIntensity: Double) {
         self.ctx = ctx
         self.colorSpace = colorSpace
         self.fontProvider = fontProvider
-        self.showsWallpaper = showsWallpaper
+        self.hasWallpaper = hasWallpaper
         self.theme = theme
         self.style = style
         self.screen = screen
@@ -174,9 +174,9 @@ private final class NinebotThemeGraphics: NinebotThemeCanvas {
     }
 
     func fillRect(rect: DashRect, color: DashColor) {
+        guard !replacesThemeBackdrop(rect) else { return }
         ctx.saveGState()
         ctx.setFillColor(cgColor(color))
-        if isWallpaperBackdrop(rect) { ctx.setAlpha(0.50) }
         ctx.fill(cgRect(rect))
         ctx.restoreGState()
     }
@@ -273,6 +273,7 @@ private final class NinebotThemeGraphics: NinebotThemeCanvas {
     }
 
     func fillLinearGradient(rect: DashRect, x1: Double, y1: Double, x2: Double, y2: Double, colors: [DashColor], locations: [Double]?) {
+        guard !replacesThemeBackdrop(rect) else { return }
         let cgColors = colors.map { cgColor($0) } as CFArray
         let grad: CGGradient?
         if let locations {
@@ -284,7 +285,6 @@ private final class NinebotThemeGraphics: NinebotThemeCanvas {
         guard let grad else { return }
         ctx.saveGState()
         ctx.clip(to: cgRect(rect))
-        if isWallpaperBackdrop(rect) { ctx.setAlpha(0.54) }
         ctx.drawLinearGradient(
             grad,
             start: CGPoint(x: x1, y: y1),
@@ -338,6 +338,10 @@ private final class NinebotThemeGraphics: NinebotThemeCanvas {
         if let strokeColor, strokeWidthPercent != 0.0 {
             attrs[NSAttributedString.Key(kCTStrokeColorAttributeName as String)] = cgColor(strokeColor)
             attrs[NSAttributedString.Key(kCTStrokeWidthAttributeName as String)] = NSNumber(value: strokeWidthPercent)
+        } else if hasWallpaper {
+            attrs[NSAttributedString.Key(kCTStrokeColorAttributeName as String)] = wallpaperTextOutline(color)
+            attrs[NSAttributedString.Key(kCTStrokeWidthAttributeName as String)] =
+                NSNumber(value: -wallpaperOutlineWidth(at: size) / size * 100)
         }
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attrs))
         var a: CGFloat = 0, d: CGFloat = 0, l: CGFloat = 0
@@ -436,6 +440,13 @@ private final class NinebotThemeGraphics: NinebotThemeCanvas {
         }
         guard !glyphPath.isEmpty else { return }
         ctx.saveGState()
+        if hasWallpaper {
+            ctx.setStrokeColor(wallpaperTextOutline(colors.first ?? fallbackColor))
+            ctx.setLineWidth(wallpaperOutlineWidth(at: size))
+            ctx.setLineJoin(.round)
+            ctx.addPath(glyphPath)
+            ctx.strokePath()
+        }
         ctx.addPath(glyphPath)
         ctx.clip()
         let start = horizontal ? CGPoint(x: x0, y: baseline) : CGPoint(x: x0, y: baseline - cap)
@@ -444,8 +455,20 @@ private final class NinebotThemeGraphics: NinebotThemeCanvas {
         ctx.restoreGState()
     }
 
-    private func isWallpaperBackdrop(_ rect: DashRect) -> Bool {
-        showsWallpaper && rect.x == 0 && rect.width >= DASH_WIDTH && rect.maxY >= DASH_HEIGHT && rect.y <= 48
+    // The base fill and working-area gradient both span the full dashboard width.
+    private func replacesThemeBackdrop(_ rect: DashRect) -> Bool {
+        hasWallpaper && rect.minX <= screen.leftInset && rect.maxX >= screen.width - screen.rightInset
+            && rect.minY <= screen.topInset && rect.maxY >= screen.height - screen.bottomInset
+    }
+
+    private func wallpaperTextOutline(_ ink: DashColor) -> CGColor {
+        let luminance = (54 * ink.r + 183 * ink.g + 19 * ink.b) / 256
+        let contrast = luminance >= 125 ? 0.0 : 255.0
+        return cgColor(rgba(contrast, contrast, contrast, ink.a * 0.88))
+    }
+
+    private func wallpaperOutlineWidth(at size: Double) -> CGFloat {
+        CGFloat(min(3.25, max(1.25, size * 0.045)))
     }
 
     private func textStyle(x: Double, y: Double) -> ThemeStyle.Slot? {

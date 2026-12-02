@@ -34,6 +34,7 @@ internal class SyncedDashboardThemes {
         phoneBattery: Int,
         powerDisplay: LivePowerDisplay,
         nos: DashboardNOS,
+        wallpaperVisible: Boolean,
         wallpaper: Runnable,
         navigation: Consumer<DashRect>
     ) {
@@ -96,8 +97,8 @@ internal class SyncedDashboardThemes {
             nosReleasing = ride.nosReleasing(now),
             nosGlowIntensity = nosGlowIntensity
         )
-        val surface = drawingSurface?.apply { bind(canvas) }
-            ?: AndroidDashCanvas(canvas).also { drawingSurface = it }
+        val surface = drawingSurface ?: AndroidDashCanvas(canvas).also { drawingSurface = it }
+        surface.bind(canvas, wallpaperVisible)
         val themedCanvas = DashXCanvas(surface, canvas, style, wallpaper, navigation) {
             nos.drawBackdrop(canvas, nosGlowIntensity, theme == "daylight")
         }

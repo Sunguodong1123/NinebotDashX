@@ -173,7 +173,16 @@ struct RidePanel {
         }
         let font = UIFont.systemFont(ofSize: height, weight: weight)
         var attrs: [NSAttributedString.Key: Any] = [.font:font,.foregroundColor:color]
-        if outline { attrs[.strokeWidth] = 4; attrs[.strokeColor] = color }
+        if outline {
+            attrs[.strokeWidth] = 4
+            attrs[.strokeColor] = color
+        } else if c.wallpaper != nil {
+            var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+            color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+            let outline = 0.2126 * red + 0.7152 * green + 0.0722 * blue >= 0.49 ? UIColor.black : .white
+            attrs[.strokeWidth] = -min(12, max(4.5, 125 / height))
+            attrs[.strokeColor] = outline.withAlphaComponent(alpha * 0.88)
+        }
         let attributed = NSAttributedString(string:text, attributes:attrs)
         let line = CTLineCreateWithAttributedString(attributed)
         let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)

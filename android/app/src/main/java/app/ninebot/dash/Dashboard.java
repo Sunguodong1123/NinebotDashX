@@ -25,6 +25,7 @@ final class Dashboard {
     private final SharedPreferences prefs;
     private final AssetManager assets;
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+    private final Paint wallpaperPaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final Rect glyph=new Rect();
     private final Paint tireText = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final LruCache<String,Bitmap> images=new LruCache<String,Bitmap>(12*1024){
@@ -120,7 +121,7 @@ final class Dashboard {
         if(theme.equals("firefly")){
             prepare(theme,r.limit);
             canvas.drawBitmap(backdrop,0,0,null);
-            drawWallpaper(canvas,0x55ffffff);
+            drawWallpaper(canvas);
             nos.drawBackdrop(canvas,r.nosGlowIntensity(now),false);
             drawFireflyLayers(canvas,r,now);
             for(Slot slot:slots)drawSlot(canvas,r,style,slot,powerDisplay);
@@ -132,19 +133,19 @@ final class Dashboard {
                 && (theme.equals("navHUD") || (!nav.car() && nav.frame.active));
             int phoneBattery=navHUD.phonePercent(nav);
             syncedThemes.draw(canvas,r,theme,style,now,navigationActive,phoneBattery,powerDisplay,nos,
-                ()->drawWallpaper(canvas,0x55ffffff),
+                hasWallpaper(),()->drawWallpaper(canvas),
                 viewport->navHUD.drawMapPanel(canvas,r,nav,viewport));
             if(hasWallpaper()){
                 // The OEM status row uses the wallpaper's own brightness.
                 canvas.save();
                 canvas.clipRect(0,0,848,48);
-                drawWallpaper(canvas,Color.WHITE);
+                drawWallpaper(canvas);
                 canvas.restore();
             }
         }
         p.setStyle(Paint.Style.FILL);p.setTextSkewX(0);
     }
-    private void drawWallpaper(Canvas canvas,int tint){
+    private void drawWallpaper(Canvas canvas){
         if(!hasWallpaper())return;
         Movie movie=visibleWallpaper.movie;
         Bitmap image=wallpaperFrame!=null?wallpaperFrame:visibleWallpaper.image;
@@ -154,15 +155,14 @@ final class Dashboard {
         canvas.save();
         canvas.translate((848-w*scale)/2,(480-h*scale)/2);
         canvas.scale(scale,scale);
-        p.setColor(tint);p.setStyle(Paint.Style.FILL);
         if(movie!=null){
             // NOS GIFs are shared by the phone preview and the projection renderer.
             synchronized (movie) {
                 movie.setTime((int)(wallpaperPlayhead%Math.max(1,movie.duration())));
-                movie.draw(canvas,0,0,p);
+                movie.draw(canvas,0,0,wallpaperPaint);
             }
         }
-        else canvas.drawBitmap(image,null,new Rect(0,0,w,h),p);
+        else canvas.drawBitmap(image,null,new Rect(0,0,w,h),wallpaperPaint);
         canvas.restore();
     }
     private void drawTires(Canvas canvas,String theme,Ride.TireReadings tires,DashRect bounds) {
@@ -252,7 +252,18 @@ final class Dashboard {
         p.getTextBounds(text,0,text.length(),glyph);if(glyph.isEmpty())return;
         float scale=Math.min(s.w/glyph.width(),s.h/glyph.height()),inkWidth=glyph.width()*scale;
         float dx=s.align==1?(s.w-inkWidth)/2:s.align==2?s.w-inkWidth:0;
-        canvas.save();canvas.translate(s.x+dx+(patch==null?0:patch.dx),s.y+(patch==null?0:patch.dy));canvas.scale(scale,scale);canvas.drawText(text,-glyph.left,-glyph.top,p);canvas.restore();
+        canvas.save();
+        canvas.translate(s.x+dx+(patch==null?0:patch.dx),s.y+(patch==null?0:patch.dy));
+        canvas.scale(scale,scale);
+        if(hasWallpaper()){
+            int ink=p.getColor();
+            int brightness=(54*Color.red(ink)+183*Color.green(ink)+19*Color.blue(ink))/256;
+            int shadow=brightness>=125?Color.BLACK:Color.WHITE;
+            p.setShadowLayer(1.8f/scale,0,0,(shadow&0x00ffffff)|(Color.alpha(ink)<<24));
+        }
+        canvas.drawText(text,-glyph.left,-glyph.top,p);
+        p.clearShadowLayer();
+        canvas.restore();
     }
     private void drawChart(Canvas c,Ride r,float[] b){
         double[] speeds=r.history();if(speeds.length<2)return;

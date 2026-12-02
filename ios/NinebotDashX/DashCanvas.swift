@@ -19,11 +19,10 @@ final class DashCanvas {
         self.size = size
     }
 
-    func background(_ base: UIColor, tintOpacity: CGFloat = 0.48) {
+    func background(_ base: UIColor) {
         let rect = CGRect(origin: .zero, size: size)
         if let wallpaper {
             wallpaper.draw(in: rect)
-            fill(rect, color: base.withAlphaComponent(tintOpacity))
         } else {
             fill(rect, color: base)
         }
