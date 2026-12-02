@@ -31,7 +31,8 @@ public final class MainActivity extends Activity {
     private long nextBatteryRefresh;
     private Button navAction,endNav;
     private Button[] themeButtons;
-    private int selectedTheme=-1;
+    private int selectedTheme = Integer.MIN_VALUE;
+    private Button themeStoreButton;
     void startNavigationLocation(){
         RideNavigation nav=RideNavigation.get(this);
         if(!nav.enabled())return;
@@ -48,7 +49,7 @@ public final class MainActivity extends Activity {
         nav.setEnabled(enabled);
         cruisePage.active=enabled&&visible;
         if(!enabled)LocalCarLifeService.end(this);
-        else if(prefs.getInt("theme",3)==RideNavigation.THEME){
+        else if(Dashboard.selectedUsesMap(this, prefs)){
             wantsNavigationGPS=true;
             startNavigationGPS();
         }
@@ -102,8 +103,12 @@ public final class MainActivity extends Activity {
         }
     }
     void syncNavigationTheme(){
-        int wanted=prefs.getInt("theme",3);
-        if(themeButtons==null||wanted==selectedTheme)return;
+        if (themeButtons == null) return;
+        ThemeStore.Installed storeTheme = Dashboard.selectedStoreTheme(this, prefs);
+        int wanted = storeTheme == null ? Dashboard.builtInIndex(prefs) : -1;
+        String storeTitle = storeTheme == null ? "主题商店" : "主题商店 · " + storeTheme.getEntry().getTitle();
+        if (!storeTitle.contentEquals(themeStoreButton.getText())) themeStoreButton.setText(storeTitle);
+        if (wanted == selectedTheme) return;
         for(int i=0;i<themeButtons.length;i++){
             themeButtons[i].setBackground(rounded(i==wanted?0xff1c4658:0xff232832,11));
             themeButtons[i].setTextColor(i==wanted?0xff37ceef:0xffeeeeee);
@@ -121,7 +126,7 @@ public final class MainActivity extends Activity {
     private boolean autoProjectionProbeRunning;
     private int autoProjectionGeneration;
     private long autoProjectionRetryAt;
-    private int wallTheme;
+    private String wallTheme;
     private boolean wallNOS;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final Runnable tick=new Runnable(){public void run(){if(!visible)return;
@@ -143,8 +148,14 @@ public final class MainActivity extends Activity {
             updateBatterySummary(now);
         }
         preview.requestFrame();
-        String theme = Dashboard.IDS[prefs.getInt("theme", 3)];
-        boolean animatedPreview=demo.isChecked()||RideService.active || "warpTunnel".equals(theme)
+        String theme = Dashboard.selectedId(MainActivity.this, prefs);
+        ThemeStore.Installed storeTheme = Dashboard.selectedStoreTheme(MainActivity.this, prefs);
+        String nativeRenderer = storeTheme == null ? null : storeTheme.getNativeRendererId();
+        boolean animatedTheme = storeTheme != null && nativeRenderer == null
+            ? storeTheme.getTheme().isAnimated()
+            : GeneratedDashboardThemeRegistry.isContinuousDynamic(nativeRenderer == null ? theme : nativeRenderer);
+        boolean animatedPreview=demo.isChecked()||RideService.active
+            || animatedTheme
             || MotionWallpaper.ORDINARY.isAnimating(prefs.getString(WallpaperMedia.preferenceKey(theme, false), ""));
         ui.postDelayed(this,animatedPreview?66:125);
     }};
@@ -153,7 +164,7 @@ public final class MainActivity extends Activity {
     Button button(String title,View.OnClickListener action){Button b=new Button(this);b.setText(title);b.setAllCaps(false);b.setOnClickListener(action);root.addView(b);return b;}
     Switch option(String title,String key,boolean value){Switch s=new Switch(this);s.setText(title);s.setChecked(prefs.getBoolean(key,value));s.setPadding(0,dp(9),0,dp(9));root.addView(s);s.setOnCheckedChangeListener((btn,on)->prefs.edit().putBoolean(key,on).apply());return s;}
     public void onCreate(Bundle state){super.onCreate(state);prefs=getSharedPreferences("dash",0);if(state!=null){
-        wallTheme=state.getInt("wallTheme",0);
+        wallTheme=state.getString("wallThemeId");
         wallNOS=state.getBoolean("wallNOS",false);
     }
         ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(0xff0b111b);root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(16),dp(10),dp(16),dp(32));scroll.addView(root);
@@ -224,14 +235,22 @@ public final class MainActivity extends Activity {
             });
         updateInstrumentWiFi();
         addProjectionFrameRate();
-        card();label("仪表 UI 主题",17);themeButtons=new Button[Dashboard.NAMES.length];
+        card();label("仪表 UI 主题",17);
+        themeStoreButton = button("主题商店", v -> new ThemeStoreDialog(this, this::selectStoreTheme).show());
+        themeButtons=new Button[Dashboard.NAMES.length];
         LinearLayout row=null;
         for(int i=0;i<themeButtons.length;i++){
             if(i%2==0){row=new LinearLayout(this);root.addView(row);}
             final int id=i;Button b=new Button(this);themeButtons[i]=b;b.setAllCaps(false);b.setTextSize(14);
-            String subtitle=GeneratedDashboardThemeRegistry.subtitles[i];
+            String subtitle=Dashboard.SUBTITLES[i];
             b.setText(Dashboard.NAMES[i]+"\n"+subtitle);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(56),1);lp.setMargins(dp(2),dp(3),dp(2),dp(3));row.addView(b,lp);
-            b.setOnClickListener(v->{prefs.edit().putInt("theme",id).apply();syncNavigationTheme();if(id==RideNavigation.THEME&&(RideNavigation.get(this).hasKey()||RideNavigation.get(this).car()))startNavigationLocation();});
+            b.setOnClickListener(v->{
+                prefs.edit().putInt("theme", id).remove(ThemeStore.SELECTION).apply();
+                syncNavigationTheme();
+                if (id == RideNavigation.THEME && (RideNavigation.get(this).hasKey() || RideNavigation.get(this).car()))
+                    startNavigationLocation();
+                preview.requestFrame();
+            });
         }syncNavigationTheme();card();
         label("测速模式",16);
         Spinner speedMode=new Spinner(this);
@@ -259,8 +278,21 @@ public final class MainActivity extends Activity {
         button("检查更新",v->ReleaseUpdates.check(this,(Button)v));
     }
 
+    private void selectStoreTheme(ThemeStore.Installed installed) {
+        if (!ThemeStore.get(this).select(installed.getEntry().getId())) return;
+        syncNavigationTheme();
+        if (installed.getTheme().getHasNavigation() && RideNavigation.get(this).enabled()) startNavigationLocation();
+        preview.requestFrame();
+    }
+
+    void refreshStoreTheme() {
+        if (isDestroyed()) return;
+        syncNavigationTheme();
+        preview.requestFrame();
+    }
+
     private void chooseWallpaper(boolean nos) {
-        wallTheme = prefs.getInt("theme", 3);
+        wallTheme = Dashboard.selectedId(this, prefs);
         wallNOS = nos;
         Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
             .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"})
@@ -270,7 +302,7 @@ public final class MainActivity extends Activity {
     }
 
     private void clearWallpaper(boolean nos) {
-        String theme = Dashboard.IDS[prefs.getInt("theme", 3)];
+        String theme = Dashboard.selectedId(this, prefs);
         prefs.edit().remove(WallpaperMedia.preferenceKey(theme, nos)).apply();
         preview.requestFrame();
     }
@@ -635,11 +667,11 @@ public final class MainActivity extends Activity {
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (request != WALLPAPER_REQUEST || result != RESULT_OK || data == null || data.getData() == null) return;
-        if (wallTheme < 0 || wallTheme >= Dashboard.IDS.length) return;
+        if (wallTheme == null) return;
         Uri uri = data.getData();
         try {
             getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            prefs.edit().putString(WallpaperMedia.preferenceKey(Dashboard.IDS[wallTheme], wallNOS), uri.toString()).apply();
+            prefs.edit().putString(WallpaperMedia.preferenceKey(wallTheme, wallNOS), uri.toString()).apply();
             preview.requestFrame();
         } catch (SecurityException e) {
             toast("无法保存此壁纸的读取权限");
@@ -648,12 +680,12 @@ public final class MainActivity extends Activity {
 
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        out.putInt("wallTheme", wallTheme);
+        out.putString("wallThemeId", wallTheme);
         out.putBoolean("wallNOS", wallNOS);
         carMap.save(out);
     }
     void toast(String text){Toast.makeText(this,text,Toast.LENGTH_LONG).show();}
-    protected void onResume(){super.onResume();visible=true;nextBatteryRefresh=0;RideNavigation nav=RideNavigation.get(this);cruisePage.active=nav.enabled();updateBanner.check();wantsNavigationGPS|=nav.destination!=null || prefs.getInt("theme",3)==RideNavigation.THEME;startNavigationGPS();ui.post(tick);ui.post(autoProjectionProbe);}
+    protected void onResume(){super.onResume();visible=true;nextBatteryRefresh=0;RideNavigation nav=RideNavigation.get(this);cruisePage.active=nav.enabled();updateBanner.check();wantsNavigationGPS|=nav.destination!=null || Dashboard.selectedUsesMap(this, prefs);startNavigationGPS();ui.post(tick);ui.post(autoProjectionProbe);}
     protected void onPause(){super.onPause();visible=false;closePreviewBatteries();cruisePage.active=false;RideNavigation.get(this).compass.disable(this);RideService.SpeedMotion.get(this).disable(this);getSystemService(LocationManager.class).removeUpdates(navigationGPS);ui.removeCallbacks(tick);ui.removeCallbacks(autoProjectionProbe);autoProjectionGeneration++;}
     protected void onDestroy(){
         if (RideNavigation.get(this).webPage == cruisePage) RideNavigation.get(this).webPage = null;
@@ -681,7 +713,7 @@ public final class MainActivity extends Activity {
         void requestFrame(){
             if(busy || !isShown() || !getLocalVisibleRect(visibleArea))return;
             long now=SystemClock.elapsedRealtime();
-            int limit=prefs.getInt("scale",80);String id=Dashboard.IDS[prefs.getInt("theme",3)];
+            int limit=prefs.getInt("scale",80);String id=Dashboard.selectedId(MainActivity.this, prefs);
             Ride ride=demo.isChecked()?Ride.demo(now,limit,demoAcceleration,Math.max(0,now-demoStartedAt))
                 :RideService.ride.previewSnapshot(now,limit,!RideService.active&&!RideService.pairing);
             Bitmap next=spare;spare=null;busy=true;
@@ -696,7 +728,8 @@ public final class MainActivity extends Activity {
                     if(isDestroyed())return;
                     if(result==null){
                         boolean example=ride.showsTireExample();
-                        if(ride.demo!=demo.isChecked() || (example&&(RideService.active||RideService.pairing))){
+                        if(!id.equals(Dashboard.selectedId(MainActivity.this, prefs))
+                                || ride.demo!=demo.isChecked() || (example&&(RideService.active||RideService.pairing))){
                             spare=frame;
                             return;
                         }

@@ -35,7 +35,7 @@ icon = f"https://raw.githubusercontent.com/huajiaoshu520/NinebotDashX/{tag}/ios/
 package = subprocess.check_output([args.aapt, "dump", "badging", args.apk], text=True).splitlines()[0]
 android = dict(re.findall(r"(\w+)='([^']+)'", package))
 android_version = android["versionName"]
-if (info["CFBundleIdentifier"] != "com.ninebotdash.app" or android["name"] != "app.ninebot.dash"
+if (info["CFBundleIdentifier"] != "com.huajiaoshu520.ninebotdashx" or android["name"] != "app.ninebot.dash"
         or args.ipa.name != f"NinebotDashX-{version}-build{build}-unsigned.ipa"
         or args.apk.name != f"NinebotDashX-android-{android_version}.apk"):
     parser.error("Package identifiers or filenames do not match the release")
@@ -43,7 +43,7 @@ date = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00"
 entry = dict(version=version, buildVersion=str(build), date=date, downloadURL=f"{base}/{args.ipa.name}",
              size=args.ipa.stat().st_size, minOSVersion=info["MinimumOSVersion"])
 app = dict(name="NinebotDashX", bundleIdentifier=info["CFBundleIdentifier"], developerName="huajiaoshu520",
-           localizedDescription="九号五寸仪表投屏，支持十一款表盘、高德与百度骑行导航、蓝牙与 GPS 混合测速。", iconURL=icon,
+           localizedDescription="九号五寸仪表投屏，支持内置表盘、主题商店、高德与百度骑行导航、蓝牙与 GPS 混合测速。", iconURL=icon,
            versions=[entry], appPermissions=dict(entitlements=[], privacy={
                k: v for k, v in info.items() if k.endswith("UsageDescription")}))
 source = dict(name="NinebotDashX", identifier="com.huajiaoshu520.ninebotdashx.source", sourceURL=feed,

@@ -52,6 +52,13 @@ internal object GeneratedDashboardThemeRegistry {
         "3D 曲速隧道",
     )
 
+    @JvmStatic
+    fun isContinuousDynamic(theme: String): Boolean = when (theme) {
+        "warpTunnel" -> true
+        "lightdots" -> true
+        else -> false
+    }
+
     fun draw(
         theme: String,
         canvas: DashCanvas,
@@ -70,6 +77,11 @@ internal object GeneratedDashboardThemeRegistry {
             "virtualCockpit" -> drawVirtualCockpitTheme(canvas, powerFX, reactiveFX, snapshot)
             "navHUD" -> drawNavHudTheme(canvas, powerFX, reactiveFX, snapshot)
             "warpTunnel" -> drawWarpTunnelTheme(canvas, powerFX, reactiveFX, snapshot)
+            "apex" -> drawApexDialTheme(canvas, powerFX, reactiveFX, snapshot)
+            "moon" -> drawMoonTheme(canvas, powerFX, reactiveFX, snapshot)
+            "pocketarcade" -> drawPocketArcadeTheme(canvas, powerFX, reactiveFX, snapshot)
+            "lightdots" -> drawLightDotsTheme(canvas, powerFX, reactiveFX, snapshot)
+            "coinop" -> drawCoinOpTheme(canvas, powerFX, reactiveFX, snapshot)
             else -> error("未知仪表主题")
         }
     }

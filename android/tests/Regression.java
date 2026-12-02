@@ -345,8 +345,24 @@ public final class Regression {
         check(Ride.decodeWheel(hex("f500"))==24.5 && Double.isNaN(Ride.decodeWheel(hex("ffff"))) && Double.isNaN(Ride.decodeWheel(hex("01"))),"wheel decoding");
         hybrid.heartbeat(1000);
         hybrid.gps(1000,1,0,0); hybrid.reading(0x26,0,1000);
-        hybrid.reading(0x26,1,1500);
-        check(hybrid.snapshot(1500,80).speed==0,"parked wheel jitter");
+        double[] wheelReadings = {0, .4, 1, 2, 1, .4, 0};
+        int[] expectedWheelSpeeds = {0, 0, 1, 2, 1, 0, 0};
+        for (int i = 0; i < wheelReadings.length; i++) {
+            long at = 1500 + i * 60;
+            hybrid.reading(Ride.WHEEL_SPEED_REGISTER, wheelReadings[i], at);
+            Ride sampleRide = hybrid.snapshot(at, 80);
+            check(sampleRide.speed == expectedWheelSpeeds[i]
+                    && sampleRide.field("speed").equals(Integer.toString(expectedWheelSpeeds[i]))
+                    && sampleRide.field("source").equals("蓝牙车速"),
+                  "regression in low wheel speed display");
+        }
+        Ride fallback = new Ride();
+        fallback.reading(Ride.WHEEL_SPEED_REGISTER, 2, 1000);
+        fallback.gps(1500, 2.1, 0, 0);
+        check(fallback.snapshot(2499, 80).speed == 2
+                && fallback.snapshot(2500, 80).speed == 0
+                && fallback.snapshot(2500, 80).field("source").equals("GPS 车速"),
+              "stale wheel reverts to stationary GPS filtering");
         hybrid.gps(2000,24.5,0,0); hybrid.reading(0x26,24,2000);
         check(hybrid.snapshot(2100,80).speed==24.25,"fractional blend");
         hybrid.predictPhoneSpeed(26, 2100, 2000);

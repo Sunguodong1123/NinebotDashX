@@ -18,10 +18,12 @@ final class NinebotThemeRenderer {
     private let reactiveFX = ReactiveThemeState()
 
     func draw(_ theme: DashboardTheme, on canvas: DashCanvas, snapshot: TelemetrySnapshot,
-              showsNavigation: Bool = false, drawNavigation: ((CGRect) -> Void)? = nil) {
+              showsNavigation: Bool = false, nativeStore: NativeStoreTheme? = nil,
+              drawNavigation: ((CGRect) -> Void)? = nil) {
         frameLock.withLock {
+            let builtIn = nativeStore == nil ? theme : nil
             let s = NinebotThemeTelemetry(snapshot, mapAccuracy: canvas.guidance?.accuracy,
-                                          theme: theme, showsNavigation: showsNavigation)
+                                          theme: builtIn, showsNavigation: showsNavigation)
             let screen = DashScreenProfile.fiveInch
             canvas.ctx.saveGState()
             defer { canvas.ctx.restoreGState() }
@@ -34,10 +36,14 @@ final class NinebotThemeRenderer {
                                            height: canvas.size.height - headerHeight))
             }
             let target = NinebotThemeGraphics(ctx: canvas.ctx, colorSpace: colorSpace, fontProvider: self,
-                                              wallpaperText: canvas.wallpaperText, theme: theme,
+                                              wallpaperText: canvas.wallpaperText, theme: builtIn,
                                               style: canvas.themeStyle, screen: screen, navigation: drawNavigation,
                                               nosGlowIntensity: snapshot.nosGlowIntensity,
                                               centerNOSPhase: snapshot.centerNOSPhase)
+            if let nativeStore {
+                nativeStore.draw(on: target, powerFX: powerFX, reactiveFX: reactiveFX, telemetry: s)
+                return
+            }
             switch theme {
             case .sport: drawCyberSportTheme(canvas: target, powerFX: powerFX, reactiveFX: reactiveFX, s: s)
             case .trackpro: drawTrackProTheme(canvas: target, powerFX: powerFX, reactiveFX: reactiveFX, s: s)
@@ -93,7 +99,7 @@ private final class NinebotThemeGraphics: NinebotThemeCanvas {
     private let fontProvider: NinebotThemeRenderer
     private let wallpaperText: WallpaperTextContrast?
     var hasWallpaper: Bool { wallpaperText != nil }
-    private let theme: DashboardTheme
+    private let theme: DashboardTheme?
     private let style: ThemeStyle
     private let navigation: ((CGRect) -> Void)?
     private let nosGlowIntensity: Double
@@ -102,7 +108,7 @@ private final class NinebotThemeGraphics: NinebotThemeCanvas {
     let screen: DashScreenProfile
 
     init(ctx: CGContext, colorSpace: CGColorSpace, fontProvider: NinebotThemeRenderer,
-         wallpaperText: WallpaperTextContrast?, theme: DashboardTheme, style: ThemeStyle, screen: DashScreenProfile,
+         wallpaperText: WallpaperTextContrast?, theme: DashboardTheme?, style: ThemeStyle, screen: DashScreenProfile,
          navigation: ((CGRect) -> Void)?, nosGlowIntensity: Double, centerNOSPhase: Double?) {
         self.ctx = ctx
         self.colorSpace = colorSpace

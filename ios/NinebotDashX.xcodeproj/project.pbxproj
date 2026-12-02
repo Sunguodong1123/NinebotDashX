@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		F5493D97D8054C3CAA60D6A1 /* DownloadedThemeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8FD1C9209DE4E06994984C1; };
+		F5493D97D8054C3CAA60D6A2 /* DownloadedThemeRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8FD1C9209DE4E06994984C2; };
+		F5493D97D8054C3CAA60D6A3 /* DownloadedThemeStoreView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8FD1C9209DE4E06994984C3; };
+		F5493D97D8054C3CAA60D6A4 /* Theme store v1 in Resources */ = {isa = PBXBuildFile; fileRef = B8FD1C9209DE4E06994984C4; };
 		A100000000000000000001 /* NinebotDashXApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000001; };
 		A100000000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000002; };
 		A100000000000000000003 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000003; };
@@ -60,6 +64,7 @@
 		A10000000000000000001F /* Localization.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000001F; };
 		A100000000000000000020 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B100000000000000000021; };
 		F31A67802A00AA7FD06371A1 /* NinebotDash-GPL-3.0.txt in Resources */ = {isa = PBXBuildFile; fileRef = F31A67802A00AA7FD06371A2; };
+		F31A67802A00AA7FD06371B1 /* NinebotDash-theme-upstream in Resources */ = {isa = PBXBuildFile; fileRef = F31A67802A00AA7FD06371B2; };
 		2607D61108B58AC455B4B2C7 = {isa = PBXBuildFile; fileRef = FDFE1E4B6F75686CA762F9B2; };
 		E2E3C169B1971E144AB38332 = {isa = PBXBuildFile; fileRef = A33C0F663B0B63300C7D751A; };
 		A3EDF4C2070E89DF373CEDCF = {isa = PBXBuildFile; fileRef = E7691C34AD37C1B60EC03306; };
@@ -129,9 +134,18 @@
 		4273D3B20EED5768CD4F54F2 /* ReactiveLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FD3542C53567C2F73E30E47; };
 		F513AC581C02CA345C45E840 /* ReactiveThemeCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B16FA7989314CDAA626FF58; };
 		09ED932AFA4582E76CF5359D /* ReactiveWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85721F1346AB497AB4869B68; };
+		8AD8F447DAEA8264B00A88BC /* ApexDialTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D59588690888C3A9B409C4E; };
+		5BDE3F38F492A64C42A85DFD /* CoinOpTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 380CDF314BAA4DD92A3E9B07; };
+		9E87C1EEBC7DA74085F991AC /* LightDotsTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C627A813C6B299025514279; };
+		4064DC2699F3DB8A23369A9C /* MoonTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6851CBCAE21C0DEF67BFAC01; };
+		CE1EA5170F5457B87C3B589A /* PocketArcadeTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADCD5E3A2102EE2434DB5303; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		B8FD1C9209DE4E06994984C1 /* DownloadedThemeStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadedThemeStore.swift; sourceTree = "<group>"; };
+		B8FD1C9209DE4E06994984C2 /* DownloadedThemeRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadedThemeRenderer.swift; sourceTree = "<group>"; };
+		B8FD1C9209DE4E06994984C3 /* DownloadedThemeStoreView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadedThemeStoreView.swift; sourceTree = "<group>"; };
+		B8FD1C9209DE4E06994984C4 /* Theme store v1 */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "Theme store v1"; path = NinebotThemes/store/v1; sourceTree = "<group>"; };
 		B100000000000000000001 /* NinebotDashXApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotDashXApp.swift; sourceTree = "<group>"; };
 		B100000000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		B100000000000000000003 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
@@ -187,6 +201,7 @@
 		B100000000000000000020 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B100000000000000000021 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		F31A67802A00AA7FD06371A2 /* NinebotDash-GPL-3.0.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = "NinebotDash-GPL-3.0.txt"; path = "../LICENSES/NinebotDash-GPL-3.0.txt"; sourceTree = SOURCE_ROOT; };
+		F31A67802A00AA7FD06371B2 /* NinebotDash-theme-upstream */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "NinebotDash-theme-upstream"; path = "../LICENSES/NinebotDash-theme-upstream"; sourceTree = SOURCE_ROOT; };
 		C100000000000000000001 /* NinebotDashX.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NinebotDashX.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FDFE1E4B6F75686CA762F9B2 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CarWithinReceiver/AccessoryIdentity.swift"; sourceTree = SOURCE_ROOT; };
 		A33C0F663B0B63300C7D751A = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CarWithinReceiver/AccessoryIdentityStore.swift"; sourceTree = SOURCE_ROOT; };
@@ -257,6 +272,11 @@
 		0FD3542C53567C2F73E30E47 /* ReactiveLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/ReactiveLayout.swift; sourceTree = "<group>"; };
 		5B16FA7989314CDAA626FF58 /* ReactiveThemeCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/ReactiveThemeCore.swift; sourceTree = "<group>"; };
 		85721F1346AB497AB4869B68 /* ReactiveWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/ReactiveWidgets.swift; sourceTree = "<group>"; };
+		5D59588690888C3A9B409C4E /* ApexDialTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/ApexDialTheme.swift; sourceTree = "<group>"; };
+		380CDF314BAA4DD92A3E9B07 /* CoinOpTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/CoinOpTheme.swift; sourceTree = "<group>"; };
+		6C627A813C6B299025514279 /* LightDotsTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/LightDotsTheme.swift; sourceTree = "<group>"; };
+		6851CBCAE21C0DEF67BFAC01 /* MoonTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/MoonTheme.swift; sourceTree = "<group>"; };
+		ADCD5E3A2102EE2434DB5303 /* PocketArcadeTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/PocketArcadeTheme.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -308,7 +328,16 @@
 				BFA6A5CB1FA27A6BDB2516A8 /* TrackProTheme.swift */,
 				6FB9A331D8A12CD7887E08E7 /* VirtualCockpitTheme.swift */,
 				19BFDC65E7ED73AD9A212FD6 /* WarpTunnelTheme.swift */,
+				5D59588690888C3A9B409C4E /* ApexDialTheme.swift */,
+				380CDF314BAA4DD92A3E9B07 /* CoinOpTheme.swift */,
+				6C627A813C6B299025514279 /* LightDotsTheme.swift */,
+				6851CBCAE21C0DEF67BFAC01 /* MoonTheme.swift */,
+				ADCD5E3A2102EE2434DB5303 /* PocketArcadeTheme.swift */,
 				B100000000000000000030 /* ThemeWallpaperStore.swift */,
+				B8FD1C9209DE4E06994984C1 /* DownloadedThemeStore.swift */,
+				B8FD1C9209DE4E06994984C2 /* DownloadedThemeRenderer.swift */,
+				B8FD1C9209DE4E06994984C3 /* DownloadedThemeStoreView.swift */,
+				B8FD1C9209DE4E06994984C4 /* Theme store v1 */,
 				B100000000000000000097 /* ReleaseUpdates.swift */,
 				B100000000000000000114 /* HomeUpdateBanner.swift */,
 				B100000000000000000113 /* NavigationCellular.swift */,
@@ -405,6 +434,7 @@
 				B100000000000000000020 /* Info.plist */,
 				B100000000000000000021 /* Assets.xcassets */,
 				F31A67802A00AA7FD06371A2 /* NinebotDash-GPL-3.0.txt */,
+				F31A67802A00AA7FD06371B2 /* NinebotDash-theme-upstream */,
 			);
 			path = NinebotDashX;
 			sourceTree = "<group>";
@@ -477,7 +507,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				A100000000000000000020 /* Assets.xcassets in Resources */,
+				F5493D97D8054C3CAA60D6A4 /* Theme store v1 in Resources */,
 				F31A67802A00AA7FD06371A1 /* NinebotDash-GPL-3.0.txt in Resources */,
+				F31A67802A00AA7FD06371B1 /* NinebotDash-theme-upstream in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -515,7 +547,15 @@
 				62B9395BB0C57F4869539052 /* TrackProTheme.swift in Sources */,
 				ACF386031EF12936F25074CA /* VirtualCockpitTheme.swift in Sources */,
 				98B4C94CA809FA09D99161BC /* WarpTunnelTheme.swift in Sources */,
+				8AD8F447DAEA8264B00A88BC /* ApexDialTheme.swift in Sources */,
+				5BDE3F38F492A64C42A85DFD /* CoinOpTheme.swift in Sources */,
+				9E87C1EEBC7DA74085F991AC /* LightDotsTheme.swift in Sources */,
+				4064DC2699F3DB8A23369A9C /* MoonTheme.swift in Sources */,
+				CE1EA5170F5457B87C3B589A /* PocketArcadeTheme.swift in Sources */,
 				A100000000000000000030 /* ThemeWallpaperStore.swift in Sources */,
+				F5493D97D8054C3CAA60D6A1 /* DownloadedThemeStore.swift in Sources */,
+				F5493D97D8054C3CAA60D6A2 /* DownloadedThemeRenderer.swift in Sources */,
+				F5493D97D8054C3CAA60D6A3 /* DownloadedThemeStoreView.swift in Sources */,
 				A100000000000000000097 /* ReleaseUpdates.swift in Sources */,
 				A100000000000000000114 /* HomeUpdateBanner.swift in Sources */,
 				A100000000000000000113 /* NavigationCellular.swift in Sources */,
@@ -671,20 +711,20 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 85;
+				CURRENT_PROJECT_VERSION = 87;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_BITCODE = NO;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = NinebotDashX/Info.plist;
 				CLANG_ENABLE_OBJC_ARC = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = CarWithinReceiver/Bridging.h;
-				INFOPLIST_KEY_CFBundleDisplayName = NinebotDash;
+				INFOPLIST_KEY_CFBundleDisplayName = NinebotDashX;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 2.9.4;
-				PRODUCT_BUNDLE_IDENTIFIER = com.ninebotdash.app;
+				PRODUCT_BUNDLE_IDENTIFIER = com.huajiaoshu520.ninebotdashx;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -698,20 +738,20 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 85;
+				CURRENT_PROJECT_VERSION = 87;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_BITCODE = NO;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = NinebotDashX/Info.plist;
 				CLANG_ENABLE_OBJC_ARC = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = CarWithinReceiver/Bridging.h;
-				INFOPLIST_KEY_CFBundleDisplayName = NinebotDash;
+				INFOPLIST_KEY_CFBundleDisplayName = NinebotDashX;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 2.9.4;
-				PRODUCT_BUNDLE_IDENTIFIER = com.ninebotdash.app;
+				PRODUCT_BUNDLE_IDENTIFIER = com.huajiaoshu520.ninebotdashx;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_EMIT_LOC_STRINGS = YES;

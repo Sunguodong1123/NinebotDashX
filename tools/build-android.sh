@@ -6,11 +6,11 @@ sdk=${ANDROID_HOME:?"Set ANDROID_HOME to your Android SDK"}
 jdk=${JAVA_HOME:?"Set JAVA_HOME to a JDK 17 installation"}
 export JAVA_HOME="$jdk" PATH="$jdk/bin:$PATH"
 bt="$sdk/build-tools/${BUILD_TOOLS:-34.0.0}"; platform="$sdk/platforms/android-34/android.jar"
-out=${1:-"$root/android/app/build/outputs/apk/offline/NinebotDashX-android-0.4.20.apk"}
+out=${1:-"$root/android/app/build/outputs/apk/offline/NinebotDashX-android-0.4.22.apk"}
 stage=$(mktemp -d);trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/classes" "$stage/dex" "$(dirname "$out")"
 manifest="$stage/AndroidManifest.xml"
-sed 's#<manifest #<manifest package="app.ninebot.dash" android:versionCode="30" android:versionName="0.4.20" #' "$root/android/app/src/main/AndroidManifest.xml" > "$manifest"
+sed 's#<manifest #<manifest package="app.ninebot.dash" android:versionCode="32" android:versionName="0.4.22" #' "$root/android/app/src/main/AndroidManifest.xml" > "$manifest"
 "$bt/aapt2" compile --dir "$root/android/app/src/main/res" -o "$stage/res.zip"
 "$bt/aapt2" link --min-sdk-version 26 --target-sdk-version 34 -I "$platform" --manifest "$manifest" -A "$root/android/app/src/main/assets" -A "$root/LICENSES" -o "$stage/app.apk" "$stage/res.zip"
 java_sources="$root/android/app/src/main/java"

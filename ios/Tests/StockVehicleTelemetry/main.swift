@@ -229,7 +229,14 @@ func estimate(_ wheel: Double?, _ gps: Double?, _ fix: Double?) -> (Double, Dash
 }
 precondition(StockVehicleField.speed.decode(Data([0xf5,0])) == 24.5)
 precondition(StockVehicleField.speed.decode(Data([0xff,0xff])) == nil && StockVehicleField.speed.decode(Data([1])) == nil)
-precondition(estimate(0, 0.9, 0) == (0, .bluetooth) && estimate(1, 1.1, 1) == (0, .bluetooth))
+precondition(estimate(0, 0.9, 0) == (0, .bluetooth))
+precondition(estimate(0.4, 1.1, 0.25) == (0, .bluetooth))
+precondition(estimate(1, 1.1, 0.5) == (1, .bluetooth))
+precondition(estimate(2, 0, 0.75) == (2, .bluetooth))
+precondition(estimate(1, 0, 1) == (1, .bluetooth))
+precondition(estimate(0, 0.9, 1.25) == (0, .bluetooth))
+precondition(selector.select(bluetooth: nil, gps: 0.9, fixTime: 1.5, phoneSpeed: 0) == (0, .gps))
+precondition(estimate(1, nil, nil) == (1, .bluetooth))
 precondition(estimate(24, 24.5, 2) == (24.25, .blended))
 precondition(estimate(24, 28, 3) == (24, .bluetooth))
 precondition(estimate(24, 28, 3) == (24, .bluetooth))
@@ -265,7 +272,7 @@ for tick in 0..<100 {
     }
 }
 precondition(polls.readings(at: 100).speedKph == nil)
-print("PASS hybrid crossover, distinct GPS fixes, stationary zero, fallback and GPS-only polling")
+print("PASS hybrid crossover, BLE crawl and stationary zero, distinct GPS fixes, fallback and GPS-only polling")
 
 var detector = HardBrakingDetector()
 for sample in 0...8 {

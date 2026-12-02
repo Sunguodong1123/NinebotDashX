@@ -197,8 +197,8 @@ final class CastSession extends Thread {
                     if (nextFrameNs <= nowNs) nextFrameNs = nowNs + framePeriodNs;
                     try{
                         if(encoder==null)encoder=new VideoEncoder(frameRate);
-                        int theme=prefs.getInt("theme",3),limit=prefs.getInt("scale",80);
-                        String id=Dashboard.IDS[theme];
+                        int limit = prefs.getInt("scale", 80);
+                        String id = Dashboard.selectedId(context, prefs);
                         int generation=videoGeneration;
                         Ride frame=ride.snapshot(now,limit);
                         dashboard.draw(encoder.canvas,encoder.pixels,frame,id,now);

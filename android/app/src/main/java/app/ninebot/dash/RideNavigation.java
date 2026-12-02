@@ -130,8 +130,10 @@ final class RideNavigation {
         stop();
         SharedPreferences.Editor edit = prefs.edit().putBoolean("nav.car",mode == 2);
         if (mode == 2) {
-            themeBeforeCar = prefs.getInt("theme",3);
-            edit.putInt("theme",THEME);
+            if (Dashboard.selectedStoreTheme(context, prefs) == null) {
+                themeBeforeCar = Dashboard.builtInIndex(prefs);
+                edit.putInt("theme", THEME);
+            }
         } else edit.putBoolean("nav.bike", mode == 1);
         edit.apply();
         loadProfile();
@@ -146,7 +148,7 @@ final class RideNavigation {
     private void updateCruise() {
         Location fix = rawFix;
         long now = SystemClock.elapsedRealtime();
-        if (!enabled() || !car() || prefs.getInt("theme",3)!=THEME || fix==null || now-fix.getElapsedRealtimeNanos()/1000000>30000
+        if (!enabled() || !car() || !Dashboard.selectedUsesMap(context, prefs) || fix==null || now-fix.getElapsedRealtimeNanos()/1000000>30000
             || LocalCarLifeService.running()) return;
         if (followProvider()) {
             if (webPage != null) webPage.locate(fix, provider);
@@ -297,7 +299,8 @@ final class RideNavigation {
     }
     private void stop(boolean restoreTheme) {
         planID++;tileID++;planning=loadingMap=false;route=null;destination=null;tile=null;frame=new Frame();previous=null;
-        if(restoreTheme&&themeBeforeCar>=0&&prefs.getInt("theme",3)==THEME)prefs.edit().putInt("theme",themeBeforeCar).apply();
+        if (restoreTheme && themeBeforeCar >= 0 && Dashboard.selectedStoreTheme(context, prefs) == null
+            && Dashboard.builtInIndex(prefs) == THEME) prefs.edit().putInt("theme", themeBeforeCar).apply();
         themeBeforeCar=-1;say("");
     }
     void locate(Location fix) {
@@ -310,7 +313,7 @@ final class RideNavigation {
         latest=RideRoute.Point.gps(fix.getLongitude(),fix.getLatitude());lastFix=stamp;
         if(route==null){
             Frame f=new Frame();f.center=latest;f.bearing=fix.hasBearing()?Math.toRadians(fix.getBearing()):frame.bearing;
-            frame=f;if(car())updateCruise();else if(prefs.getInt("theme",3)==THEME)updateMap();
+            frame=f;if(car())updateCruise();else if(Dashboard.selectedUsesMap(context, prefs))updateMap();
         }else update(latest,fix.getAccuracy()<=30);
     }
     private void update(RideRoute.Point p,boolean accurate) {
@@ -341,7 +344,7 @@ final class RideNavigation {
     }
     private void updateMap() {
         long now=SystemClock.elapsedRealtime();
-        if(!enabled()||car()||!hasKey()||latest==null||(!frame.active&&prefs.getInt("theme",3)!=THEME)||!streets()||frame.arrived||(simple()&&frame.active)||loadingMap||now-lastMap<12000)return;
+        if(!enabled()||car()||!hasKey()||latest==null||(!frame.active&&!Dashboard.selectedUsesMap(context, prefs))||!streets()||frame.arrived||(simple()&&frame.active)||loadingMap||now-lastMap<12000)return;
         RideRoute.Point center=frame.center;
         if(tile!=null&&tile.center.meters(center)<115)return;
         loadingMap=true;lastMap=now;int id=++tileID;

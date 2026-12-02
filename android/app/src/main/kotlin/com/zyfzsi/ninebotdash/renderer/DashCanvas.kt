@@ -155,6 +155,8 @@ interface DashCanvas {
     fun drawNavigationViewport(bounds: DashRect, alpha: Double) = Unit
     fun save()
     fun restore()
+    fun translate(dx: Double, dy: Double)
+    fun scale(sx: Double, sy: Double)
     fun clipRect(rect: DashRect)
     fun clipPath(path: DashPath, evenOdd: Boolean = false)
     fun clipStrokedPath(

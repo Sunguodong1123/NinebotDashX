@@ -8,8 +8,8 @@ struct WallpaperControl: View {
     @ViewState private var pickerTarget: ThemeWallpaperTarget?
 
     var body: some View {
-        let normal = ThemeWallpaperTarget(theme: controller.theme, slot: .normal)
-        let nos = ThemeWallpaperTarget(theme: controller.theme, slot: .nos)
+        let normal = controller.wallpaperTarget(for: .normal)
+        let nos = controller.wallpaperTarget(for: .nos)
         let normalPending = controller.pendingWallpapers[normal] != nil
         let nosPending = controller.pendingWallpapers[nos] != nil
         HStack(spacing: 7) {

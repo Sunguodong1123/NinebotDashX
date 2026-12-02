@@ -75,6 +75,14 @@ class AndroidDashCanvas(
         currentShadow = if (shadowStack.isNotEmpty()) shadowStack.removeLast() else null
     }
 
+    override fun translate(dx: Double, dy: Double) {
+        canvas.translate(dx.toFloat(), dy.toFloat())
+    }
+
+    override fun scale(sx: Double, sy: Double) {
+        canvas.scale(sx.toFloat(), sy.toFloat())
+    }
+
     override fun clipRect(rect: DashRect) {
         canvas.clipRect(rect.minX.toFloat(), rect.minY.toFloat(), rect.maxX.toFloat(), rect.maxY.toFloat())
     }
@@ -257,6 +265,14 @@ class AndroidDashCanvas(
             shader = RadialGradient(cx.toFloat(), cy.toFloat(), r, intColors, stops, Shader.TileMode.CLAMP)
         }
         canvas.drawCircle(cx.toFloat(), cy.toFloat(), r, paint)
+    }
+
+    fun fittingTextSize(
+        text: String, size: Double, weight: DashFontWeight, monoDigits: Boolean, width: Double
+    ): Double {
+        configureTextPaint(textPaint, size, weight, monoDigits, 0.0, 0.0)
+        val measured = measureLineWidth(textPaint, text, 0.0)
+        return if (measured > width) size * width / measured else size
     }
 
     override fun drawText(

@@ -17,6 +17,7 @@ final class Ride {
     private static final long NOS_RELEASE_HOLD = 1250;
     static final long GPS_SPEED_LIFETIME = 2500;
     private static final long WHEEL_SPEED_LIFETIME = 1500;
+    private static final double WHEEL_DISPLAY_MIN_KPH = 0.5;
     private static final long BRAKE_CONFIRM_MILLIS = 80;
     private static final long BRAKE_RELEASE_MILLIS = 150;
     private static final long BRAKE_SAMPLE_GAP_MILLIS = 100;
@@ -49,7 +50,7 @@ final class Ride {
     private long nosAt = -1, nosReleaseStartedAt = -1, nosReleaseUntil = -1;
     private long pendingNosDropAt = -1;
     boolean moving, demo, authenticated;
-    private boolean hybrid = true, wheelMoving, high;
+    private boolean hybrid = true, high;
     private long wheelAt = -1, lastFix = -1, aboveSince = -1, belowSince = -1;
     private long wheelRequestAt = -1;
     private boolean brakeAssistAvailable, brakeArmed = true, brakeRefreshPending, brakeWheelSelected;
@@ -111,7 +112,6 @@ final class Ride {
     }
     private void clearWheel() {
         wheelAt = wheelRequestAt = lastSpeedEvent = -1;
-        wheelMoving = false;
         resetBand();
     }
 
@@ -371,8 +371,8 @@ final class Ride {
             clearWheel();
             return;
         }
-        wheelMoving = fresh(now, wheelAt, WHEEL_SPEED_LIFETIME) && wheelMoving ? value > 1.5 : value >= 2.2;
-        wheelSpeed = wheelMoving ? value : 0;
+        // Vehicle wheel telemetry stays authoritative at walking speed.
+        wheelSpeed = value < WHEEL_DISPLAY_MIN_KPH ? 0 : value;
         wheelAt = now;
         wheelRequestAt = requestAt;
         if (brakeStartedAt >= 0 && requestAt >= brakeStartedAt) brakeRefreshPending = false;

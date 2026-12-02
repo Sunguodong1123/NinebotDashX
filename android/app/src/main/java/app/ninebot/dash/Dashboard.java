@@ -13,9 +13,30 @@ import java.io.*;
 import java.util.*;
 
 final class Dashboard {
-    static final String[] IDS=GeneratedDashboardThemeRegistry.ids;
-    static final String[] NAMES=GeneratedDashboardThemeRegistry.names;
+    static final String[] IDS = GeneratedDashboardThemeRegistry.ids;
+    static final String[] NAMES = GeneratedDashboardThemeRegistry.names;
+    static final String[] SUBTITLES = GeneratedDashboardThemeRegistry.subtitles;
     static final int[] LIMITS={25,40,60,80,100,120};
+    static int builtInIndex(SharedPreferences prefs) {
+        int index = prefs.getInt("theme", 3);
+        return index >= 0 && index < IDS.length ? index : 3;
+    }
+
+    static ThemeStore.Installed selectedStoreTheme(Context context, SharedPreferences prefs) {
+        String id = prefs.getString(ThemeStore.SELECTION, null);
+        return id == null ? null : ThemeStore.get(context).find(id);
+    }
+
+    static String selectedId(Context context, SharedPreferences prefs) {
+        ThemeStore.Installed selected = selectedStoreTheme(context, prefs);
+        return selected == null ? IDS[builtInIndex(prefs)] : ThemeStore.PREFIX + selected.getEntry().getId();
+    }
+
+    static boolean selectedUsesMap(Context context, SharedPreferences prefs) {
+        ThemeStore.Installed selected = selectedStoreTheme(context, prefs);
+        return selected == null ? builtInIndex(prefs) == RideNavigation.THEME : selected.getTheme().getHasNavigation();
+    }
+
     private static final Typeface TIRE_PRESSURE_FONT = Typeface.create("sans-serif-black", Typeface.NORMAL);
     private static final Typeface TIRE_TEMPERATURE_FONT = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
             ? Typeface.create(Typeface.DEFAULT, 800, false) : Typeface.DEFAULT_BOLD;
@@ -115,6 +136,13 @@ final class Dashboard {
     private boolean hasWallpaper(){return visibleWallpaper.canDraw(wallpaperFrame);}
 
     void draw(Canvas canvas,Bitmap frame,Ride r,String theme,long now)throws Exception{
+        ThemeStore.Installed installed = null;
+        if (theme.startsWith(ThemeStore.PREFIX)) {
+            installed = ThemeStore.get(context).find(theme.substring(ThemeStore.PREFIX.length()));
+            if (installed == null) theme = IDS[builtInIndex(prefs)];
+        }
+        String nativeRenderer = installed == null ? null : installed.getNativeRendererId();
+        ThemeStore.Theme storeTheme = installed != null && nativeRenderer == null ? installed.getTheme() : null;
         LivePowerDisplay powerDisplay=LivePowerDisplay.fromPreferences(prefs);
         ThemeResources.Style style=ThemeResources.current(context).themes.get(theme);
         if(style==null)style=ThemeResources.DEFAULT;
@@ -134,12 +162,16 @@ final class Dashboard {
             drawTires(canvas,theme,tires,new DashRect(20,373,184,39),adaptiveText);
         }else{
             RideNavigation nav=RideNavigation.get(context);
-            boolean navigationActive=nav.enabled()
-                && (theme.equals("navHUD") || (!nav.car() && nav.frame.active));
+            // Native layouts use their full cruise geometry until a navigation viewport is needed.
+            boolean navigationActive = nav.enabled() && (nativeRenderer != null
+                ? nav.car() || nav.frame.active
+                : storeTheme != null ? storeTheme.getHasNavigation()
+                : theme.equals("navHUD") || (!nav.car() && nav.frame.active));
             int phoneBattery=navHUD.phonePercent(nav);
-            syncedThemes.draw(canvas,r,theme,style,now,navigationActive,phoneBattery,powerDisplay,nos,
+            String renderer = nativeRenderer == null ? theme : nativeRenderer;
+            syncedThemes.draw(canvas,r,renderer,style,now,navigationActive,phoneBattery,powerDisplay,nos,
                 wallpaperVisible,hasNOSWallpaper,adaptiveText,()->drawWallpaper(canvas),
-                viewport->navHUD.drawMapPanel(canvas,r,nav,viewport));
+                viewport->navHUD.drawMapPanel(canvas,r,nav,viewport), storeTheme);
             if(wallpaperVisible){
                 // The OEM status row uses the wallpaper's own brightness.
                 canvas.save();

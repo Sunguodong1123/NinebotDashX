@@ -23,6 +23,7 @@ import kotlin.math.roundToInt
 internal class SyncedDashboardThemes {
     private val power = PowerFXState()
     private val reactive = ReactiveThemeState()
+    private val storeThemes = StoreThemeRenderer()
     private var drawingSurface: AndroidDashCanvas? = null
 
     fun draw(
@@ -39,7 +40,8 @@ internal class SyncedDashboardThemes {
         hasNOSWallpaper: Boolean,
         adaptiveText: AdaptiveTextContrast?,
         wallpaper: Runnable,
-        navigation: Consumer<DashRect>
+        navigation: Consumer<DashRect>,
+        storeTheme: ThemeStore.Theme?
     ) {
         val currentBattery = ride.battery.takeIf { it.isFinite() }?.roundToInt()
         val heading = ride.heading.takeIf { ride.gpsTime >= 0 && it.isFinite() }
@@ -109,7 +111,11 @@ internal class SyncedDashboardThemes {
         }
         val restoreTo = canvas.save()
         try {
-            GeneratedDashboardThemeRegistry.draw(theme, themedCanvas, power, reactive, frame)
+            if (storeTheme != null) {
+                storeThemes.draw(theme, storeTheme, themedCanvas, canvas, surface, frame, power, reactive)
+            } else {
+                GeneratedDashboardThemeRegistry.draw(theme, themedCanvas, power, reactive, frame)
+            }
         } finally {
             canvas.restoreToCount(restoreTo)
         }

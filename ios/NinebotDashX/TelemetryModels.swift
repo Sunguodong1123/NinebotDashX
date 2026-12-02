@@ -362,7 +362,6 @@ struct DashboardSpeedSelector {
     private var previousFix: TimeInterval?
     private var aboveSince: TimeInterval?
     private var belowSince: TimeInterval?
-    private var stopped = true
     private var lastBrakeEvent: TimeInterval?
     private var brakePriority: (onset: TimeInterval, confirmed: Bool)?
     private static let brakeReadWindow: TimeInterval = 1.5
@@ -387,12 +386,11 @@ struct DashboardSpeedSelector {
                          wheelRequestAt: TimeInterval? = nil, now: TimeInterval = 0) -> (Double, DashboardSpeedSource) {
         guard let bluetooth else {
             resetGPSPreference()
-            stopped = true
             if brakePriority?.confirmed == true { brakePriority = nil }
             return gps == nil ? (0, .waiting) : (compensatedGPSSpeed ?? phoneSpeed, .gps)
         }
-        if stopped { stopped = bluetooth < 2.2 } else { stopped = bluetooth <= 1.5 }
-        let wheel = stopped ? 0 : bluetooth
+        // Wheel telemetry remains useful below the phone GPS/IMU's stationary threshold.
+        let wheel = bluetooth < 0.5 ? 0 : bluetooth
 
         if var priority = brakePriority {
             // The high-speed wheel field may be capped. Use it here once it confirms low speed.

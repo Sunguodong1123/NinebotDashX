@@ -67,9 +67,22 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showBMS) { BMSSettingsView().environmentObject(controller) }
             .sheet(isPresented: $showThemes) {
-                DashboardThemeGallery(selected: controller.theme) { theme in
-                    if controller.theme != theme { controller.theme = theme }
-                    showThemes = false
+                NavigationStack {
+                    DashboardThemeGallery(
+                        selected: controller.downloadedThemeID == nil ? controller.theme : nil,
+                        select: { theme in
+                            controller.selectBuiltInTheme(theme)
+                            showThemes = false
+                        },
+                        store: controller.themeStore, selectedDownload: controller.downloadedThemeID,
+                        selectDownload: { id in
+                            controller.selectDownloadedTheme(id)
+                            showThemes = false
+                        },
+                        didInstall: controller.downloadedThemeDidUpdate,
+                        didDelete: controller.downloadedThemeDidDelete
+                    )
+                    .toolbar(.hidden, for: .navigationBar)
                 }
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
@@ -83,7 +96,7 @@ struct ContentView: View {
                 showThemes = true
             } label: {
                 HStack(spacing: 7) {
-                    Text(controller.theme.title).font(.headline)
+                    Text(controller.selectedThemeTitle).font(.headline)
                     Image(systemName: "chevron.down")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(homeCyan)
@@ -93,7 +106,7 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("仪表主题")
-            .accessibilityValue(controller.theme.title)
+            .accessibilityValue(controller.selectedThemeTitle)
             WallpaperControl()
         }
         .homeTile(verticalPadding: 4)
@@ -295,8 +308,13 @@ private struct DashboardThemeGallery: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("dashboard.favoriteThemes") private var favoriteIDs = ""
     @ViewState private var query = ""
-    let selected: DashboardTheme
+    let selected: DashboardTheme?
     let select: (DashboardTheme) -> Void
+    let store: DownloadedThemeStore
+    let selectedDownload: String?
+    let selectDownload: (String) -> Void
+    let didInstall: (String) -> Void
+    let didDelete: (String) -> Void
 
     private var favorites: Set<String> {
         Set(favoriteIDs.split(separator: ",").map(String.init))
@@ -316,6 +334,15 @@ private struct DashboardThemeGallery: View {
             HStack {
                 Text("仪表主题").font(.headline)
                 Spacer()
+                NavigationLink {
+                    DownloadedThemeStoreView(store: store, selectedID: selectedDownload,
+                                             select: selectDownload, didInstall: didInstall, didDelete: didDelete)
+                        .toolbar(.visible, for: .navigationBar)
+                } label: {
+                    Label("主题商店", systemImage: "square.and.arrow.down")
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(homeCyan)
                 Button("完成") { dismiss() }
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(homeCyan)
@@ -366,7 +393,7 @@ private struct DashboardThemeGallery: View {
                     .padding(.bottom, 16)
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .onAppear { proxy.scrollTo(selected.id, anchor: .center) }
+                .onAppear { if let selected { proxy.scrollTo(selected.id, anchor: .center) } }
                 .onChange(of: query) { _ in
                     if let first = visibleThemes.first { proxy.scrollTo(first.id, anchor: .top) }
                 }

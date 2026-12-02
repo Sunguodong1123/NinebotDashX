@@ -37,7 +37,7 @@ final class DashboardRenderer: @unchecked Sendable {
     func render(snapshot: TelemetrySnapshot, theme: DashboardTheme, into pixelBuffer: CVPixelBuffer,
                 wallpaper: UIImage? = nil, style: ThemeStyle = ThemeStyle(), guidance: GuidanceFrame? = nil,
                 showsNavigation: Bool = true, capturePreview: ((UIImage?) -> Void)? = nil,
-                captureStatusLuminance: ((Int) -> Void)? = nil) -> Bool {
+                captureStatusLuminance: ((Int) -> Void)? = nil, downloaded: DownloadedThemeStore.Installed? = nil) -> Bool {
         guard CVPixelBufferLockBaseAddress(pixelBuffer, []) == kCVReturnSuccess else { return false }
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
         guard let base = CVPixelBufferGetBaseAddress(pixelBuffer) else { return false }
@@ -55,7 +55,7 @@ final class DashboardRenderer: @unchecked Sendable {
         let canvas = DashCanvas(ctx: ctx, size: CGSize(width: Self.width, height: Self.height), wallpaper: wallpaper)
         canvas.guidance = guidance
         canvas.themeStyle = style
-        theme.draw(on: canvas, snapshot: snapshot, showsNavigation: showsNavigation, reference: referenceThemes)
+        draw(theme, downloaded: downloaded, on: canvas, snapshot: snapshot, showsNavigation: showsNavigation)
         capturePreview?(image(from: pixelBuffer, base: base))
         captureStatusLuminance?(statusLuminance(base: base, bytesPerRow: bytesPerRow))
         return true
@@ -100,7 +100,7 @@ final class DashboardRenderer: @unchecked Sendable {
     /// Preview image for the phone UI (rendered independently at lower cadence).
     func renderPreviewImage(snapshot: TelemetrySnapshot, theme: DashboardTheme, wallpaper: UIImage? = nil,
                             style: ThemeStyle = ThemeStyle(), guidance: GuidanceFrame? = nil,
-                            showsNavigation: Bool = true) -> UIImage? {
+                            showsNavigation: Bool = true, downloaded: DownloadedThemeStore.Installed? = nil) -> UIImage? {
         let size = CGSize(width: Self.width, height: Self.height)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -110,8 +110,19 @@ final class DashboardRenderer: @unchecked Sendable {
             let canvas = DashCanvas(ctx: ctx.cgContext, size: size, wallpaper: wallpaper)
             canvas.guidance = guidance
             canvas.themeStyle = style
-            theme.draw(on: canvas, snapshot: snapshot, showsNavigation: showsNavigation, reference: referenceThemes)
+            draw(theme, downloaded: downloaded, on: canvas, snapshot: snapshot, showsNavigation: showsNavigation)
         }
         return image
+    }
+
+    private func draw(_ theme: DashboardTheme, downloaded: DownloadedThemeStore.Installed?, on canvas: DashCanvas,
+                      snapshot: TelemetrySnapshot, showsNavigation: Bool) {
+        let nativeTheme = downloaded?.nativeTheme
+        if let downloaded, nativeTheme == nil {
+            downloaded.bundle.draw(on: canvas, snapshot: snapshot, showsNavigation: showsNavigation)
+        } else {
+            theme.draw(on: canvas, snapshot: snapshot, showsNavigation: showsNavigation,
+                       reference: referenceThemes, nativeStore: nativeTheme)
+        }
     }
 }

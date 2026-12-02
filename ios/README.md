@@ -115,7 +115,7 @@ swiftc NinebotDashX/{NinebotH264Encoder,NinebotProtocol,Localization}.swift Test
 
 本仓库不包含签名证书，构建产物为**未签名 IPA**，用 TrollStore / Sideloadly / AltStore / 爱思助手 签名安装（iOS 16+）。
 
-覆盖安装时请保留旧版，并沿用旧版签名后的完整 Bundle ID 和相同 App ID 前缀。易签用户可沿用上一版的证书和描述文件，签名后核对完整 Bundle ID，再安装新版。
+从构建 87 起，公开 IPA 使用独立 Bundle ID `com.huajiaoshu520.ninebotdashx`。由旧标识安装的版本仍保留在设备上，原设置留在旧 App，新 App 需重新配置。以后覆盖升级新 App 时，请沿用其签名后的完整 Bundle ID 和相同 App ID 前缀。
 
 ### 方式 A：GitHub Actions（推荐，无需 Mac）
 

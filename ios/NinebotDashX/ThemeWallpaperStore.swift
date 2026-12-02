@@ -8,9 +8,20 @@ enum ThemeWallpaperSlot: Hashable {
 }
 
 struct ThemeWallpaperTarget: Identifiable, Hashable {
-    let theme: DashboardTheme
+    enum Theme: Hashable {
+        case builtIn(DashboardTheme)
+        case downloaded(String)
+    }
+
+    let theme: Theme
     let slot: ThemeWallpaperSlot
     var id: Self { self }
+    var fileStem: String {
+        switch theme {
+        case .builtIn(let theme): return theme.rawValue
+        case .downloaded(let id): return "downloaded-" + id
+        }
+    }
 }
 
 enum WallpaperError: LocalizedError {
@@ -99,7 +110,7 @@ final class ThemeWallpaperStore {
         let motion: URL?
     }
     private struct Playback {
-        let theme: DashboardTheme
+        let target: ThemeWallpaperTarget
         let onset: TimeInterval?
         let player: MotionWallpaperPlayer
     }
@@ -115,10 +126,10 @@ final class ThemeWallpaperStore {
         slot == .nos ? directory.appendingPathComponent("NOS", isDirectory: true) : directory
     }
     private func package(_ target: ThemeWallpaperTarget) -> URL {
-        folder(for: target.slot).appendingPathComponent(target.theme.rawValue + ".wall", isDirectory: true)
+        folder(for: target.slot).appendingPathComponent(target.fileStem + ".wall", isDirectory: true)
     }
     private func legacy(_ target: ThemeWallpaperTarget) -> URL {
-        folder(for: target.slot).appendingPathComponent(target.theme.rawValue + ".jpg")
+        folder(for: target.slot).appendingPathComponent(target.fileStem + ".jpg")
     }
     private func entry(for target: ThemeWallpaperTarget) -> Entry? {
         if loaded.insert(target).inserted {
@@ -136,7 +147,7 @@ final class ThemeWallpaperStore {
     func image(for target: ThemeWallpaperTarget) -> UIImage? { entry(for: target)?.poster }
     func isAnimated(_ target: ThemeWallpaperTarget) -> Bool { entry(for: target)?.motion != nil }
 
-    func frame(for theme: DashboardTheme, at uptime: TimeInterval,
+    func frame(for theme: ThemeWallpaperTarget.Theme, at uptime: TimeInterval,
                nosReleaseStartedAt: TimeInterval? = nil) -> UIImage? {
         if let onset = nosReleaseStartedAt, onset <= uptime,
            let image = frame(for: ThemeWallpaperTarget(theme: theme, slot: .nos), at: uptime, onset: onset) {
@@ -153,11 +164,11 @@ final class ThemeWallpaperStore {
             playback[target.slot] = nil
             return entry?.poster
         }
-        if let active = playback[target.slot], active.theme == target.theme, active.onset == onset {
+        if let active = playback[target.slot], active.target == target, active.onset == onset {
             return active.player.image(at: uptime)
         }
         let player = MotionWallpaperPlayer(url: url, poster: entry.poster, started: onset ?? uptime)
-        playback[target.slot] = Playback(theme: target.theme, onset: onset, player: player)
+        playback[target.slot] = Playback(target: target, onset: onset, player: player)
         return player.image(at: uptime)
     }
 
@@ -182,7 +193,7 @@ final class ThemeWallpaperStore {
     private func invalidate(_ target: ThemeWallpaperTarget) {
         entries.removeValue(forKey: target)
         loaded.remove(target)
-        if playback[target.slot]?.theme == target.theme { playback[target.slot] = nil }
+        if playback[target.slot]?.target == target { playback[target.slot] = nil }
     }
 }
 

@@ -40,8 +40,61 @@ final class DashboardController: ObservableObject {
     @Published private(set) var uiSpeedSource = DashboardSpeedSource.waiting
     @Published private(set) var uiConnected = false
     private var lastStockUI: TimeInterval = 0
-    @Published var theme: DashboardTheme = .sport {
+    @Published private(set) var theme: DashboardTheme = .sport {
         didSet { UserDefaults.standard.set(theme.rawValue, forKey: "dashboard.theme") }
+    }
+    let themeStore = DownloadedThemeStore()
+    @Published private(set) var downloadedThemeID: String? {
+        didSet { UserDefaults.standard.set(downloadedThemeID, forKey: "dashboard.downloadedTheme") }
+    }
+    private var selectedDownloadedTheme: DownloadedThemeStore.Installed? {
+        downloadedThemeID.flatMap { themeStore.installed[$0] }
+    }
+    var selectedThemeTitle: String { selectedDownloadedTheme?.bundle.title ?? theme.title }
+    private var selectedWallpaperTheme: ThemeWallpaperTarget.Theme {
+        selectedDownloadedTheme.map { .downloaded($0.id) } ?? .builtIn(theme)
+    }
+    private var displaysCruiseMap: Bool { selectedDownloadedTheme?.hasNavigation ?? (theme == .navHUD) }
+
+    func selectBuiltInTheme(_ theme: DashboardTheme) {
+        downloadedThemeID = nil
+        self.theme = theme
+        didSelectTheme()
+    }
+
+    func selectDownloadedTheme(_ id: String) {
+        guard themeStore.installed[id] != nil else { return }
+        downloadedThemeID = id
+        didSelectTheme()
+    }
+
+    func downloadedThemeDidUpdate(_ id: String) {
+        if downloadedThemeID == id {
+            objectWillChange.send()
+            didSelectTheme()
+        }
+    }
+
+    func downloadedThemeDidDelete(_ id: String) {
+        guard downloadedThemeID == id else { return }
+        downloadedThemeID = nil
+        didSelectTheme()
+    }
+
+    private func didSelectTheme() {
+        rideNavigation.ridingCruiseMapVisible = rideNavigation.enabled && displaysCruiseMap && !demoMode
+        renderPreviewNow()
+    }
+
+    func wallpaperTarget(for slot: ThemeWallpaperSlot) -> ThemeWallpaperTarget {
+        ThemeWallpaperTarget(theme: selectedWallpaperTheme, slot: slot)
+    }
+
+    private func wallpaperThemeTitle(_ target: ThemeWallpaperTarget) -> String {
+        switch target.theme {
+        case .builtIn(let theme): return theme.title
+        case .downloaded(let id): return themeStore.installed[id]?.bundle.title ?? id
+        }
     }
     @Published var dialLimit = SpeedometerScale.defaultMaximum {
         didSet { UserDefaults.standard.set(dialLimit, forKey: "dashboard.dialLimit") }
@@ -115,10 +168,11 @@ final class DashboardController: ObservableObject {
         renderPreviewNow()
     }
     private var resourceGIF: URL? {
-        styles[theme.rawValue]?.wallpaperGIF.map { resourceStore.directory.appendingPathComponent($0 + ".gif") }
+        guard selectedDownloadedTheme == nil else { return nil }
+        return styles[theme.rawValue]?.wallpaperGIF.map { resourceStore.directory.appendingPathComponent($0 + ".gif") }
     }
     private func wallpaperFrame(at uptime: TimeInterval, nosReleaseStartedAt: TimeInterval?) -> UIImage? {
-        wallpapers.frame(for: theme, at: uptime, nosReleaseStartedAt: nosReleaseStartedAt)
+        wallpapers.frame(for: selectedWallpaperTheme, at: uptime, nosReleaseStartedAt: nosReleaseStartedAt)
             ?? downloadedWallpaper.frame(resourceGIF, at: uptime)
     }
     @Published private(set) var pendingWallpapers: [ThemeWallpaperTarget: UUID] = [:]
@@ -181,6 +235,9 @@ final class DashboardController: ObservableObject {
         } else {
             theme = DashboardTheme(rawValue: savedTheme ?? "") ?? .firefly
         }
+        if let savedDownload = UserDefaults.standard.string(forKey: "dashboard.downloadedTheme") {
+            downloadedThemeID = themeStore.installed[savedDownload] == nil ? nil : savedDownload
+        }
         dashboardIP = UserDefaults.standard.string(forKey: "dashboard.ip") ?? "192.168.1.1"
         antBMSEnabled = UserDefaults.standard.bool(forKey: "antBMSEnabled")
         xiaohaEnabled = UserDefaults.standard.bool(forKey: "xiaohaEnabled")
@@ -227,7 +284,7 @@ final class DashboardController: ObservableObject {
         fusion.onHeading = { [weak self] degrees in self?.rideNavigation.updateCompass(degrees) }
         fusion.onLocation = { [weak self] fix in
             guard let self else { return }
-            self.rideNavigation.ridingCruiseMapVisible = self.rideNavigation.enabled && self.theme == .navHUD && !self.demoMode
+            self.rideNavigation.ridingCruiseMapVisible = self.rideNavigation.enabled && self.displaysCruiseMap && !self.demoMode
             self.rideNavigation.locate(fix)
         }
         rideNavigation.onActive = { [weak self] _ in self?.renderPreviewNow() }
@@ -698,10 +755,10 @@ final class DashboardController: ObservableObject {
         watchVehicleNavigation()
 
         let foreground = UIApplication.shared.applicationState != .background
-        let animatedPreview = theme.isContinuousDynamic || s.isSimulated || s.stockVehicle.nosReleaseStartedAt != nil || s.speedKph > 0.5
+        let animatedPreview = (selectedDownloadedTheme?.isAnimated ?? theme.isContinuousDynamic) || s.isSimulated || s.stockVehicle.nosReleaseStartedAt != nil || s.speedKph > 0.5
             || abs(s.vehiclePowerWatts ?? 0) > 15
         let previewInterval = (animatedPreview || localCarPlayActive || animatingDial) ? 0.061 : 0.19
-        let normalWallpaper = ThemeWallpaperTarget(theme: theme, slot: .normal)
+        let normalWallpaper = wallpaperTarget(for: .normal)
         let wantsPreview = foreground && previewOnScreen && !previewCovered &&
             (wallpapers.isAnimated(normalWallpaper) || resourceGIF != nil || uptime - lastPreviewAt >= previewInterval)
         let sendVideo = streaming && !waitingForPower && (streamer.state == .streaming || streamer.state == .waitingReply)
@@ -746,15 +803,15 @@ final class DashboardController: ObservableObject {
         var frame = snapshot
         frame.powerPercentReference = powerPercentReference
         frame.powerPercentEnabled = powerPercentEnabled
-        let theme = self.theme
+        let theme = self.theme, downloaded = selectedDownloadedTheme
         let nosStart = frame.stockVehicle.nosReleaseStartedAt
         if let phase = NOSGlowPulse.phase(at: uptime, since: nosStart),
-           wallpapers.image(for: ThemeWallpaperTarget(theme: theme, slot: .nos)) == nil {
+           wallpapers.image(for: wallpaperTarget(for: .nos)) == nil {
             frame.centerNOSPhase = phase
         }
         let s = frame, session = udpSession, epoch = previewEpoch
         let wallpaper = wallpaperFrame(at: uptime, nosReleaseStartedAt: nosStart)
-        let style = styles[theme.rawValue] ?? ThemeStyle()
+        let style = (downloaded == nil ? styles[theme.rawValue] : nil) ?? ThemeStyle()
         let showsTireExample = wantsPreview && !video && canShowPreviewTireExample
         let showsNavigation = rideNavigation.enabled
         var guidance = showsNavigation && !rideNavigation.car
@@ -772,7 +829,7 @@ final class DashboardController: ObservableObject {
             } else {
                 guidance = rideNavigation.carFrame(liveVideo: false, image: nil)
             }
-        } else if theme == .navHUD && showsNavigation && rideNavigation.destination == nil && s.isSimulated {
+        } else if displaysCruiseMap && showsNavigation && rideNavigation.destination == nil && s.isSimulated {
             guidance = .preview(mode: rideNavigation.mapMode, elapsed: s.tripDurationSec)
         }
         guidance.headingUp = rideNavigation.headingUp
@@ -789,13 +846,13 @@ final class DashboardController: ObservableObject {
                 if video, let next = renderer.makePixelBuffer(),
                    renderer.render(snapshot: s, theme: theme, into: next, wallpaper: wallpaper, style: style,
                                    guidance: guidance, showsNavigation: showsNavigation, capturePreview: capture,
-                                   captureStatusLuminance: sample) {
+                                   captureStatusLuminance: sample, downloaded: downloaded) {
                     buffer = next
                 } else if wantsPreview {
                     var previewSnapshot = s
                     if showsTireExample { previewSnapshot.stockVehicle.tires = .example }
                     image = renderer.renderPreviewImage(snapshot: previewSnapshot, theme: theme, wallpaper: wallpaper, style: style,
-                                                        guidance: guidance, showsNavigation: showsNavigation)
+                                                        guidance: guidance, showsNavigation: showsNavigation, downloaded: downloaded)
                 }
                 let completed = (buffer, image, statusLuminance)
                 DispatchQueue.main.async { [weak self] in
@@ -831,9 +888,9 @@ final class DashboardController: ObservableObject {
                 self.pendingWallpapers[target] = nil
                 do {
                     try self.wallpapers.save(result.get(), for: target)
-                    if self.theme == target.theme { self.renderPreviewNow() }
+                    if self.selectedWallpaperTheme == target.theme { self.renderPreviewNow() }
                 } catch {
-                    self.wallpaperError = "\(target.theme.title) · \(error.localizedDescription)"
+                    self.wallpaperError = "\(self.wallpaperThemeTitle(target)) · \(error.localizedDescription)"
                 }
             }
         }
@@ -843,9 +900,9 @@ final class DashboardController: ObservableObject {
         pendingWallpapers[target] = nil
         do {
             try wallpapers.reset(target)
-            if theme == target.theme { renderPreviewNow() }
+            if selectedWallpaperTheme == target.theme { renderPreviewNow() }
         } catch {
-            wallpaperError = "\(target.theme.title) · \(error.localizedDescription)"
+            wallpaperError = "\(wallpaperThemeTitle(target)) · \(error.localizedDescription)"
         }
     }
 

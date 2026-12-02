@@ -33,19 +33,19 @@ final class NavigationHUD {
     private void fill(Canvas c,Path shape,int color){p.setColor(color);p.setStyle(Paint.Style.FILL);c.drawPath(shape,p);}
     void drawMapPanel(Canvas c,Ride r,RideNavigation nav,DashRect viewport){
         if(!nav.enabled() || viewport.getWidth()<=0 || viewport.getHeight()<=0)return;
-        if(nav.car()){
-            drawCarMap(c,nav,r);
-            return;
-        }
         float scale=(float)Math.min(viewport.getWidth()/MAP_WIDTH,viewport.getHeight()/MAP_HEIGHT);
         c.save();
         c.clipRect((float)viewport.getMinX(),(float)viewport.getMinY(),(float)viewport.getMaxX(),(float)viewport.getMaxY());
         c.translate((float)viewport.getMidX(),(float)viewport.getMidY());
         c.scale(scale,scale);
         c.translate(-mapRect.exactCenterX(),-mapRect.exactCenterY());
-        RideNavigation.Frame frame=nav.frame;
-        if(r.demo&&!frame.active)frame=RideNavigation.demo();
-        drawMap(c,frame,r,nav);
+        if (nav.car()) {
+            drawCarMap(c, nav, r);
+        } else {
+            RideNavigation.Frame frame = nav.frame;
+            if (r.demo && !frame.active) frame = RideNavigation.demo();
+            drawMap(c, frame, r, nav);
+        }
         c.restore();
     }
     static final int MAP_WIDTH=218, MAP_HEIGHT=216;

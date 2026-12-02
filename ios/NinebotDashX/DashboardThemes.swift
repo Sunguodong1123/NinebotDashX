@@ -27,16 +27,17 @@ enum DashboardTheme: String, CaseIterable, Identifiable {
     static let fireflyNavigationViewport = CGRect(x: 346, y: 49, width: 214, height: 212)
 
     func draw(on canvas: DashCanvas, snapshot: TelemetrySnapshot,
-              showsNavigation: Bool, reference: NinebotThemeRenderer) {
+              showsNavigation: Bool, reference: NinebotThemeRenderer, nativeStore: NativeStoreTheme? = nil) {
         let panel = RidePanel(c: canvas, s: snapshot)
         let guidance = canvas.guidance ?? GuidanceFrame()
-        let mountsNavigation = showsNavigation && (self == .navHUD || guidance.car || guidance.active)
+        let mountsNavigation = showsNavigation && (nativeStore != nil || self == .navHUD || guidance.car || guidance.active)
         defer {
             if let phase = snapshot.centerNOSPhase {
-                canvas.drawNOSCenterWaveUnderVehicleOverlays(screen: .fiveInch, phase: phase, light: self == .daylight)
+                canvas.drawNOSCenterWaveUnderVehicleOverlays(screen: .fiveInch, phase: phase,
+                                                             light: nativeStore == nil && self == .daylight)
             }
         }
-        if self == .firefly {
+        if nativeStore == nil && self == .firefly {
             panel.firefly(showsNavigation: mountsNavigation)
             if mountsNavigation {
                 panel.drawNavigationMap(guidance, in: Self.fireflyNavigationViewport)
@@ -47,9 +48,10 @@ enum DashboardTheme: String, CaseIterable, Identifiable {
             return
         }
 
-        reference.draw(self, on: canvas, snapshot: snapshot, showsNavigation: mountsNavigation) { viewport in
+        reference.draw(self, on: canvas, snapshot: snapshot, showsNavigation: mountsNavigation,
+                       nativeStore: nativeStore) { viewport in
             guard mountsNavigation else { return }
-            let useFighterCarViewport = self == .navHUD && guidance.car
+            let useFighterCarViewport = nativeStore == nil && self == .navHUD && guidance.car
             panel.drawNavigationMap(guidance, in: useFighterCarViewport ? GuidanceFrame.mapRect : viewport)
         }
     }
@@ -118,7 +120,7 @@ struct RidePanel {
         return text.number+" "+text.unit
     }
 
-    fileprivate func drawTireReadings(in frame: CGRect, light: Bool) {
+    func drawTireReadings(in frame: CGRect, light: Bool) {
         let tires = s.stockVehicle.tires
         let numberInk = light ? rgb(0x101521) : rgb(0xf3f8ff)
         let unitInk = light ? rgb(0x303e55) : rgb(0xc6d4e7)
@@ -132,24 +134,27 @@ struct RidePanel {
         }
         let wheels = [("F", tires.frontPressureBar, tires.frontTemperatureC),
                       ("R", tires.rearPressureBar, tires.rearTemperatureC)]
-        let halfWidth = frame.width / 2
-        let groupWidth: CGFloat = 82
-        let pressureY = frame.midY - 16
-        let temperatureY = frame.midY + 2
+        let scale = min(frame.width / 184, frame.height / 39)
+        let halfWidth = 92 * scale
+        let groupWidth = 82 * scale
+        let pressureY = frame.midY - 16 * scale
+        let temperatureY = frame.midY + 2 * scale
         for (index, (label, pressure, temperature)) in wheels.enumerated() {
-            let x = frame.minX + CGFloat(index) * halfWidth + (halfWidth - groupWidth) / 2
+            let x = frame.midX + CGFloat(index - 1) * halfWidth + (halfWidth - groupWidth) / 2
             let pressureText = pressure.map { String(format: "%.1f", $0) } ?? "—"
             let temperatureText = temperature.map { String(format: "%.0f", $0) } ?? "—"
             let level = StockTires.alertLevel(pressureBar: pressure, temperatureC: temperature)
             let temperatureLevel = StockTires.alertLevel(pressureBar: nil, temperatureC: temperature)
             let alertInk = tireAlertInk(level, normal: numberInk, light: light)
             let temperatureInk = tireAlertInk(temperatureLevel, normal: numberInk, light: light)
-            type(label, x, frame.midY - 8, 16, 16, numberInk, .center, weight: .black)
-            if level > 0 { dot(x + 8, frame.midY + 13, 2.5, alertInk) }
-            type(pressureText, x + 18, pressureY, 38, 16, pressure == nil ? numberInk : alertInk, .right, weight: .black)
-            type("bar", x + 59, pressureY + 6, 23, 10, unitInk)
-            type(temperatureText, x + 18, temperatureY, 38, 14, temperatureInk, .right, weight: .heavy)
-            type("°C", x + 59, temperatureY + 4, 23, 10, unitInk)
+            type(label, x, frame.midY - 8 * scale, 16 * scale, 16 * scale, numberInk, .center, weight: .black)
+            if level > 0 { dot(x + 8 * scale, frame.midY + 13 * scale, 2.5 * scale, alertInk) }
+            type(pressureText, x + 18 * scale, pressureY, 38 * scale, 16 * scale,
+                 pressure == nil ? numberInk : alertInk, .right, weight: .black)
+            type("bar", x + 59 * scale, pressureY + 6 * scale, 23 * scale, 10 * scale, unitInk)
+            type(temperatureText, x + 18 * scale, temperatureY, 38 * scale, 14 * scale,
+                 temperatureInk, .right, weight: .heavy)
+            type("°C", x + 59 * scale, temperatureY + 4 * scale, 23 * scale, 10 * scale, unitInk)
         }
     }
 

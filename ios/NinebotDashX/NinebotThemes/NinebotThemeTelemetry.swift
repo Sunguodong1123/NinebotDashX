@@ -51,7 +51,7 @@ struct NinebotThemeTelemetry: Equatable {
     var batteryIsEstimated: Bool { batterySourceKind == .voltageEstimated }
     var minimumReactiveSpeedScale: Double { 40 }
 
-    init(_ snapshot: TelemetrySnapshot, mapAccuracy: Double?, theme: DashboardTheme, showsNavigation: Bool = false) {
+    init(_ snapshot: TelemetrySnapshot, mapAccuracy: Double?, theme: DashboardTheme?, showsNavigation: Bool = false) {
         speedKmh = snapshot.speedKph.isFinite ? max(0, snapshot.speedKph) : 0
         maxSpeedKmh = snapshot.maxSpeedKph.isFinite ? max(speedKmh, snapshot.maxSpeedKph) : speedKmh
         avgSpeedKmh = snapshot.avgSpeedKph.isFinite ? max(0, snapshot.avgSpeedKph) : 0
