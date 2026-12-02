@@ -16,7 +16,7 @@ from urllib.parse import quote
 from .dash_theme_source import UpstreamTheme, discover_themes, verify_license
 from .export_dash_vector_theme import export_theme
 from .theme_store import (
-    MAX_VECTOR_BYTES, SOURCE_ROOT, STORE_DIRECTORIES, encode, generate, read_json, validate_bundle,
+    MAX_VECTOR_BYTES, SOURCE_ROOT, STORE_DIRECTORIES, encode, generate, read_json, same_bytes, validate_bundle,
     write_atomically,
 )
 
@@ -61,10 +61,11 @@ def pinned_revision(upstream: Path, tag: str) -> str:
     return revision
 
 
-def portable_layout(upstream: Path, theme: UpstreamTheme, platform: str) -> Path | None:
+def portable_layout(upstream: Path, theme: UpstreamTheme, platform: str, *, vector=False) -> Path | None:
     swift = upstream / theme.relative_path
     # A platform-specific layout takes precedence over a compatible portable layout.
-    for suffix in (f".{platform}.dashx.json", ".dashx.json"):
+    extension = "dashx-v2.json" if vector else "dashx.json"
+    for suffix in (f".{platform}.{extension}", f".{extension}"):
         layout = swift.with_suffix(suffix)
         if layout.exists() or layout.is_symlink():
             return layout
@@ -123,6 +124,25 @@ def convert(layout: Path, theme: UpstreamTheme, revision: str, modified: str) ->
     }, str(layout))
 
 
+def convert_vector(layout: Path, theme: UpstreamTheme, revision: str, modified: str) -> dict:
+    raw = read_json(layout, maximum=MAX_VECTOR_BYTES)
+    if not isinstance(raw, dict) or type(raw.get("schema")) is not int or raw["schema"] != 2:
+        raise ValueError("vector layout must declare schema 2")
+    bundle = validate_bundle({
+        "schema": 2, "id": theme.id, "title": theme.name, "subtitle": theme.subtitle,
+        "attribution": {"author": theme.author, "authorUrl": theme.author_url,
+                        "sourceUrl": f"{UPSTREAM_URL}/blob/{revision}/{quote(theme.relative_path, safe='/')}",
+                        "modified": modified},
+        **{field: raw.get(field) for field in ("paths", "background", "layers", "navigation")},
+    }, str(layout))
+    ops = {op[0] for op in bundle["layers"]}
+    values = {op[1] for op in bundle["layers"] if op[0] == "value"}
+    if not ({"power", "tires"} <= ops and {"nosTrack", "nosArc"} & ops
+            and {"duration", "distance"} <= values and bundle["navigation"]):
+        raise ValueError("vector layout needs live power, tires, NOS, duration, distance and navigation")
+    return bundle
+
+
 def sync(upstream: Path, tag: str, stores: list[tuple[str, Path, Path]], approved: Path,
          modified: str) -> dict:
     revision = pinned_revision(upstream, tag)
@@ -148,15 +168,21 @@ def sync(upstream: Path, tag: str, stores: list[tuple[str, Path, Path]], approve
             if target.exists() or target.is_symlink():
                 report["existing"].append(status)
                 continue
-            if vector is not None:
+            platform_vector = vector
+            vector_layout = portable_layout(upstream, theme, platform, vector=True)
+            if vector_layout is not None:
+                try:
+                    platform_vector = convert_vector(vector_layout, theme, revision, modified)
+                except (OSError, ValueError, RecursionError) as error:
+                    report["needs_adaptation"].append({**status, "reason": str(error)})
+                    continue
+            if platform_vector is not None:
                 target = sources / "vector" / f"{theme.id}.json"
-                bundle = validate_bundle(vector, theme.relative_path)
+                bundle = validate_bundle(platform_vector, theme.relative_path)
                 content = encode(bundle, str(target), maximum=MAX_VECTOR_BYTES)
                 existed = target.exists()
-                if target.is_symlink():
-                    raise ValueError(f"unexpected symlink at {target}")
                 record = {**status, "schema": 2}
-                if existed and target.read_bytes() == content:
+                if same_bytes(target, content):
                     report["existing"].append(record)
                 else:
                     pending.append((target, content))

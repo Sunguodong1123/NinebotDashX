@@ -27,17 +27,18 @@ enum DashboardTheme: String, CaseIterable, Identifiable {
     static let fireflyNavigationViewport = CGRect(x: 346, y: 49, width: 214, height: 212)
 
     func draw(on canvas: DashCanvas, snapshot: TelemetrySnapshot,
-              showsNavigation: Bool, reference: NinebotThemeRenderer, nativeStore: NativeStoreTheme? = nil) {
+              showsNavigation: Bool, reference: NinebotThemeRenderer, storeDrawing: StoreThemeDrawing? = nil) {
         let panel = RidePanel(c: canvas, s: snapshot)
         let guidance = canvas.guidance ?? GuidanceFrame()
-        let mountsNavigation = showsNavigation && (nativeStore != nil || self == .navHUD || guidance.car || guidance.active)
+        let allowsNavigation = storeDrawing?.hasNavigation ?? (self == .navHUD || guidance.car || guidance.active)
+        let mountsNavigation = showsNavigation && allowsNavigation
         defer {
             if let phase = snapshot.centerNOSPhase {
                 canvas.drawNOSCenterWaveUnderVehicleOverlays(screen: .fiveInch, phase: phase,
-                                                             light: nativeStore == nil && self == .daylight)
+                                                             light: storeDrawing == nil && self == .daylight)
             }
         }
-        if nativeStore == nil && self == .firefly {
+        if storeDrawing == nil && self == .firefly {
             panel.firefly(showsNavigation: mountsNavigation)
             if mountsNavigation {
                 panel.drawNavigationMap(guidance, in: Self.fireflyNavigationViewport)
@@ -49,9 +50,9 @@ enum DashboardTheme: String, CaseIterable, Identifiable {
         }
 
         reference.draw(self, on: canvas, snapshot: snapshot, showsNavigation: mountsNavigation,
-                       nativeStore: nativeStore) { viewport in
+                       storeDrawing: storeDrawing) { viewport in
             guard mountsNavigation else { return }
-            let useFighterCarViewport = nativeStore == nil && self == .navHUD && guidance.car
+            let useFighterCarViewport = storeDrawing == nil && self == .navHUD && guidance.car
             panel.drawNavigationMap(guidance, in: useFighterCarViewport ? GuidanceFrame.mapRect : viewport)
         }
     }

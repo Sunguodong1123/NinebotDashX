@@ -111,6 +111,9 @@ class ThemeStoreTests(unittest.TestCase):
         for pack in invalid:
             with self.assertRaises(ValueError):
                 store.validate_bundle(pack, "fixture")
+        repeated = {**valid, "paths": [[["M", 0, 0]] + [["L", 3, 4]] * 15_000]}
+        with self.assertRaisesRegex(ValueError, "per frame"):
+            store.validate_bundle(repeated, "fixture")
 
     def test_canonical_objects_belong_to_separate_platform_catalogs(self):
         source_bundle = bundle()

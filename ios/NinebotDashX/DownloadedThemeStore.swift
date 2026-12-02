@@ -8,6 +8,12 @@ struct DownloadedThemeEntry: Decodable, Identifiable {
     let subtitle: String
     let platforms: [String]
     let sha256: String
+    let schema: Int?
+    var catalogVersion = 1
+
+    var objectSchema: Int { schema ?? 1 }
+
+    private enum CodingKeys: String, CodingKey { case id, title, subtitle, platforms, sha256, schema }
 }
 
 struct DownloadedTheme: Decodable, Sendable {
@@ -116,23 +122,49 @@ struct DownloadedTheme: Decodable, Sendable {
     let id: String
     let title: String
     let subtitle: String
-    private let background: String
+    let backgroundColor: Int
     let layers: [Layer]
+    let vector: DownloadedVectorTheme?
     let attribution: Attribution?
 
-    var backgroundColor: Int { Int(background.dropFirst(), radix: 16) ?? 0 }
-    var hasNavigation: Bool { layers.contains { $0.kind == .navigation } }
+    private enum CodingKeys: String, CodingKey { case schema, id, title, subtitle, background, layers, attribution }
+
+    var hasNavigation: Bool { vector?.navigation ?? layers.contains { $0.kind == .navigation } }
     var isAnimated: Bool { layers.contains { $0.kind == .pulse } }
 
-    static func decode(_ bytes: Data) throws -> Self {
-        let bundle = try JSONDecoder().decode(Self.self, from: bytes)
-        guard bundle.schema == 1, validMetadata(id: bundle.id, title: bundle.title, subtitle: bundle.subtitle),
-              (1...64).contains(bundle.layers.count), bundle.attribution?.isValid != false,
-              bundle.layers.contains(where: { $0.kind == .value && $0.key == .speed }) else {
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        schema = try fields.decode(Int.self, forKey: .schema)
+        id = try fields.decode(String.self, forKey: .id)
+        title = try fields.decode(String.self, forKey: .title)
+        subtitle = try fields.decode(String.self, forKey: .subtitle)
+        guard Self.validMetadata(id: id, title: title, subtitle: subtitle) else { throw ThemeStoreError.invalid }
+        switch schema {
+        case 1:
+            attribution = try fields.decodeIfPresent(Attribution.self, forKey: .attribution)
+            backgroundColor = try Self.color(fields.decode(String.self, forKey: .background))
+            var rawLayers = try fields.nestedUnkeyedContainer(forKey: .layers)
+            guard let count = rawLayers.count, (1...64).contains(count) else { throw ThemeStoreError.invalid }
+            var layers: [Layer] = []
+            while !rawLayers.isAtEnd { layers.append(try rawLayers.decode(Layer.self)) }
+            guard layers.contains(where: { $0.kind == .value && $0.key == .speed }) else {
+                throw ThemeStoreError.invalid
+            }
+            self.layers = layers
+            vector = nil
+        case 2:
+            attribution = try fields.decode(Attribution.self, forKey: .attribution)
+            backgroundColor = 0
+            layers = []
+            vector = try DownloadedVectorTheme(from: decoder)
+        default:
             throw ThemeStoreError.invalid
         }
-        _ = try color(bundle.background)
-        return bundle
+        guard attribution?.isValid != false else { throw ThemeStoreError.invalid }
+    }
+
+    static func decode(_ bytes: Data) throws -> Self {
+        try JSONDecoder().decode(Self.self, from: bytes)
     }
 
     static func validMetadata(id: String, title: String, subtitle: String) -> Bool {
@@ -154,8 +186,8 @@ struct DownloadedTheme: Decodable, Sendable {
     }
 }
 
-private enum ThemeStoreError: Error {
-    case invalid, response, tooLarge
+enum ThemeStoreError: Error {
+    case invalid, response, notFound, tooLarge
 }
 
 @MainActor
@@ -171,11 +203,13 @@ final class DownloadedThemeStore: ObservableObject {
         let themes: [DownloadedThemeEntry]
     }
 
-    private static let endpoint = URL(string: "https://raw.githubusercontent.com/huajiaoshu520/NinebotDashX/main/ios/NinebotDashX/NinebotThemes/store/v1/index.json")!
-    private nonisolated static let maxBytes = 64 * 1024
+    private static let endpoint = URL(string: "https://raw.githubusercontent.com/huajiaoshu520/NinebotDashX/main/ios/NinebotDashX/NinebotThemes/store/")!
+    private nonisolated static let maxIndexBytes = 64 * 1024
+    private static let maxVectorBytes = 2 * 1024 * 1024
     private static let digestLength = 64
     private let directory: URL
     private let seed: URL?
+    private let vectorSeed: URL?
     @Published private(set) var entries: [DownloadedThemeEntry] = []
     @Published private(set) var installed: [String: Installed] = [:]
     @Published private(set) var isRefreshing = false
@@ -183,15 +217,21 @@ final class DownloadedThemeStore: ObservableObject {
     @Published private(set) var status: String?
 
     init(directory: URL = URL.applicationSupportDirectory.appendingPathComponent("DownloadedDashboardThemes", isDirectory: true),
-         seed: URL? = Bundle.main.url(forResource: "v1", withExtension: nil)) {
+         seed: URL? = Bundle.main.url(forResource: "v1", withExtension: nil),
+         vectorSeed: URL? = Bundle.main.url(forResource: "v2", withExtension: nil)) {
         self.directory = directory
         self.seed = seed
-        if let saved = try? Self.read(directory.appendingPathComponent("index.json")),
-           let entries = try? Self.decodeCatalog(saved) {
-            self.entries = entries
-        } else if let seed, let data = try? Self.read(seed.appendingPathComponent("index.json")),
-                  let entries = try? Self.decodeCatalog(data) {
-            self.entries = entries
+        self.vectorSeed = vectorSeed
+        for (version, seedFolder) in [(2, vectorSeed), (1, seed)] {
+            let locations = [Optional(Self.cachedIndex(directory, version: version)),
+                             seedFolder?.appendingPathComponent("index.json")].compactMap { $0 }
+            if let saved = locations.lazy.compactMap({ url -> [DownloadedThemeEntry]? in
+                guard let data = try? Self.read(url) else { return nil }
+                return try? Self.decodeCatalog(data, version: version)
+            }).first {
+                entries = saved
+                break
+            }
         }
 
         let objects = directory.appendingPathComponent("installed", isDirectory: true)
@@ -199,12 +239,12 @@ final class DownloadedThemeStore: ObservableObject {
                     includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
         var installed: [String: Installed] = [:]
         for url in urls where url.pathExtension == "json" {
-            guard let archive = try? Self.read(url, maximum: Self.maxBytes + Self.digestLength),
+            guard let archive = try? Self.read(url, maximum: Self.maxVectorBytes + Self.digestLength),
                   archive.count > Self.digestLength else { continue }
             let data = Data(archive.dropFirst(Self.digestLength))
             let digest = Self.digest(data)
             guard archive.prefix(Self.digestLength).elementsEqual(digest.utf8),
-                  let bundle = try? DownloadedTheme.decode(data),
+                  let bundle = try? DownloadedTheme.decode(data), data.count <= Self.maxObjectBytes(bundle.schema),
                   url.deletingPathExtension().lastPathComponent == bundle.id else { continue }
             installed[bundle.id] = Installed(bundle: bundle, sha256: digest)
         }
@@ -284,25 +324,53 @@ final class DownloadedThemeStore: ObservableObject {
     private func refreshCatalog() async throws {
         isRefreshing = true
         defer { isRefreshing = false }
-        let data = try await Self.fetch(Self.endpoint)
-        let updated = try Self.decodeCatalog(data)
+        do {
+            try await fetchCatalog(version: 2)
+        } catch ThemeStoreError.notFound where !entries.contains(where: { $0.catalogVersion == 2 }) {
+            try await fetchCatalog(version: 1)
+        }
+    }
+
+    private func fetchCatalog(version: Int) async throws {
+        let url = Self.catalogDirectory(version).appendingPathComponent("index.json")
+        let data = try await Self.fetch(url, maximum: Self.maxIndexBytes)
+        let updated = try Self.decodeCatalog(data, version: version)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try data.write(to: directory.appendingPathComponent("index.json"), options: .atomic)
+        try data.write(to: Self.cachedIndex(directory, version: version), options: .atomic)
         entries = updated
+    }
+
+    private static func catalogDirectory(_ version: Int) -> URL {
+        endpoint.appendingPathComponent("v\(version)", isDirectory: true)
+    }
+
+    private static func cachedIndex(_ directory: URL, version: Int) -> URL {
+        directory.appendingPathComponent(version == 2 ? "index-v2.json" : "index.json")
+    }
+
+    private static func maxObjectBytes(_ schema: Int) -> Int {
+        schema == 2 ? maxVectorBytes : maxIndexBytes
     }
 
     private func installArchive(_ entry: DownloadedThemeEntry) async throws {
         let path = "objects/\(entry.sha256).json"
+        let maximum = Self.maxObjectBytes(entry.objectSchema)
+        let seeds = (entry.objectSchema == 2 ? [vectorSeed] : [vectorSeed, seed]).compactMap { $0 }
         let data: Data
-        if let seed, let bundled = try? Self.read(seed.appendingPathComponent(path)),
-           Self.digest(bundled) == entry.sha256 {
+        if let bundled = seeds.lazy.compactMap({ folder -> Data? in
+            guard let data = try? Self.read(folder.appendingPathComponent(path), maximum: maximum),
+                  Self.digest(data) == entry.sha256 else { return nil }
+            return data
+        }).first {
             data = bundled
         } else {
-            data = try await Self.fetch(Self.endpoint.deletingLastPathComponent().appendingPathComponent(path))
+            let url = Self.catalogDirectory(entry.catalogVersion).appendingPathComponent(path)
+            data = try await Self.fetch(url, maximum: maximum)
         }
         guard Self.digest(data) == entry.sha256 else { throw ThemeStoreError.invalid }
         let bundle = try DownloadedTheme.decode(data)
-        guard bundle.id == entry.id, bundle.title == entry.title, bundle.subtitle == entry.subtitle else {
+        guard bundle.schema == entry.objectSchema, bundle.id == entry.id,
+              bundle.title == entry.title, bundle.subtitle == entry.subtitle else {
             throw ThemeStoreError.invalid
         }
         let archiveURL = archiveURL(for: bundle.id)
@@ -313,25 +381,30 @@ final class DownloadedThemeStore: ObservableObject {
         installed[bundle.id] = Installed(bundle: bundle, sha256: entry.sha256)
     }
 
-    private static func decodeCatalog(_ bytes: Data) throws -> [DownloadedThemeEntry] {
+    private static func decodeCatalog(_ bytes: Data, version: Int) throws -> [DownloadedThemeEntry] {
         let catalog = try JSONDecoder().decode(Catalog.self, from: bytes)
         var ids = Set<String>()
-        guard catalog.schema == 1, catalog.themes.count <= 256,
+        guard catalog.schema == version, catalog.themes.count <= 256,
               catalog.themes.allSatisfy({
                   DownloadedTheme.validMetadata(id: $0.id, title: $0.title, subtitle: $0.subtitle)
                       && $0.sha256.utf8.count == 64 && DownloadedTheme.isHex($0.sha256.utf8, caseSensitive: true)
+                      && ($0.schema == nil || (version == 2 && $0.schema == 2))
                       && !$0.platforms.isEmpty && Set($0.platforms).count == $0.platforms.count
                       && $0.platforms.allSatisfy { $0 == "ios" || $0 == "android" }
                       && ids.insert($0.id).inserted
               }) else { throw ThemeStoreError.invalid }
-        return catalog.themes.filter { $0.platforms.contains("ios") }
+        return catalog.themes.filter { $0.platforms.contains("ios") }.map { entry in
+            var entry = entry
+            entry.catalogVersion = version
+            return entry
+        }
     }
 
     private static func digest(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    private static func read(_ url: URL, maximum: Int = maxBytes) throws -> Data {
+    private static func read(_ url: URL, maximum: Int = maxIndexBytes) throws -> Data {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         guard let data = try file.read(upToCount: maximum + 1), data.count <= maximum else {
@@ -340,16 +413,17 @@ final class DownloadedThemeStore: ObservableObject {
         return data
     }
 
-    private nonisolated static func fetch(_ url: URL) async throws -> Data {
+    private nonisolated static func fetch(_ url: URL, maximum: Int) async throws -> Data {
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = 15
         let (bytes, response) = try await URLSession.shared.bytes(for: request)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.url == url,
-              http.expectedContentLength <= maxBytes else { throw ThemeStoreError.response }
+        guard let http = response as? HTTPURLResponse, http.url == url else { throw ThemeStoreError.response }
+        if http.statusCode == 404 { throw ThemeStoreError.notFound }
+        guard http.statusCode == 200, http.expectedContentLength <= maximum else { throw ThemeStoreError.response }
         var data = Data()
         for try await byte in bytes {
-            guard data.count < maxBytes else { throw ThemeStoreError.tooLarge }
+            guard data.count < maximum else { throw ThemeStoreError.tooLarge }
             data.append(byte)
         }
         return data

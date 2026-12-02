@@ -139,6 +139,9 @@
 		9E87C1EEBC7DA74085F991AC /* LightDotsTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C627A813C6B299025514279; };
 		4064DC2699F3DB8A23369A9C /* MoonTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6851CBCAE21C0DEF67BFAC01; };
 		CE1EA5170F5457B87C3B589A /* PocketArcadeTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADCD5E3A2102EE2434DB5303; };
+		D2F82DE0E9F74E17A9132010 /* DownloadedVectorTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2F82DE0E9F74E17A9132011; };
+		D2F82DE0E9F74E17A9132020 /* DownloadedVectorRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2F82DE0E9F74E17A9132021; };
+		D2F82DE0E9F74E17A9132030 /* Theme store v2 in Resources */ = {isa = PBXBuildFile; fileRef = D2F82DE0E9F74E17A9132031; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -277,6 +280,9 @@
 		6C627A813C6B299025514279 /* LightDotsTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/LightDotsTheme.swift; sourceTree = "<group>"; };
 		6851CBCAE21C0DEF67BFAC01 /* MoonTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/MoonTheme.swift; sourceTree = "<group>"; };
 		ADCD5E3A2102EE2434DB5303 /* PocketArcadeTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NinebotThemes/PocketArcadeTheme.swift; sourceTree = "<group>"; };
+		D2F82DE0E9F74E17A9132011 /* DownloadedVectorTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadedVectorTheme.swift; sourceTree = "<group>"; };
+		D2F82DE0E9F74E17A9132021 /* DownloadedVectorRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadedVectorRenderer.swift; sourceTree = "<group>"; };
+		D2F82DE0E9F74E17A9132031 /* Theme store v2 */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "Theme store v2"; path = NinebotThemes/store/v2; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -337,6 +343,9 @@
 				B8FD1C9209DE4E06994984C1 /* DownloadedThemeStore.swift */,
 				B8FD1C9209DE4E06994984C2 /* DownloadedThemeRenderer.swift */,
 				B8FD1C9209DE4E06994984C3 /* DownloadedThemeStoreView.swift */,
+				D2F82DE0E9F74E17A9132011 /* DownloadedVectorTheme.swift */,
+				D2F82DE0E9F74E17A9132021 /* DownloadedVectorRenderer.swift */,
+				D2F82DE0E9F74E17A9132031 /* Theme store v2 */,
 				B8FD1C9209DE4E06994984C4 /* Theme store v1 */,
 				B100000000000000000097 /* ReleaseUpdates.swift */,
 				B100000000000000000114 /* HomeUpdateBanner.swift */,
@@ -507,6 +516,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A100000000000000000020 /* Assets.xcassets in Resources */,
+				D2F82DE0E9F74E17A9132030 /* Theme store v2 in Resources */,
 				F5493D97D8054C3CAA60D6A4 /* Theme store v1 in Resources */,
 				F31A67802A00AA7FD06371A1 /* NinebotDash-GPL-3.0.txt in Resources */,
 				F31A67802A00AA7FD06371B1 /* NinebotDash-theme-upstream in Resources */,
@@ -555,6 +565,8 @@
 				A100000000000000000030 /* ThemeWallpaperStore.swift in Sources */,
 				F5493D97D8054C3CAA60D6A1 /* DownloadedThemeStore.swift in Sources */,
 				F5493D97D8054C3CAA60D6A2 /* DownloadedThemeRenderer.swift in Sources */,
+				D2F82DE0E9F74E17A9132010 /* DownloadedVectorTheme.swift in Sources */,
+				D2F82DE0E9F74E17A9132020 /* DownloadedVectorRenderer.swift in Sources */,
 				F5493D97D8054C3CAA60D6A3 /* DownloadedThemeStoreView.swift in Sources */,
 				A100000000000000000097 /* ReleaseUpdates.swift in Sources */,
 				A100000000000000000114 /* HomeUpdateBanner.swift in Sources */,
@@ -711,7 +723,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 87;
+				CURRENT_PROJECT_VERSION = 88;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_BITCODE = NO;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -738,7 +750,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 87;
+				CURRENT_PROJECT_VERSION = 88;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_BITCODE = NO;
 				GENERATE_INFOPLIST_FILE = NO;

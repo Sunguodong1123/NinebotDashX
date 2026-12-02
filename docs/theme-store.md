@@ -28,9 +28,9 @@
 
 ## 主题包 v2
 
-支持 v2 的客户端从各自的 `v2/index.json` 读取目录，可继续使用原有 v1 包。Build 87 及更早的客户端读取原有 `v1/index.json`。风切线和星轨邮局只出现在 v2 目录。
+支持 v2 的客户端从各自的 `v2/index.json` 读取目录，可继续使用原有 v1 包。iOS Build 88 和 Android 0.4.23 具备 v2 渲染能力，早先的客户端读取原有 `v1/index.json`。风切线和星轨邮局只出现在 v2 目录。
 
-v2 包以 `paths` 存储原画和速度数字，支持移动、直线、二次曲线和闭合轮廓。`background` 在未使用壁纸时绘制，`layers` 保存原画、读数和联动组件的顺序。透视换位、功率刻度、W/W% 和 G 切换随实时数据更新。胎压胎温、氮气余量与红光、壁纸和导航由宿主 App 提供。生成器限制包体、路径和指令数量，下载后客户端会校验 SHA-256 并解析这些绘制数据。
+v2 包以 `paths` 存储原画和速度数字，支持移动、直线、二次曲线和闭合轮廓。`background` 在未使用壁纸时绘制，`layers` 保存原画、读数和联动组件的顺序。导航换位、功率刻度、W/W% 和 G 切换随实时数据更新。胎压胎温、氮气余量与红光、壁纸和导航由宿主 App 提供。生成器限制包体、路径和指令数量，下载后客户端会校验 SHA-256 并解析这些绘制数据。
 
 ## GitHub 自动同步
 
@@ -39,5 +39,7 @@ v2 包以 `paths` 存储原画和速度数字，支持移动、直线、二次�
 布局文件需要 `schema: 1`、`background` 和 `layers`，由上游主题声明提供 ID、名称及署名。`value` 的 `clock` 或 `time` 会接入行驶时长，`motorPower` 或 `longitudinalG` 会接入 DashX 的 W/W% 与 GPS 纵向 G。布局可在 `anchors` 里给缺少的 `duration`、`power`、`distance`、`battery`、`tires`、`nos` 或 `navigation` 指定显示区域，格式和相应图层一致，省略 `kind` 与 `key`。转换保留其余绘制层和位置。
 
 风切线和星轨邮局由工作流从 Dash v1.6.3 的 Swift 源文件提取原画路径和绘制参数。规则位于 `tools/export_dash_vector_theme.py`，校验上游文件指纹，再生成 `theme-store-src/ios/vector/` 和 `theme-store-src/android/vector/` 下的数据及各自的 v2 商店目录。工作流通过校验后自行提交生成文件。
+
+新上游主题也可提供 `主题名.dashx-v2.json`，或单独提供 `.ios.dashx-v2.json` 和 `.android.dashx-v2.json`。工作流读取 `schema: 2`、`paths`、`background`、`layers`、`navigation`，从主题声明补齐署名和名称。自动上架要求图层中提供车速、功率、胎压、氮气、骑行时长、里程及导航入口。
 
 报告中的 `needs_adaptation` 表示上游绘制需要新增或更新转换规则。符合 v2 指令范围的新主题完成规则和生成校验后，可以直接进入商店供现有 v2 客户端下载。

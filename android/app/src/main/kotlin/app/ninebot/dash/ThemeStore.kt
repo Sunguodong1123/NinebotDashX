@@ -5,8 +5,10 @@ import android.util.AtomicFile
 import android.util.JsonReader
 import android.util.JsonToken
 import com.zyfzsi.ninebotdash.renderer.DashColor
+import com.zyfzsi.ninebotdash.renderer.DashPath
 import com.zyfzsi.ninebotdash.renderer.DashRect
 import com.zyfzsi.ninebotdash.renderer.DashTextAlign
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -19,14 +21,19 @@ import java.util.concurrent.Executors
 
 /** Installs data-only themes from the DashX Android catalog. */
 internal class ThemeStore private constructor(private val context: Context) {
-    data class Entry(val id: String, val title: String, val subtitle: String, val sha256: String)
+    data class Entry @JvmOverloads constructor(
+        val id: String, val title: String, val subtitle: String, val sha256: String, val schema: Int = 1
+    )
     data class Catalog(val entries: List<Entry>, val online: Boolean)
     data class Installed(val entry: Entry, val theme: Theme) {
         val nativeRendererId = entry.id.takeIf { NATIVE_DIGESTS[it] == entry.sha256 }
     }
     data class Attribution(val author: String, val authorUrl: String, val sourceUrl: String, val modified: String)
-    data class Theme(val background: DashColor, val layers: List<Layer>, val attribution: Attribution?) {
-        val hasNavigation = layers.any { it.kind == Kind.NAVIGATION }
+    data class Theme(
+        val background: DashColor, val layers: List<Layer>, val attribution: Attribution?,
+        val vector: VectorStoreTheme? = null
+    ) {
+        val hasNavigation = vector?.navigation ?: layers.any { it.kind == Kind.NAVIGATION }
         val isAnimated = layers.any { it.kind == Kind.PULSE }
     }
     enum class Kind { RECT, ELLIPSE, ARC, PULSE, TEXT, VALUE, TIRES, NOS, NAVIGATION }
@@ -46,20 +53,24 @@ internal class ThemeStore private constructor(private val context: Context) {
     val catalogWorker = Executors.newSingleThreadExecutor { Thread(it, "DashThemeCatalog") }
 
     fun localCatalog(): Catalog {
-        val cached = runCatching {
-            parseCatalog(read(File(directory, "index.json"), MAX_CATALOG_BYTES))
-        }.getOrNull()
-        val bundled = cached ?: runCatching {
-            parseCatalog(readAsset("index.json", MAX_CATALOG_BYTES))
-        }.getOrDefault(emptyList())
-        return Catalog(bundled, false)
+        val entries = readCatalog(2, cached = true) ?: readCatalog(2, cached = false)
+            ?: readCatalog(1, cached = true) ?: readCatalog(1, cached = false) ?: emptyList()
+        return Catalog(entries, false)
     }
+
+    private fun readCatalog(version: Int, cached: Boolean): List<Entry>? = runCatching {
+        val bytes = if (cached) read(catalogFile(version), MAX_CATALOG_BYTES)
+            else readAsset(version, "index.json", MAX_CATALOG_BYTES)
+        parseCatalogVersion(bytes, version)
+    }.getOrNull()
+
+    private fun catalogFile(version: Int) = File(directory, if (version == 1) "index.json" else "index-v2.json")
 
     fun refresh(): Catalog {
         return try {
-            val data = ThemeResources.download(ROOT + "index.json", MAX_CATALOG_BYTES)
-            val catalog = parseCatalog(data)
-            write(File(directory, "index.json"), data)
+            val data = ThemeResources.download(ROOT + "v2/index.json", MAX_CATALOG_BYTES)
+            val catalog = parseCatalogVersion(data, 2)
+            write(catalogFile(2), data)
             Catalog(catalog, true)
         } catch (_: Exception) {
             localCatalog()
@@ -67,16 +78,21 @@ internal class ThemeStore private constructor(private val context: Context) {
     }
 
     private fun install(entry: Entry): Installed {
-        if (!validId(entry.id) || !SHA256.matches(entry.sha256)) throw IOException("无效的主题索引")
+        if (!validId(entry.id) || !SHA256.matches(entry.sha256) || entry.schema !in 1..2) invalid()
         val objectPath = "objects/${entry.sha256}.json"
+        val limit = if (entry.schema == 2) VectorStoreTheme.MAX_PACKAGE_BYTES else MAX_THEME_BYTES
         fun verifiedObject(bytes: ByteArray): Pair<ByteArray, Installed> {
             val parsed = parseInstalled(bytes, entry.sha256)
             if (parsed.entry != entry) throw IOException("主题与目录信息不一致")
             return bytes to parsed
         }
-        val (bytes, verified) = runCatching { verifiedObject(readAsset(objectPath, MAX_THEME_BYTES)) }.getOrElse {
-            verifiedObject(ThemeResources.download(ROOT + objectPath, MAX_THEME_BYTES))
+        val versions = if (entry.schema == 2) listOf(2) else listOf(2, 1)
+        val bundled = versions.firstNotNullOfOrNull { version ->
+            runCatching { verifiedObject(readAsset(version, objectPath, limit)) }.getOrNull()
         }
+        val (bytes, verified) = bundled ?: versions.firstNotNullOfOrNull { version ->
+            runCatching { verifiedObject(ThemeResources.download(ROOT + "v$version/$objectPath", limit)) }.getOrNull()
+        } ?: throw IOException("主题下载或校验失败")
         val saved = entry.sha256.toByteArray(Charsets.US_ASCII) + bytes
         write(themeFile(entry.id), saved)
         installed[entry.id] = Cached(verified)
@@ -121,7 +137,7 @@ internal class ThemeStore private constructor(private val context: Context) {
         if (!validId(id)) return null
         return installed.computeIfAbsent(id) {
             val theme = runCatching {
-                val data = read(themeFile(id), MAX_THEME_BYTES + SHA_LENGTH)
+                val data = read(themeFile(id), VectorStoreTheme.MAX_PACKAGE_BYTES + SHA_LENGTH)
                 if (data.size <= SHA_LENGTH) throw IOException("主题文件不完整")
                 val hash = String(data, 0, SHA_LENGTH, Charsets.US_ASCII)
                 parseInstalled(data.copyOfRange(SHA_LENGTH, data.size), hash).takeIf { it.entry.id == id }
@@ -139,8 +155,8 @@ internal class ThemeStore private constructor(private val context: Context) {
 
     private fun themeFile(id: String) = File(directory, "$id.theme")
 
-    private fun readAsset(path: String, maxSize: Int): ByteArray =
-        context.assets.open("$ASSETS/$path").use { readLimited(it, maxSize) }
+    private fun readAsset(version: Int, path: String, maxSize: Int): ByteArray =
+        context.assets.open("$ASSETS/v$version/$path").use { readLimited(it, maxSize) }
 
     private fun read(file: File, maxSize: Int): ByteArray = synchronized(fileIO) {
         AtomicFile(file).openRead().use { readLimited(it, maxSize) }
@@ -164,9 +180,9 @@ internal class ThemeStore private constructor(private val context: Context) {
     companion object {
         const val SELECTION = "theme.storeId"
         const val PREFIX = "store:"
-        private const val ASSETS = "theme-store/v1"
+        private const val ASSETS = "theme-store"
         private const val ROOT =
-            "https://raw.githubusercontent.com/huajiaoshu520/NinebotDashX/main/android/app/src/main/assets/theme-store/v1/"
+            "https://raw.githubusercontent.com/huajiaoshu520/NinebotDashX/main/android/app/src/main/assets/theme-store/"
         private const val MAX_THEME_BYTES = 64 * 1024
         private const val MAX_CATALOG_BYTES = 64 * 1024
         private const val SHA_LENGTH = 64
@@ -200,31 +216,35 @@ internal class ThemeStore private constructor(private val context: Context) {
         private fun validId(id: String) = ID.matches(id)
 
         private fun readLimited(input: InputStream, maxSize: Int): ByteArray {
-            // Read at most the limit plus a sentinel byte, regardless of the claimed size.
-            val buffer = ByteArray(maxSize + 1)
-            var count = 0
-            while (count < buffer.size) {
-                val read = input.read(buffer, count, buffer.size - count)
-                if (read < 0) return buffer.copyOf(count)
-                count += read
+            val buffer = ByteArray(8192)
+            val data = ByteArrayOutputStream()
+            while (true) {
+                val count = input.read(buffer, 0, minOf(buffer.size, maxSize + 1 - data.size()))
+                if (count < 0) return data.toByteArray()
+                if (data.size() + count > maxSize) throw IOException("主题文件太大")
+                data.write(buffer, 0, count)
             }
-            throw IOException("主题文件太大")
         }
 
-        internal fun parseCatalog(bytes: ByteArray): List<Entry> = parse(bytes, MAX_CATALOG_BYTES) { reader ->
-            var schema = false
-            var entries: List<Pair<Entry, Boolean>>? = null
-            reader.fields { name ->
-                when (name) {
-                    "schema" -> { reader.number(1.0, 1.0); schema = true }
-                    "themes" -> entries = reader.array(256) { readEntry(reader) }
-                    else -> reader.skipValue()
+        internal fun parseCatalog(bytes: ByteArray): List<Entry> = parseCatalogVersion(bytes, null)
+
+        private fun parseCatalogVersion(bytes: ByteArray, expected: Int?): List<Entry> =
+            parse(decodeText(bytes, MAX_CATALOG_BYTES)) { reader ->
+                var schema: Int? = null
+                var entries: List<Pair<Entry, Boolean>>? = null
+                reader.fields { name ->
+                    when (name) {
+                        "schema" -> schema = reader.schemaNumber()
+                        "themes" -> entries = reader.array(256) { readEntry(reader) }
+                        else -> reader.skipValue()
+                    }
                 }
+                val catalog = entries ?: invalid()
+                if (schema == null || (expected != null && expected != schema)
+                    || (schema == 1 && catalog.any { it.first.schema != 1 })
+                    || catalog.map { it.first.id }.toSet().size != catalog.size) invalid()
+                catalog.filter { it.second }.map { it.first }
             }
-            val catalog = entries ?: invalid()
-            if (!schema || catalog.map { it.first.id }.toSet().size != catalog.size) invalid()
-            catalog.filter { it.second }.map { it.first }
-        }
 
         private fun readEntry(reader: JsonReader): Pair<Entry, Boolean> {
             var id: String? = null
@@ -232,6 +252,7 @@ internal class ThemeStore private constructor(private val context: Context) {
             var subtitle: String? = null
             var platforms: List<String>? = null
             var hash: String? = null
+            var schema = 1
             reader.fields { name ->
                 when (name) {
                     "id" -> id = reader.string(48).takeIf(::validId) ?: invalid()
@@ -241,44 +262,79 @@ internal class ThemeStore private constructor(private val context: Context) {
                         reader.string(7).takeIf { it == "android" || it == "ios" } ?: invalid()
                     }
                     "sha256" -> hash = reader.string(SHA_LENGTH).takeIf(SHA256::matches) ?: invalid()
+                    "schema" -> { reader.number(2.0, 2.0); schema = 2 }
                     else -> reader.skipValue()
                 }
             }
             val supported = platforms ?: invalid()
             if (supported.isEmpty() || supported.toSet().size != supported.size) invalid()
-            return Entry(id ?: invalid(), title ?: invalid(), subtitle ?: invalid(), hash ?: invalid()) to
+            return Entry(id ?: invalid(), title ?: invalid(), subtitle ?: invalid(), hash ?: invalid(), schema) to
                 supported.contains("android")
         }
 
-        internal fun parseInstalled(bytes: ByteArray, hash: String): Installed =
-            parse(bytes, MAX_THEME_BYTES) { reader ->
-                if (!verifiedHash(bytes, hash)) throw IOException("主题校验失败")
-                var schema = false
+        internal fun parseInstalled(bytes: ByteArray, hash: String): Installed {
+            val text = decodeText(bytes, VectorStoreTheme.MAX_PACKAGE_BYTES)
+            if (!verifiedHash(bytes, hash)) throw IOException("主题校验失败")
+            val schema = schemaOf(text)
+            if (schema == 1 && bytes.size > MAX_THEME_BYTES) invalid()
+            return parse(text) { reader ->
                 var id: String? = null
                 var title: String? = null
                 var subtitle: String? = null
                 var background: DashColor? = null
                 var layers: List<Layer>? = null
                 var attribution: Attribution? = null
+                var paths: List<DashPath>? = null
+                var vectorBackground: List<VectorStoreTheme.Op>? = null
+                var vectorLayers: List<VectorStoreTheme.Op>? = null
+                var navigation: Boolean? = null
                 reader.fields { name ->
                     when (name) {
-                        "schema" -> { reader.number(1.0, 1.0); schema = true }
+                        "schema" -> if (reader.schemaNumber() != schema) invalid()
                         "id" -> id = reader.string(48).takeIf(::validId) ?: invalid()
                         "title" -> title = reader.string(40).takeIf(String::isNotEmpty) ?: invalid()
                         "subtitle" -> subtitle = reader.string(100)
-                        "background" -> background = reader.color()
-                        "layers" -> layers = reader.array(64) { readLayer(reader) }
                         "attribution" -> attribution = readAttribution(reader)
+                        "background" -> if (schema == 1) background = reader.color()
+                            else vectorBackground = VectorStoreTheme.readOps(reader)
+                        "layers" -> if (schema == 1) layers = reader.array(64) { readLayer(reader) }
+                            else vectorLayers = VectorStoreTheme.readOps(reader)
+                        "paths" -> if (schema == 2) paths = VectorStoreTheme.readPaths(reader) else reader.skipValue()
+                        "navigation" -> if (schema == 2) {
+                            if (reader.peek() != JsonToken.BOOLEAN) invalid()
+                            navigation = reader.nextBoolean()
+                        } else reader.skipValue()
                         else -> reader.skipValue()
                     }
                 }
-                val content = layers ?: invalid()
-                if (!schema || content.none { it.kind == Kind.VALUE && it.key == "speed" }) invalid()
-                Installed(
-                    Entry(id ?: invalid(), title ?: invalid(), subtitle ?: invalid(), hash),
+                val theme = if (schema == 1) {
+                    val content = layers ?: invalid()
+                    if (content.none { it.kind == Kind.VALUE && it.key == "speed" }) invalid()
                     Theme(background ?: invalid(), content, attribution)
-                )
+                } else {
+                    val vector = VectorStoreTheme.validated(
+                        paths ?: invalid(), vectorBackground ?: invalid(), vectorLayers ?: invalid(), navigation ?: invalid()
+                    )
+                    Theme(DashColor(0.0, 0.0, 0.0), emptyList(), attribution ?: invalid(), vector)
+                }
+                Installed(Entry(id ?: invalid(), title ?: invalid(), subtitle ?: invalid(), hash, schema), theme)
             }
+        }
+
+        // The catalog generator orders fields by name, so layers can precede the schema key.
+        private fun schemaOf(text: String): Int = JsonReader(text.reader()).use { reader ->
+            reader.beginObject()
+            while (reader.hasNext()) {
+                if (reader.nextName() == "schema") return reader.schemaNumber()
+                reader.skipValue()
+            }
+            invalid()
+        }
+
+        private fun JsonReader.schemaNumber(): Int {
+            val value = number(1.0, 2.0)
+            return value.toInt().takeIf { it.toDouble() == value } ?: invalid()
+        }
 
         private fun readAttribution(reader: JsonReader): Attribution {
             var author: String? = null
@@ -405,15 +461,17 @@ internal class ThemeStore private constructor(private val context: Context) {
             return items
         }
 
-        private inline fun <T> parse(bytes: ByteArray, limit: Int, decode: (JsonReader) -> T): T {
+        private fun decodeText(bytes: ByteArray, limit: Int): String {
             if (bytes.size > limit) invalid()
-            val text = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
-            return JsonReader(text.reader()).use { reader ->
+            return Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
+        }
+
+        private inline fun <T> parse(text: String, decode: (JsonReader) -> T): T =
+            JsonReader(text.reader()).use { reader ->
                 val decoded = decode(reader)
                 if (reader.peek() != JsonToken.END_DOCUMENT) invalid()
                 decoded
             }
-        }
 
         private fun verifiedHash(bytes: ByteArray, hash: String): Boolean {
             if (!SHA256.matches(hash)) return false

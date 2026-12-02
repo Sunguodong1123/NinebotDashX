@@ -123,3 +123,27 @@ public func drawTheme() {{}}
         (self.approved / "NOTICE").write_text("Changed", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "NOTICE differs"):
             self.run_sync()
+
+    def test_new_vector_sidecar_exports_without_an_app_specific_renderer(self):
+        theme = self.swift("云端赛道", "CloudRaceTheme", "cloud-race")
+        tint = [235, 240, 248, 1]
+        theme.with_suffix(".ios.dashx-v2.json").write_text(json.dumps({
+            "schema": 2, "paths": [[["M", 0, 0], ["L", 100, 100], ["Z"]]],
+            "background": [], "navigation": True,
+            "layers": [
+                ["speed", [248, 80, 352, 180], tint, [0] * 10, 91, 113, 1.06, 7, 7],
+                ["power", 650, 286, 36, tint, 0],
+                ["tires", [154, 396, 280, 24], tint],
+                ["nosTrack", 644, 453, 788, 453, 716, 445],
+                ["value", "duration", 472, 361, 30, tint, "left", 0, 0, 1, 0],
+                ["value", "distance", 472, 408, 30, tint, "left", 0, 0, 1, 0],
+            ],
+        }), encoding="utf-8")
+        self.stores = [(p, sources, directory / "v1") for p, sources, directory in self.stores]
+        self.tag()
+        report = self.run_sync()
+        self.assertEqual([(entry["platform"], entry["schema"]) for entry in report["added"]], [("ios", 2)])
+        ios = self.stores[0][2].with_name("v2")
+        index = json.loads((ios / "index.json").read_bytes())
+        self.assertEqual(index["themes"][0]["id"], "cloud-race")
+        self.assertFalse(self.stores[1][2].with_name("v2").exists())

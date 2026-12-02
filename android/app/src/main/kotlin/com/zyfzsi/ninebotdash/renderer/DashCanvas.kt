@@ -90,33 +90,46 @@ sealed class DashPathOp {
 class DashPath {
     private val _ops = mutableListOf<DashPathOp>()
     val ops: List<DashPathOp> get() = _ops
+    internal var isSealed = false
+        private set
+
+    internal fun seal(): DashPath {
+        isSealed = true
+        return this
+    }
+
+    private fun append(op: DashPathOp) {
+        check(!isSealed)
+        _ops.add(op)
+    }
 
     fun moveTo(x: Double, y: Double) {
-        _ops.add(DashPathOp.MoveTo(x, y))
+        append(DashPathOp.MoveTo(x, y))
     }
 
     fun lineTo(x: Double, y: Double) {
-        _ops.add(DashPathOp.LineTo(x, y))
+        append(DashPathOp.LineTo(x, y))
     }
 
     fun quadTo(cpx: Double, cpy: Double, x: Double, y: Double) {
-        _ops.add(DashPathOp.QuadTo(cpx, cpy, x, y))
+        append(DashPathOp.QuadTo(cpx, cpy, x, y))
     }
 
     fun addRect(rect: DashRect) {
-        _ops.add(DashPathOp.AddRect(rect))
+        append(DashPathOp.AddRect(rect))
     }
 
     fun addRoundedRect(rect: DashRect, radius: Double) {
-        _ops.add(DashPathOp.AddRoundedRect(rect, radius))
+        append(DashPathOp.AddRoundedRect(rect, radius))
     }
 
     fun addPath(other: DashPath) {
+        check(!isSealed)
         _ops.addAll(other.ops)
     }
 
     fun close() {
-        _ops.add(DashPathOp.Close)
+        append(DashPathOp.Close)
     }
 }
 

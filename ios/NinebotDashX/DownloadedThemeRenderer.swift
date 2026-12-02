@@ -39,10 +39,27 @@ enum NativeStoreTheme: String, Sendable {
     }
 }
 
+enum StoreThemeDrawing {
+    case native(NativeStoreTheme)
+    case vector(id: String, digest: String, theme: DownloadedVectorTheme)
+
+    var hasNavigation: Bool {
+        switch self {
+        case .native: return true
+        case .vector(_, _, let theme): return theme.navigation
+        }
+    }
+}
+
 extension DownloadedThemeStore.Installed {
-    var nativeTheme: NativeStoreTheme? { NativeStoreTheme(id: id, sha256: sha256) }
+    private var nativeTheme: NativeStoreTheme? { NativeStoreTheme(id: id, sha256: sha256) }
     var isAnimated: Bool { nativeTheme?.isContinuousDynamic ?? bundle.isAnimated }
     var hasNavigation: Bool { nativeTheme != nil || bundle.hasNavigation }
+
+    var referenceDrawing: StoreThemeDrawing? {
+        if let vector = bundle.vector { return .vector(id: id, digest: sha256, theme: vector) }
+        return nativeTheme.map(StoreThemeDrawing.native)
+    }
 }
 
 extension DownloadedTheme {

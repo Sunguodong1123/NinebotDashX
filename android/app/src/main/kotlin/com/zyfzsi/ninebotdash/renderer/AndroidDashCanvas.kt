@@ -17,6 +17,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Build
+import android.util.LruCache
 import java.util.EnumMap
 import kotlin.math.abs
 import kotlin.math.max
@@ -54,6 +55,10 @@ class AndroidDashCanvas(
     }
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val additiveXfermode = PorterDuffXfermode(PorterDuff.Mode.ADD)
+    // The portable format allows up to 30,000 commands in one theme.
+    private val staticPaths = object : LruCache<DashPath, Path>(30_000) {
+        override fun sizeOf(key: DashPath, value: Path): Int = key.ops.size.coerceAtLeast(1)
+    }
     private val tempRectF = RectF()
     private val tempTextBounds = Rect()
 
@@ -88,7 +93,8 @@ class AndroidDashCanvas(
     }
 
     override fun clipPath(path: DashPath, evenOdd: Boolean) {
-        val p = toAndroidPath(path)
+        val geometry = toAndroidPath(path)
+        val p = if (path.isSealed) Path(geometry) else geometry
         p.fillType = if (evenOdd) Path.FillType.EVEN_ODD else Path.FillType.WINDING
         canvas.clipPath(p)
     }
@@ -530,6 +536,11 @@ class AndroidDashCanvas(
     }
 
     private fun toAndroidPath(path: DashPath): Path {
+        if (!path.isSealed) return buildAndroidPath(path)
+        return staticPaths.get(path) ?: buildAndroidPath(path).also { staticPaths.put(path, it) }
+    }
+
+    private fun buildAndroidPath(path: DashPath): Path {
         val out = Path()
         for (op in path.ops) {
             when (op) {

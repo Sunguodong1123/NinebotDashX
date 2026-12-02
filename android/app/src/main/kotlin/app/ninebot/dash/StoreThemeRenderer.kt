@@ -36,6 +36,10 @@ internal class StoreThemeRenderer {
         reactive: ReactiveThemeState
     ) {
         val ctx = beginReactiveThemeFrame(themeId, canvas, reactive, power, frame)
+        theme.vector?.let {
+            VectorStoreThemeRenderer.draw(canvas, it, ctx)
+            return
+        }
         canvas.fillRect(FRAME, theme.background)
         canvas.save()
         try {
@@ -56,12 +60,12 @@ internal class StoreThemeRenderer {
                     ThemeStore.Kind.TEXT -> drawText(canvas, surface, layer, layer.text.orEmpty(), false)
                     ThemeStore.Kind.VALUE -> drawText(canvas, surface, layer, value(layer.key, ctx), true)
                     ThemeStore.Kind.TIRES -> drawTirePressureWidget(
-                        canvas, layer.rect, ctx, tirePalette(theme.background, layer.color)
+                        canvas, layer.rect, ctx, storeTirePalette(theme.background, layer.color)
                     )
                     ThemeStore.Kind.NOS -> {
                         val r = layer.rect
                         drawNOSTrack(canvas, ctx, r.minX, r.maxY - 2, r.maxX, r.maxY - 2,
-                            r.midX, r.midY - 2, light = !canvas.hasWallpaper && isLight(theme.background))
+                            r.midX, r.midY - 2, light = !canvas.hasWallpaper && isLightStoreBackground(theme.background))
                     }
                     ThemeStore.Kind.NAVIGATION -> {
                         val alpha = ctx.fx.navMix * layer.color.a
@@ -145,17 +149,17 @@ internal class StoreThemeRenderer {
         (color.a * opacity * 255).roundToInt(), color.r.toInt(), color.g.toInt(), color.b.toInt()
     )
 
-    private fun isLight(color: DashColor): Boolean = color.r * .213 + color.g * .715 + color.b * .072 >= 150
-
-    private fun tirePalette(bg: DashColor, ink: DashColor): DashThemePalette {
-        val light = isLight(bg)
-        return DashThemePalette(!light, bg, bg, bg, ink, ink, ink, ink, ink, ink,
-            if (light) DashColor(141.0, 68.0, 0.0) else DashColor(255.0, 186.0, 80.0),
-            if (light) DashColor(174.0, 22.0, 46.0) else DashColor(255.0, 101.0, 118.0),
-            ink)
-    }
-
     private companion object {
         val FRAME = DashRect(0.0, 0.0, 848.0, 480.0)
     }
+}
+
+private fun isLightStoreBackground(color: DashColor): Boolean = color.r * .213 + color.g * .715 + color.b * .072 >= 150
+
+internal fun storeTirePalette(bg: DashColor, ink: DashColor): DashThemePalette {
+    val light = isLightStoreBackground(bg)
+    return DashThemePalette(!light, bg, bg, bg, ink, ink, ink, ink, ink, ink,
+        if (light) DashColor(141.0, 68.0, 0.0) else DashColor(255.0, 186.0, 80.0),
+        if (light) DashColor(174.0, 22.0, 46.0) else DashColor(255.0, 101.0, 118.0),
+        ink)
 }

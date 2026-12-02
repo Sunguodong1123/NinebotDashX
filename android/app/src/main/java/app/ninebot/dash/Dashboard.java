@@ -162,11 +162,15 @@ final class Dashboard {
             drawTires(canvas,theme,tires,new DashRect(20,373,184,39),adaptiveText);
         }else{
             RideNavigation nav=RideNavigation.get(context);
-            // Native layouts use their full cruise geometry until a navigation viewport is needed.
-            boolean navigationActive = nav.enabled() && (nativeRenderer != null
-                ? nav.car() || nav.frame.active
-                : storeTheme != null ? storeTheme.getHasNavigation()
-                : theme.equals("navHUD") || (!nav.car() && nav.frame.active));
+            // Original and vector layouts reserve the navigation viewport only while navigating.
+            boolean navigationActive;
+            if (nativeRenderer != null || (storeTheme != null && storeTheme.getVector() != null)) {
+                navigationActive = nav.enabled() && (storeTheme == null || storeTheme.getHasNavigation())
+                    && (nav.car() || nav.frame.active);
+            } else {
+                navigationActive = nav.enabled() && (storeTheme != null ? storeTheme.getHasNavigation()
+                    : theme.equals("navHUD") || (!nav.car() && nav.frame.active));
+            }
             int phoneBattery=navHUD.phonePercent(nav);
             String renderer = nativeRenderer == null ? theme : nativeRenderer;
             syncedThemes.draw(canvas,r,renderer,style,now,navigationActive,phoneBattery,powerDisplay,nos,

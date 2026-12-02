@@ -16,12 +16,19 @@ final class NinebotThemeRenderer {
     private let powerFX = PowerFXState()
     private let cockpitPowerFX = PowerFXState()
     private let reactiveFX = ReactiveThemeState()
+    private var vectorCache: VectorPathCache?
+
+    private struct VectorPathCache {
+        let digest: String
+        let paths: [DashPath]
+        let graphics: [ObjectIdentifier: CGPath]
+    }
 
     func draw(_ theme: DashboardTheme, on canvas: DashCanvas, snapshot: TelemetrySnapshot,
-              showsNavigation: Bool = false, nativeStore: NativeStoreTheme? = nil,
+              showsNavigation: Bool = false, storeDrawing: StoreThemeDrawing? = nil,
               drawNavigation: ((CGRect) -> Void)? = nil) {
         frameLock.withLock {
-            let builtIn = nativeStore == nil ? theme : nil
+            let builtIn = storeDrawing == nil ? theme : nil
             let s = NinebotThemeTelemetry(snapshot, mapAccuracy: canvas.guidance?.accuracy,
                                           theme: builtIn, showsNavigation: showsNavigation)
             let screen = DashScreenProfile.fiveInch
@@ -40,9 +47,25 @@ final class NinebotThemeRenderer {
                                               style: canvas.themeStyle, screen: screen, navigation: drawNavigation,
                                               nosGlowIntensity: snapshot.nosGlowIntensity,
                                               centerNOSPhase: snapshot.centerNOSPhase)
-            if let nativeStore {
-                nativeStore.draw(on: target, powerFX: powerFX, reactiveFX: reactiveFX, telemetry: s)
+            switch storeDrawing {
+            case .native(let native):
+                native.draw(on: target, powerFX: powerFX, reactiveFX: reactiveFX, telemetry: s)
                 return
+            case let .vector(id, digest, vector):
+                let cachedPaths: VectorPathCache
+                if let existing = vectorCache, existing.digest == digest {
+                    cachedPaths = existing
+                } else {
+                    let paths = vector.makePaths()
+                    cachedPaths = VectorPathCache(digest: digest, paths: paths, graphics: target.preparePaths(paths))
+                    vectorCache = cachedPaths
+                }
+                target.cachedPaths = cachedPaths.graphics
+                vector.draw(id: id, on: target, paths: cachedPaths.paths, powerFX: powerFX,
+                            reactiveFX: reactiveFX, telemetry: s)
+                return
+            case nil:
+                break
             }
             switch theme {
             case .sport: drawCyberSportTheme(canvas: target, powerFX: powerFX, reactiveFX: reactiveFX, s: s)
@@ -94,6 +117,7 @@ final class NinebotThemeRenderer {
 }
 
 private final class NinebotThemeGraphics: NinebotThemeCanvas {
+    var cachedPaths: [ObjectIdentifier: CGPath] = [:]
     private let ctx: CGContext
     private let colorSpace: CGColorSpace
     private let fontProvider: NinebotThemeRenderer
@@ -533,7 +557,12 @@ private final class NinebotThemeGraphics: NinebotThemeCanvas {
         return (clamped * 2.0 > minDim) ? max(0, clamped.nextDown) : clamped
     }
 
+    func preparePaths(_ paths: [DashPath]) -> [ObjectIdentifier: CGPath] {
+        Dictionary(uniqueKeysWithValues: paths.map { (ObjectIdentifier($0), cgPath($0)) })
+    }
+
     private func cgPath(_ path: DashPath) -> CGPath {
+        if let cached = cachedPaths[ObjectIdentifier(path)] { return cached }
         let out = CGMutablePath()
         for op in path.ops {
             switch op {

@@ -223,10 +223,20 @@ def validate_vector_scene(data: dict, field: str) -> None:
         fail(field, "maximum of 180 drawing commands")
     if type(data["navigation"]) is not bool:
         fail(field + ".navigation", "expected a boolean")
+    path_cost = 0
     for group, commands in (("background", background), ("layers", layers)):
         for index, command in enumerate(commands):
             validate_vector_command(command, f"{field}.{group}[{index}]", len(paths),
                                     background=group == "background")
+            opcode = command[0]
+            if opcode in {"path", "stroke"}:
+                path_cost += len(paths[command[1]])
+            elif opcode == "portrait":
+                path_cost += sum(len(paths[ink[0]]) for ink in command[2])
+            elif opcode == "speed":
+                path_cost += 4 * max(len(paths[digit]) for digit in command[3])
+    if path_cost > 60_000:
+        fail(field, "maximum of 60,000 path instructions per frame")
     if not any(command[0] == "speed" for command in layers):
         fail(field + ".layers", "expected a speed command")
 

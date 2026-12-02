@@ -117,12 +117,12 @@ final class DashboardRenderer: @unchecked Sendable {
 
     private func draw(_ theme: DashboardTheme, downloaded: DownloadedThemeStore.Installed?, on canvas: DashCanvas,
                       snapshot: TelemetrySnapshot, showsNavigation: Bool) {
-        let nativeTheme = downloaded?.nativeTheme
-        if let downloaded, nativeTheme == nil {
+        let storeDrawing = downloaded?.referenceDrawing
+        if let downloaded, storeDrawing == nil {
             downloaded.bundle.draw(on: canvas, snapshot: snapshot, showsNavigation: showsNavigation)
         } else {
             theme.draw(on: canvas, snapshot: snapshot, showsNavigation: showsNavigation,
-                       reference: referenceThemes, nativeStore: nativeTheme)
+                       reference: referenceThemes, storeDrawing: storeDrawing)
         }
     }
 }
