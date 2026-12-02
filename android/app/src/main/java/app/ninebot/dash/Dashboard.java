@@ -12,8 +12,8 @@ import java.io.*;
 import java.util.*;
 
 final class Dashboard {
-    static final String[] IDS={"sport","trackpro","daylight","bmwSport","hyperdrive","firefly","blade","kinetik","virtualCockpit","navHUD","warpTunnel"};
-    static final String[] NAMES={"运动霓虹","赛道遥测","极简高亮","宝马运动","超维引擎","流萤·萨姆","锋线竞速","动能竞速","超跑座舱","战机导航","曲速穿梭"};
+    static final String[] IDS=GeneratedDashboardThemeRegistry.ids;
+    static final String[] NAMES=GeneratedDashboardThemeRegistry.names;
     static final int[] LIMITS={25,40,60,80,100,120};
     private static final Typeface TIRE_PRESSURE_FONT = Typeface.create("sans-serif-black", Typeface.NORMAL);
     private static final Typeface TIRE_TEMPERATURE_FONT = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P

@@ -63,6 +63,7 @@ func drawCyberSportTheme(
         x1: wr.midX, y1: wr.minY, x2: wr.midX, y2: wr.maxY,
         colors: [rgba(8.0, 12.0, 22.0), rgba(5.0, 7.0, 13.0)]
     )
+    // DASHX-ANDROID-WALLPAPER
     canvas.drawNOSBackdrop()
 
     let heroR = stage.upperHeroSlot.rect
@@ -283,8 +284,8 @@ private func drawCyberCenterSpeedometer(
         drawSharedLoadReadoutWidget(canvas: canvas, slot: portalSlot, ctx: ctx, pal: pal, skew: 0.0, showSubtitle: true)
     }
     drawNOSArc(canvas: canvas, ctx: ctx, cx: cx, cy: cy,
-               radius: radius + mPx(m, 18), start: startDeg, end: startDeg + sweepDeg,
-               labelX: cx, labelY: cy + radius + mHy(m, 30))
+               radius: radius + mPx(m, 18.0), start: startDeg, end: startDeg + sweepDeg,
+               labelX: cx, labelY: cy + radius + mHy(m, 30.0))
 }
 
 private func drawCyberLoadArcCard(

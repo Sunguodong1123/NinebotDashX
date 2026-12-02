@@ -4,11 +4,12 @@ import Foundation
 import UIKit
 
 final class DashboardPreviewState: ObservableObject {
-    @Published var frame: (image: UIImage, showsTireExample: Bool)?
+    @Published var frame: UIImage?
 }
 
 final class DashboardStockState: ObservableObject {
     @Published var reading = StockVehicleReadings()
+    @Published var batterySummary: String?
 }
 
 /// Central orchestrator: sensors -> telemetry snapshot -> render -> stream/encode,
@@ -32,8 +33,9 @@ final class DashboardController: ObservableObject {
     private var localCarPlayStartupTask: Task<Void, Never>?
     private let localCarPlayTransport = SameDeviceProbe()
     private let localCarPlayKeepAlive = BackgroundKeepAlive()
-    private var nativeMapFrames: CarWithinMapVideo?
-    private var beforeNavigation: DashboardTheme?
+    private var nativeMapFrames: CarWithinMapVideo? {
+        didSet { rideNavigation.usesCarPlayVideo = nativeMapFrames != nil }
+    }
     let stockUI = DashboardStockState()
     @Published private(set) var uiSpeedSource = DashboardSpeedSource.waiting
     @Published private(set) var uiConnected = false
@@ -66,9 +68,6 @@ final class DashboardController: ObservableObject {
     private var speedHistory: [Double] = []
     private var powerHold = MotorPowerPeakHold()
     private var historyAt = Date.distantPast
-    @Published var cockpitReferenceWatts: Int? {
-        didSet { UserDefaults.standard.set(cockpitReferenceWatts, forKey: "powerMax.referenceWatts") }
-    }
     @Published var powerPercentEnabled = false {
         didSet {
             UserDefaults.standard.set(powerPercentEnabled, forKey: "dashboard.powerPercentEnabled")
@@ -198,8 +197,6 @@ final class DashboardController: ObservableObject {
         fusion.gpsInternalLagSeconds = speedSensitivityLevel.rawValue
         let savedLimit = UserDefaults.standard.integer(forKey: "dashboard.dialLimit")
         dialLimit = SpeedometerScale.maximum(for: savedLimit)
-        let reference = UserDefaults.standard.integer(forKey: "powerMax.referenceWatts")
-        cockpitReferenceWatts = TelemetrySnapshot.validPowerReference.contains(reference) ? reference : nil
         powerPercentEnabled = UserDefaults.standard.bool(forKey: "dashboard.powerPercentEnabled")
         powerPercentReference = PowerPercentDisplay(
             driveWatts: UserDefaults.standard.integer(forKey: "dashboard.powerPercentDriveWatts"),
@@ -229,20 +226,10 @@ final class DashboardController: ObservableObject {
         fusion.onHeading = { [weak self] degrees in self?.rideNavigation.updateCompass(degrees) }
         fusion.onLocation = { [weak self] fix in
             guard let self else { return }
-            self.rideNavigation.cruiseMapVisible = self.rideNavigation.enabled && self.theme == .navHUD && !self.localCarPlayActive && (self.rideNavigation.car || !self.demoMode)
+            self.rideNavigation.ridingCruiseMapVisible = self.rideNavigation.enabled && self.theme == .navHUD && !self.demoMode
             self.rideNavigation.locate(fix)
         }
-        rideNavigation.onActive = { [weak self] active in
-            guard let self else { return }
-            if active && self.rideNavigation.car {
-                if self.beforeNavigation == nil { self.beforeNavigation = self.theme }
-                self.theme = .navHUD
-            } else if !active {
-                if self.rideNavigation.enabled, self.theme == .navHUD, let previous = self.beforeNavigation { self.theme = previous }
-                self.beforeNavigation = nil
-            }
-            self.renderPreviewNow()
-        }
+        rideNavigation.onActive = { [weak self] _ in self?.renderPreviewNow() }
         fusion.onLog = { [weak self] in self?.logStore.log($0) }
         streamer.onLog = { [weak self] in self?.logStore.log($0) }
         streamer.onConfirmedHeartbeat = { [weak self] id, receivedAt in
@@ -351,8 +338,6 @@ final class DashboardController: ObservableObject {
             localCarPlayStatus = "请先导入有效的 CarPlay 配件认证身份。"
             return
         }
-        rideNavigation.cruiseMapVisible = false
-        theme = .navHUD
         localCarPlayActive = true
         localCarPlayStatus = "正在启动本机 CarPlay…"
         let id = UUID()
@@ -448,7 +433,6 @@ final class DashboardController: ObservableObject {
         localCarPlayActive = false
         nativeMapFrames?.stop()
         nativeMapFrames = nil
-        rideNavigation.cruiseMapVisible = rideNavigation.enabled && theme == .navHUD && (rideNavigation.car || !demoMode)
         localCarPlayStatus = ""
         previewEpoch &+= 1
         renderPreviewNow()
@@ -651,13 +635,22 @@ final class DashboardController: ObservableObject {
         }
 
         let uptime = ProcessInfo.processInfo.systemUptime
+        let brakingSince = speedSelector.brakingRead(for: fusion.brakingEventAt,
+            enabled: hybridSpeedEnabled && speedSensitivityEnabled && !demoMode && vehicle.phase == .active,
+            previousWheel: snapshot.stockVehicle.speedKph, at: uptime)
         let stock = vehicle.pollStockTelemetry(at: uptime, includeSpeed: hybridSpeedEnabled,
-                                               canSyncStatusTheme: streaming && !waitingForPower && streamer.state == .streaming)
+                                               canSyncStatusTheme: streaming && !waitingForPower && streamer.state == .streaming,
+                                               brakingSince: brakingSince)
         stock.apply(to: &s)
+        if uptime - lastStockUI >= 0.5 {
+            lastStockUI = uptime
+            updateStockReadout(s)
+        }
         let fix = fusion.speedFix(at: now)
         (s.speedKph, s.speedSource) = speedSelector.select(bluetooth: hybridSpeedEnabled ? stock.speedKph : nil,
             gps: fix?.kph, fixTime: fix?.time, phoneSpeed: (fix?.kph ?? 0) <= 1.5 ? 0 : fusion.speedKph,
-            compensatedGPSSpeed: speedSensitivityEnabled ? fusion.speedKph : nil)
+            compensatedGPSSpeed: speedSensitivityEnabled ? fusion.speedKph : nil,
+            wheelRequestAt: stock.speedRequestAt, now: uptime)
 
         trip.record(speed: s.speedKph, watts: s.vehiclePowerWatts, at: uptime)
         s.tripDistanceKm = trip.distanceKm
@@ -679,7 +672,6 @@ final class DashboardController: ObservableObject {
         let dialOutput = gauge.easedDialOutput(from: snapshot.roundDialOutput ?? 0, elapsed: dt)
         s.roundDialOutput = dialOutput
         let animatingDial = (theme == .bmwSport || theme == .sport) && abs(dialOutput - gauge.output) > 0.002
-        s.cockpitReferenceWatts = cockpitReferenceWatts
         s.dialLimit = dialLimit
         s.avgSpeedKph = s.tripDurationSec > 0 ? s.tripDistanceKm * 3600 / s.tripDurationSec : 0
         if now.timeIntervalSince(historyAt) >= 1 {
@@ -698,25 +690,42 @@ final class DashboardController: ObservableObject {
         snapshot = s
         if uiSpeedSource != s.speedSource { uiSpeedSource = s.speedSource }
         if uiConnected != s.dashboardConnected { uiConnected = s.dashboardConnected }
-        if uptime - lastStockUI >= 0.5 {
-            lastStockUI = uptime
-            let uiStock = stockUI.reading
-            if uiStock.watts != stock.watts || uiStock.batteryPercent != stock.batteryPercent ||
-                uiStock.rangeKm != stock.rangeKm || uiStock.rangeMode != stock.rangeMode {
-                stockUI.reading = stock
-            }
-        }
 
         watchVehicleNavigation()
 
         let foreground = UIApplication.shared.applicationState != .background
-        let carPlayPreview = localCarPlayActive && theme == .navHUD
         let animatedPreview = theme.isContinuousDynamic || s.isSimulated || s.stockVehicle.nosReleaseStartedAt != nil || s.speedKph > 0.5
             || abs(s.vehiclePowerWatts ?? 0) > 15
-        let previewInterval = (animatedPreview || carPlayPreview || animatingDial) ? 0.061 : 0.19
+        let previewInterval = (animatedPreview || localCarPlayActive || animatingDial) ? 0.061 : 0.19
         let wantsPreview = foreground && previewOnScreen && !previewCovered && (wallpapers.isAnimated(theme) || resourceGIF != nil || uptime - lastPreviewAt >= previewInterval)
         let sendVideo = streaming && !waitingForPower && (streamer.state == .streaming || streamer.state == .waitingReply)
         requestFrame(preview: wantsPreview, video: sendVideo, at: uptime)
+    }
+
+    private func updateStockReadout(_ live: TelemetrySnapshot) {
+        let stock = live.stockVehicle
+        let previous = stockUI.reading
+        if stock.watts != previous.watts || stock.batteryPercent != previous.batteryPercent ||
+            stock.rangeKm != previous.rangeKm || stock.rangeMode != previous.rangeMode {
+            stockUI.reading = stock
+        }
+
+        let summary: String?
+        switch (live.batterySource, live.batteryPercent) {
+        case (.vehicleBLE, let percent?):
+            let voltage = live.batteryVoltage.map { String(format: " · ANT %.1f V", $0) } ?? ""
+            summary = "原厂 \(percent)%\(voltage)"
+        case (.antBMS, let percent?):
+            let voltage = live.batteryVoltage.map { String(format: " · %.1f V", $0) } ?? ""
+            summary = "ANT BMS \(percent)%\(voltage)"
+        case (.xiaoha, let percent?):
+            summary = "小哈 \(percent)%"
+        default:
+            summary = nil
+        }
+        if stockUI.batterySummary != summary {
+            stockUI.batterySummary = summary
+        }
     }
 
     private var canShowPreviewTireExample: Bool {
@@ -729,14 +738,15 @@ final class DashboardController: ObservableObject {
         drawingFrame = true
         if wantsPreview { lastPreviewAt = uptime }
         var frame = snapshot
-        frame.powerPercentDisplay = powerPercentEnabled ? powerPercentReference : nil
+        frame.powerPercentReference = powerPercentReference
+        frame.powerPercentEnabled = powerPercentEnabled
         let theme = self.theme, s = frame, session = udpSession, epoch = previewEpoch
         let wallpaper = wallpaperFrame(at: uptime), style = styles[theme.rawValue] ?? ThemeStyle()
         let showsTireExample = wantsPreview && !video && canShowPreviewTireExample
         let showsNavigation = rideNavigation.enabled
-        var guidance = showsNavigation && (!rideNavigation.car || theme == .navHUD)
+        var guidance = showsNavigation && !rideNavigation.car
             ? rideNavigation.frame : GuidanceFrame()
-        if theme == .navHUD && showsNavigation && rideNavigation.car {
+        if showsNavigation && rideNavigation.car {
             if let nativeMapFrames {
                 let video = nativeMapFrames.displayFrame()
                 guidance = rideNavigation.carFrame(liveVideo: true, image: video.image)
@@ -788,7 +798,7 @@ final class DashboardController: ObservableObject {
                     }
                     if let image = completed.1, self.previewOnScreen, !self.previewCovered,
                        !showsTireExample || self.canShowPreviewTireExample {
-                        self.preview.frame = (image, showsTireExample)
+                        self.preview.frame = image
                     }
                 }
             }

@@ -13,6 +13,7 @@ struct GuidanceFrame {
     var travelAngle: CGFloat { travelHeading.map { $0 * .pi / 180 } ?? bearing }
     var mapAngle: CGFloat { headingUp ? travelAngle : 0 }
     var car = false
+    var carPlay = false
     var carImage: UIImage?, carPin: CGPoint?
     var carNotice = ""
     var carImageCaption: String?

@@ -8,6 +8,113 @@ public final class Regression {
     static byte[] hex(String s){byte[] b=new byte[s.length()/2];for(int i=0;i<b.length;i++)b[i]=(byte)Integer.parseInt(s.substring(i*2,i*2+2),16);return b;}
     static byte[] ascii(String s){return s.getBytes(StandardCharsets.UTF_8);}
     static void same(byte[] actual,String expected){check(Arrays.equals(actual,hex(expected)),"wire vector");}
+
+    private static Ride movingBrakeFixture(boolean authenticated, boolean projection) {
+        Ride ride = new Ride();
+        ride.authenticated = authenticated;
+        ride.setBrakeAssistAvailable(projection);
+        ride.heartbeat(1000);
+        ride.gps(1000, 36, 0, 0);
+        ride.wheelReading(30, 1000, 970);
+        ride.gps(1500, 36, 0, 0);
+        return ride;
+    }
+
+    private static void sampleBrake(Ride ride, long from, long to, double forwardG, double rotation) {
+        for (long t = from; t <= to; t += 20) ride.observeBraking(forwardG, rotation, t);
+    }
+
+    private static void verifyHardBrakePriority() {
+        Ride ride = movingBrakeFixture(true, true);
+        sampleBrake(ride, 1600, 1660, -.45, .2);
+        check(!ride.takeBrakeWheelRefresh(1660), "an early sensor sample cannot rush a wheel read");
+        ride.observeBraking(-.45, .2, 1680);
+        check(ride.takeBrakeWheelRefresh(1680) && !ride.takeBrakeWheelRefresh(1681),
+              "one priority wheel read per confirmed braking episode");
+        check(ride.snapshot(1680,80).speed==36, "old vehicle speed cannot override GPS");
+        ride.wheelReading(19,1690,1675);
+        check(ride.snapshot(1690,80).speed==36, "pre-trigger request cannot override GPS");
+        ride.wheelReading(24,1720,1700);
+        check(ride.snapshot(1720,80).speed==36, "high-range wheel data cannot override GPS");
+        ride.wheelReading(12,1740,1721);
+        Ride showingBrake = ride.snapshot(1740,80);
+        check(showingBrake.speed==12 && showingBrake.field("source").equals("蓝牙车速")
+              && ride.speedSourceAt(1740).equals("蓝牙车速") && ride.peak==36,
+              "only fresh post-trigger wheel speed and its display label override the ordinary estimator");
+        ride.wheelReading(0,1850,1800);
+        check(ride.snapshot(1850,80).speed==0, "valid stopped wheel remains authoritative during hold");
+        sampleBrake(ride, 1860, 2480, -.45, .2);
+        ride.gps(2500,36,0,0);
+        sampleBrake(ride, 2500, 3180, -.45, .2);
+        check(ride.snapshot(3179,80).speed==0 && ride.snapshot(3180,80).speed==0
+              && !ride.takeBrakeWheelRefresh(3180), "stale high GPS cannot cause a rebound or queue another read");
+        ride.gps(3200,2.5,0,0);
+        sampleBrake(ride, 3200, 3360, -.05, .2);
+        ride.gps(3370,36,0,0);
+        ride.wheelReading(18,3380,3370);
+        check(ride.snapshot(3380,80).speed==18, "GPS latch needs a new sustained high-speed series after convergence");
+        sampleBrake(ride, 3400, 3480, -.45, .2);
+        check(ride.takeBrakeWheelRefresh(3480), "brake release rearms the next episode");
+        ride.setBrakeAssistAvailable(false);
+        ride.setBrakeAssistAvailable(true);
+        sampleBrake(ride, 3500, 3580, -.45, .2);
+        check(!ride.takeBrakeWheelRefresh(3580), "standby clears pending requests and previous motion evidence");
+
+        Ride rotated = movingBrakeFixture(true, true);
+        sampleBrake(rotated, 1600, 1740, -.55, 1.1);
+        check(!rotated.takeBrakeWheelRefresh(1740), "phone rotation cannot trigger priority");
+        rotated.observeBraking(-.55, .2, 1760);
+        rotated.observeBraking(-.55, .2, 1880);
+        check(!rotated.takeBrakeWheelRefresh(1880), "a missing stream of motion samples breaks debounce");
+        sampleBrake(rotated, 1900, 2000, -.22, .2);
+        check(!rotated.takeBrakeWheelRefresh(2000), "ordinary deceleration stays on normal speed arbitration");
+
+        Ride offline = movingBrakeFixture(false, true);
+        sampleBrake(offline, 1600, 1720, -.55, .2);
+        check(!offline.takeBrakeWheelRefresh(1720), "unauthenticated link cannot trigger priority");
+        Ride standby = movingBrakeFixture(true, false);
+        sampleBrake(standby, 1600, 1720, -.55, .2);
+        check(!standby.takeBrakeWheelRefresh(1720), "authenticated standby cannot trigger priority");
+        Ride motionDisabled = movingBrakeFixture(true, true);
+        sampleBrake(motionDisabled, 1600, 1680, -.45, .2);
+        motionDisabled.clearBrakeAssist();
+        check(!motionDisabled.takeBrakeWheelRefresh(1690), "disabling motion clears a pending request");
+        Ride gpsOnly = movingBrakeFixture(true, true);
+        gpsOnly.setHybrid(false);
+        sampleBrake(gpsOnly, 1600, 1720, -.55, .2);
+        check(!gpsOnly.takeBrakeWheelRefresh(1720), "GPS-only mode cannot trigger priority");
+        Ride staleWheel = movingBrakeFixture(true, true);
+        sampleBrake(staleWheel, 2500, 2640, -.55, .2);
+        check(!staleWheel.takeBrakeWheelRefresh(2640), "stale wheel cannot establish prior movement");
+        staleWheel.wheelReading(6,2660,2650);
+        sampleBrake(staleWheel, 2680, 2820, -.55, .2);
+        check(!staleWheel.takeBrakeWheelRefresh(2820), "low wheel speed cannot establish prior movement");
+
+        Ride late = movingBrakeFixture(true, true);
+        sampleBrake(late, 1600, 1680, -.45, .2);
+        late.wheelReading(24,3080,3040);
+        late.gps(3140,36,0,0);
+        check(!late.takeBrakeWheelRefresh(3180), "unserviced priority request expires after the minimum hold");
+        late.wheelReading(10,3181,3180);
+        check(late.snapshot(3181,80).speed==36, "late wheel response cannot start a new priority hold");
+
+        Ride expiredWheel = movingBrakeFixture(true, true);
+        sampleBrake(expiredWheel, 1600, 1680, -.45, .2);
+        expiredWheel.wheelReading(10,1740,1691);
+        expiredWheel.gps(3150,36,0,0);
+        check(expiredWheel.snapshot(3239,80).speed==10 && expiredWheel.snapshot(3240,80).speed==36,
+              "normal GPS fallback resumes when wheel speed expires");
+
+        Ride risingWheel = movingBrakeFixture(true, true);
+        sampleBrake(risingWheel, 1600, 1680, -.45, .2);
+        risingWheel.wheelReading(12,1740,1691);
+        check(risingWheel.snapshot(1740,80).speed==12, "fresh reliable low-range wheel takes priority");
+        risingWheel.wheelReading(23,1800,1770);
+        risingWheel.gps(2000,36,0,0);
+        risingWheel.gps(2500,36,0,0);
+        check(risingWheel.snapshot(2500,80).speed==36, "a high-range speed releases priority and GPS may requalify");
+    }
+
     private static void verifyNos() {
         Ride ride = new Ride();
         check(!ride.readNos(hex("6401"), 1000) && ride.nosPercent(1000) == null, "NOS requires authentication");
@@ -43,6 +150,49 @@ public final class Regression {
         ride.clearVehicle();
         check(ride.snapshot(4500, 80).nosPercent(4500) == null, "disconnect clears NOS");
 
+        Ride acceleration = new Ride();
+        acceleration.authenticated = true;
+        acceleration.reading(0xbd, 0, 5000);
+        acceleration.readNos(hex("6401"), 5000);
+        check(acceleration.readNos(hex("6301"), 5250) && !acceleration.nosReleasing(5250),
+              "a 1% NOS drop waits for drive power when the prior reading is zero");
+        acceleration.readNos(hex("6301"), 5500);
+        acceleration.reading(0xbd, 500, 5600);
+        check(acceleration.nosReleasing(5600) && acceleration.nosGlowIntensity(5600) == 0
+                && acceleration.snapshot(5770, 80).nosGlowIntensity(5770) > .99,
+              "later power confirms the drop and starts the full pulse at confirmation");
+        acceleration.reading(0xbd, -300, 5800);
+        acceleration.readNos(hex("6201"), 5900);
+        acceleration.reading(0xbd, 500, 6000);
+        check(!acceleration.nosReleasing(6000), "recent regeneration rejects the drop");
+        acceleration.reading(0xbd, 0, 6100);
+        acceleration.readNos(hex("6101"), 6200);
+        acceleration.reading(0xbd, 500, 6600);
+        check(!acceleration.nosReleasing(6600), "late power cannot confirm an expired NOS drop");
+        acceleration.reading(0xbd, 0, 6700);
+        acceleration.readNos(hex("6001"), 6800);
+        acceleration.readNos(hex("6101"), 6900);
+        acceleration.reading(0xbd, 500, 6950);
+        check(!acceleration.nosReleasing(6950), "refill cancels a pending drop");
+        acceleration.reading(0xbd, 0, 7000);
+        acceleration.readNos(hex("6001"), 7100);
+        acceleration.reading(0xbd, 0, 7125);
+        acceleration.reading(0xbd, 500, 7150);
+        check(!acceleration.nosReleasing(7150), "a new zero-power reply cancels a pending drop");
+        acceleration.reading(0xbd, 0, 7200);
+        acceleration.readNos(hex("5f01"), 7300);
+        acceleration.clearNosRelease();
+        acceleration.reading(0xbd, 500, 7400);
+        check(acceleration.nosPercent(7400) == 95 && !acceleration.nosReleasing(7400),
+              "a read timeout clears pending release while retaining a recent charge baseline");
+        acceleration.reading(0xbd, 500, 8000);
+        acceleration.readNos(hex("6401"), 8750);
+        acceleration.readNos(hex("6301"), 9000);
+        check(acceleration.nosReleasing(9000) && !acceleration.nosReleasing(9250),
+              "an active release is hidden when its power evidence expires");
+        acceleration.reading(0xbd, 600, 9300);
+        check(!acceleration.nosReleasing(9300), "new power does not revive the hidden pulse");
+
         Ride.AccelerationDisplayFilter display = new Ride.AccelerationDisplayFilter();
         check(Ride.demo(80000, 80, display, 0).nosPercent(80000) == 100, "demo starts full");
         Ride releasing = Ride.demo(83000, 80, display, 3000);
@@ -52,6 +202,7 @@ public final class Regression {
         check(refill.nosPercent(84800) == 42 && !refill.nosReleasing(84800), "demo ends release before refill");
     }
     public static void main(String[] args)throws Exception{
+        verifyHardBrakePriority();
         Ride.AccelerationDisplayFilter gauge = new Ride.AccelerationDisplayFilter();
         long sample = 0;
         for (int i = 0; i < 60; i++) {

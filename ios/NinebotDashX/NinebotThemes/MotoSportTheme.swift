@@ -85,6 +85,7 @@ func drawMotoSportTheme(
         x1: wr.midX, y1: wr.minY, x2: wr.midX, y2: wr.maxY,
         colors: [rgba(14.0, 19.0, 26.0), rgba(8.0, 11.0, 16.0), rgba(12.0, 16.0, 23.0)]
     )
+    // DASHX-ANDROID-WALLPAPER
     canvas.drawNOSBackdrop()
     canvas.drawRadialGlow(
         cx: stage.upperHeroSlot.rect.minX + stage.upperHeroSlot.rect.width * 0.50,
@@ -97,7 +98,7 @@ func drawMotoSportTheme(
     // 1. Dynamic Navigation Viewport (mounts in-place & mirrors automatically on top-left keepout)
     drawNavViewportWidget(canvas: canvas, slot: stage.navSlot, slideOffsetX: stage.navSlideOffsetX)
 
-    let maxScale = dMax(40.0, s.maxScaleKmh)
+    let maxScale = dMax(s.minimumReactiveSpeedScale, s.maxScaleKmh)
     let orangeSpeed = maxScale * 0.75
     let redSpeed = maxScale * 0.875
 
@@ -639,7 +640,7 @@ private func drawMotoPowerGauge(
     drawNOSArc(canvas: canvas, ctx: ctx, cx: cx, cy: cy,
                radius: radius + scaleWidth * 1.32 + mPx(m, 2.5),
                start: scaleStart + (compact ? 12.0 : 0.0), end: zeroAngle + outputSweep,
-               labelX: cx, labelY: cy + radius + mHy(m, 19),
+               labelX: cx, labelY: cy + radius + mHy(m, 19.0),
                gap: (zeroAngle - 4)...(zeroAngle + 4))
 
     if pm > 0.02 {

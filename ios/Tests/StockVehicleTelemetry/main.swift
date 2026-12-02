@@ -88,6 +88,8 @@ reply(.nos, [100,1], at: 0.26)
 precondition(request(0.395) == .power)
 reply(.power, [0x12,0xfd], at: 0.4)
 precondition(polls.readings(at: 0.41).watts == -750)
+precondition(request(0.51) == .nos)
+reply(.nos, [100,1], at: 0.52)
 precondition(request(0.66) == .power)
 reply(.power, [0, 0], at: 0.68)
 precondition(polls.readings(at: 0.7).watts == 0 && messages.count == 7)
@@ -265,6 +267,73 @@ for tick in 0..<100 {
 precondition(polls.readings(at: 100).speedKph == nil)
 print("PASS hybrid crossover, distinct GPS fixes, stationary zero, fallback and GPS-only polling")
 
+var detector = HardBrakingDetector()
+for sample in 0...8 {
+    detector.ingest(forwardG: -0.5, angularRate: 1.4, at: Double(sample) * 0.02)
+}
+precondition(detector.eventAt == nil)
+for sample in 0...5 {
+    detector.ingest(forwardG: -0.36, angularRate: 0.25, at: 1 + Double(sample) * 0.02)
+}
+let brakeEvent = detector.eventAt!
+detector.ingest(forwardG: -0.5, angularRate: 0.1, at: 1.12)
+precondition(detector.eventAt == brakeEvent)
+for sample in 0...8 {
+    detector.ingest(forwardG: 0, angularRate: 0.1, at: 1.14 + Double(sample) * 0.02)
+}
+for sample in 0...5 {
+    detector.ingest(forwardG: -0.36, angularRate: 0.25, at: 1.34 + Double(sample) * 0.02)
+}
+precondition(detector.eventAt! > brakeEvent)
+
+var brakePoller = StockVehicleTelemetry()
+func brakeRequest(_ now: Double, event: Double? = nil, hybrid: Bool = true) -> StockVehicleField? {
+    brakePoller.next(at: now, canSend: true, includeSpeed: hybrid, includeTires: false,
+                     brakingSince: event, report: { _ in })
+}
+func brakeReply(_ field: StockVehicleField, word: UInt8, at now: Double) {
+    brakePoller.accept(VehicleBLEFrame(src: 1, dst: 0x3e, command: 4, index: field.rawValue,
+                                       payload: Data([word, 0])), at: now) { _ in }
+}
+precondition(brakeRequest(0) == .battery)
+precondition(brakeRequest(0.1, event: 0.05) == nil)
+brakeReply(.battery, word: 70, at: 0.12)
+precondition(brakeRequest(0.13, event: 0.05) == .speed)
+brakeReply(.speed, word: 100, at: 0.14)
+precondition(brakePoller.readings(at: 0.15).speedRequestAt == 0.13)
+precondition(brakeRequest(0.15, event: 0.05) == .range)
+precondition(brakePoller.readings(at: 1.65).speedRequestAt == nil)
+brakePoller = StockVehicleTelemetry()
+precondition(brakeRequest(0.13, event: 0.05, hybrid: false) == .battery)
+brakePoller = StockVehicleTelemetry()
+precondition(brakeRequest(0.13, event: 0.05) == .speed)
+precondition(brakeRequest(1, event: 0.05) == .battery)
+brakeReply(.battery, word: 70, at: 1.01)
+precondition(brakeRequest(1.04, event: 1.03) == .range, "Urgent read must respect speed failure backoff")
+
+var brakeSelector = DashboardSpeedSelector()
+func brakingSpeed(_ wheel: Double?, _ gps: Double?, _ fix: Double, requestAt: Double?, now: Double)
+    -> (Double, DashboardSpeedSource) {
+    brakeSelector.select(bluetooth: wheel, gps: gps, fixTime: fix, phoneSpeed: gps ?? 0,
+                         wheelRequestAt: requestAt, now: now)
+}
+precondition(brakingSpeed(24, 31, 12, requestAt: 1, now: 1.1) == (24, .bluetooth))
+precondition(brakingSpeed(24, 32, 13, requestAt: 1.5, now: 1.9) == (32, .gps))
+precondition(brakeSelector.brakingRead(for: 2, enabled: true, previousWheel: 24, at: 2.01) == 2)
+precondition(brakingSpeed(10, 32, 13, requestAt: 1.99, now: 2.02) == (32, .gps))
+precondition(brakingSpeed(24, 32, 13, requestAt: 2.03, now: 2.04) == (32, .gps))
+precondition(brakingSpeed(10, 32, 13, requestAt: 2.2, now: 2.3) == (10, .bluetooth))
+precondition(brakingSpeed(9, 32, 14, requestAt: 3.9, now: 4) == (9, .bluetooth))
+precondition(brakingSpeed(9, 12, 15, requestAt: 4.3, now: 4.4) == (9, .bluetooth))
+precondition(brakingSpeed(9, 12, 15, requestAt: 4.3, now: 4.5) == (9, .bluetooth))
+precondition(brakingSpeed(24, 31, 16, requestAt: 4.9, now: 5) == (24, .bluetooth))
+precondition(brakingSpeed(24, 33, 17, requestAt: 5.9, now: 6) == (33, .gps))
+precondition(brakeSelector.brakingRead(for: 6.1, enabled: true, previousWheel: 24, at: 6.2) == 6.1)
+precondition(brakingSpeed(10, 32, 18, requestAt: 6.3, now: 6.4) == (10, .bluetooth))
+precondition(brakingSpeed(nil, 18, 19, requestAt: nil, now: 8) == (18, .gps))
+precondition(brakeSelector.brakingRead(for: 6.1, enabled: true, previousWheel: 24, at: 8) == nil)
+print("PASS hard braking, legacy wheel cap, fresh priority query, stale GPS rebound, and BLE loss")
+
 let packet: [UInt8] = [1, 0, 130, 120, 70, 65, 0, 0, 0, 0]
 let expected = StockTires(frontPressureBar: 2.4, frontTemperatureC: 25, rearPressureBar: 2.6, rearTemperatureC: 30)
 precondition(StockTires.decode(Data(packet)) == expected)
@@ -322,57 +391,91 @@ for invalid: [UInt8] in [[100, 0], [255, 0], [101, 1], [255, 255], [1], [1, 1, 0
 }
 
 polls = StockVehicleTelemetry()
-func reachNos(after start: TimeInterval, watts: Int16) -> TimeInterval {
+func reachStockField(_ target: StockVehicleField = .nos, after start: TimeInterval,
+                     watts: Int16, remaining: UInt8 = 100) -> TimeInterval {
     let bits = UInt16(bitPattern: watts)
     for offset in 0..<100 {
         let now = start + Double(offset) * 0.04
         guard let field = request(now) else { continue }
-        if field == .nos { return now }
-        let payload = field == .power ? [UInt8(truncatingIfNeeded: bits), UInt8(bits >> 8)] : [0, 0]
+        if field == target { return now }
+        let payload: [UInt8]
+        switch field {
+        case .power: payload = [UInt8(truncatingIfNeeded: bits), UInt8(bits >> 8)]
+        case .nos: payload = [remaining, 1]
+        default: payload = [0, 0]
+        }
         reply(field, payload, at: now + 0.01)
     }
-    preconditionFailure("waiting for NOS request")
+    preconditionFailure("waiting for \(target) request")
 }
 
-var time = reachNos(after: 0, watts: 1600)
+var time = reachStockField(after: 0, watts: 1600)
 reply(.nos, [100,1], at: time + 0.01, source: 4)
 precondition(polls.readings(at: time + 0.01).nosPercent == nil)
 reply(.nos, [100,1], at: time + 0.02)
 let firstNos = polls.readings(at: time + 0.02)
 precondition(firstNos.nosPercent == 100 && firstNos.nosReleaseStartedAt == nil)
 
-time = reachNos(after: time + 0.4, watts: 1600)
+time = reachStockField(after: time + 0.4, watts: 1600)
 let onset = time + 0.01
 reply(.nos, [94,1], at: onset)
 precondition(polls.readings(at: time + 0.02).nosReleaseStartedAt == onset)
-time = reachNos(after: time + 0.4, watts: 1600)
+time = reachStockField(after: time + 0.4, watts: 1600)
 reply(.nos, [90,1], at: time + 0.01)
 var nosFrame = TelemetrySnapshot()
 polls.readings(at: time + 0.02).apply(to: &nosFrame)
 precondition(nosFrame.stockVehicle.nosPercent == 90 && nosFrame.stockVehicle.nosReleaseStartedAt == onset)
 precondition(polls.readings(at: time + 1.3).nosReleaseStartedAt == nil)
 
-time = reachNos(after: time + 0.4, watts: 1600)
+time = reachStockField(after: time + 0.4, watts: 1600)
 reply(.nos, [91,1], at: time + 0.01)
 precondition(polls.readings(at: time + 0.02).nosReleaseStartedAt == nil)
-time = reachNos(after: time + 0.4, watts: -400)
+time = reachStockField(after: time + 0.4, watts: -400)
 reply(.nos, [84,1], at: time + 0.01)
 precondition(polls.readings(at: time + 0.02).nosPercent == 84 && polls.readings(at: time + 0.02).nosReleaseStartedAt == nil)
 
-time = reachNos(after: time + 2.6, watts: 1600)
+time = reachStockField(after: time + 2.6, watts: 1600)
 precondition(polls.readings(at: time).nosPercent == nil)
 reply(.nos, [75,1], at: time + 0.01)
 precondition(polls.readings(at: time + 0.02).nosReleaseStartedAt == nil)
-time = reachNos(after: time + 0.4, watts: 1600)
+time = reachStockField(after: time + 0.4, watts: 1600)
 reply(.nos, [68,1], at: time + 0.01)
 precondition(polls.readings(at: time + 0.02).nosReleaseStartedAt != nil)
-time = reachNos(after: time + 0.4, watts: 1600)
+time = reachStockField(after: time + 0.4, watts: 1600)
 reply(.nos, [255,255], at: time + 0.01)
 precondition(polls.readings(at: time + 0.02).nosPercent == nil && polls.readings(at: time + 0.02).nosReleaseStartedAt == nil)
 polls = StockVehicleTelemetry()
-time = reachNos(after: time + 0.1, watts: 1600)
+time = reachStockField(after: time + 0.1, watts: 1600)
 reply(.nos, [56,1], at: time + 0.01)
 precondition(polls.readings(at: time + 0.02).nosReleaseStartedAt == nil)
+
+for (initialWatts, replyDelay, confirm): (Int16, Double, Bool) in [
+    (0, 0.02, true), (0, 0.43, false), (-400, 0.02, false)
+] {
+    polls = StockVehicleTelemetry()
+    time = reachStockField(after: 0, watts: initialWatts)
+    reply(.nos, [100,1], at: time + 0.01)
+    let nextNos = reachStockField(after: time + 0.26, watts: initialWatts)
+    precondition(nextNos - time < 0.5)
+    reply(.nos, [99,1], at: nextNos + 0.01)
+    precondition(polls.readings(at: nextNos + 0.01).nosReleaseStartedAt == nil)
+    let nextPower = reachStockField(.power, after: nextNos + replyDelay,
+                                    watts: initialWatts, remaining: 99)
+    reply(.power, [0x40,0x06], at: nextPower + 0.01)
+    precondition(polls.readings(at: nextPower + 0.01).nosReleaseStartedAt == (confirm ? nextPower + 0.01 : nil))
+}
+
+polls = StockVehicleTelemetry()
+time = reachStockField(after: 0, watts: 1600)
+reply(.nos, [100,1], at: time + 0.01)
+let missedNos = reachStockField(after: time + 0.26, watts: 1600)
+let retryNos = reachStockField(after: missedNos + 0.36, watts: 1600)
+precondition(retryNos - missedNos < 0.6 && polls.readings(at: retryNos).nosPercent == 100)
+reply(.nos, [99,1], at: retryNos + 0.01)
+precondition(polls.readings(at: retryNos + 0.02).nosReleaseStartedAt == retryNos + 0.01)
+let secondMiss = reachStockField(after: retryNos + 0.26, watts: 1600)
+let secondRetry = reachStockField(after: secondMiss + 0.36, watts: 1600)
+precondition(request(secondRetry + 0.36) != .nos && polls.readings(at: secondRetry + 0.36).nosPercent == nil)
 
 polls = StockVehicleTelemetry()
 var nosAttempts: [TimeInterval] = []

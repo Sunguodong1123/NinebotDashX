@@ -148,6 +148,7 @@ func drawVirtualCockpitTheme(
 
     // 1. Pure pitch-black base across full screen
     canvas.fillRect(rect: DashRect(x: 0.0, y: 0.0, width: sp.width, height: sp.height), color: pal.bgPrimary)
+    // DASHX-ANDROID-WALLPAPER
 
     canvas.save()
     canvas.clipOutKeepouts()
@@ -160,9 +161,7 @@ func drawVirtualCockpitTheme(
     let mainCx = hero.midX
     let mainCy = work.minY + (footerTop - work.minY) * 0.51
     let mainOuterR = dMax(58.0, dMin(hero.width * 0.485, (footerTop - work.minY) * 0.475))
-    let navSlot = stage.navSlot.rect
-    let navigationRect = DashRect(x: navSlot.x + stage.navSlideOffsetX, y: navSlot.y,
-                                  width: navSlot.width, height: navSlot.height)
+    let navigationRect = cockpitNavigationMaskRect(slot: stage.navSlot.rect, slideOffsetX: stage.navSlideOffsetX)
 
     // Ambient metallic halo behind main dial
     canvas.drawRadialGradient(
@@ -381,7 +380,7 @@ private func drawCockpitMainDial(
     }
 
     // Precision chronograph ticks & backlit numerals
-    let scaleVal = dMax(40.0, s.maxScaleKmh)
+    let scaleVal = dMax(s.minimumReactiveSpeedScale, s.maxScaleKmh)
     let majorStep = scaleVal >= 115.0 ? 20 : 10
     let majorCount = iMax(4, roundInt(scaleVal / toDouble(majorStep)))
     let subDivs = 5
@@ -541,6 +540,7 @@ private func drawCockpitMainDial(
                    start: startDeg, end: endDeg, navigationRect: navigationRect)
 }
 
+// DASHX-ANDROID-NATIVE-BEGIN
 private func drawCockpitNOS(canvas: NinebotThemeCanvas, ctx: DashThemeContext, cx: Double, cy: Double,
                             outerR: Double, start: Double, end: Double, navigationRect: DashRect?) {
     guard let remaining = ctx.s.nosPercent else { return }
@@ -596,6 +596,7 @@ private func drawCockpitNOSFlare(canvas: NinebotThemeCanvas, ctx: DashThemeConte
         )
     }
 }
+// DASHX-ANDROID-NATIVE-END
 
 private func drawCockpitLowerStacks(
     canvas: NinebotThemeCanvas,
@@ -708,7 +709,7 @@ private func drawCockpitLowerStacks(
         canvas.drawText(text: "\(fmt1(rng)) km", x: rMaxX, y: r2Y, size: mSp(m, 19.5), weight: DashFontWeight.heavy, color: rgba(255.0, 96.0, 112.0), align: DashTextAlign.right, monoDigits: true)
     } else {
         canvas.drawText(text: "量程", x: rMinX, y: r2Y, size: mSp(m, 13.0), weight: DashFontWeight.bold, color: pal.textMuted, align: DashTextAlign.left)
-        canvas.drawText(text: "\(fmt0(dMax(40.0, s.maxScaleKmh))) km/h", x: rMaxX, y: r2Y, size: mSp(m, 19.5), weight: DashFontWeight.heavy, color: pal.textPrimary, align: DashTextAlign.right, monoDigits: true)
+        canvas.drawText(text: "\(fmt0(dMax(s.minimumReactiveSpeedScale, s.maxScaleKmh))) km/h", x: rMaxX, y: r2Y, size: mSp(m, 19.5), weight: DashFontWeight.heavy, color: pal.textPrimary, align: DashTextAlign.right, monoDigits: true)
     }
 
     drawChromeDivider(canvas: canvas, x1: rMinX, x2: rMaxX, y: div2Y, m: m)

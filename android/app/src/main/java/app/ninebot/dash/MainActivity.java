@@ -24,7 +24,7 @@ public final class MainActivity extends Activity {
     private long demoStartedAt;
     private LinearLayout page;
     private TextView navLine,navTitle;
-    private TextView tireExampleLabel, batterySummary;
+    private TextView batterySummary;
     private AuxBatteryLink previewBatteries;
     private Ride batteryRide;
     private long nextBatteryRefresh;
@@ -178,10 +178,6 @@ public final class MainActivity extends Activity {
             demoStartedAt = enabled ? SystemClock.elapsedRealtime() : 0;
         });
         preview=new Preview();preview.setBackground(rounded(0xff000000,13));preview.setClipToOutline(true);root.addView(preview);
-        tireExampleLabel=label("胎压示例",12);
-        tireExampleLabel.setTextColor(0xffa7b4cb);
-        tireExampleLabel.setPadding(0,dp(5),0,0);
-        tireExampleLabel.setVisibility(View.GONE);
         card();
         status=label(RideService.status,15);
         start=button("开始投屏到九号 5 寸仪表",v->{if(RideService.active||RideService.pairing){startService(new Intent(this,RideService.class).setAction(RideService.STOP));return;}
@@ -224,12 +220,12 @@ public final class MainActivity extends Activity {
         updateInstrumentWiFi();
         addProjectionFrameRate();
         card();label("仪表 UI 主题",17);themeButtons=new Button[Dashboard.NAMES.length];
-        String[] subtitles={"霓虹圆弧","赛道转速条","强光白底","宝马 TFT 运动","曲速反应堆","Live2D 萨姆","折线功率条","中置功率环","金属红针表盘","路线地图 · 大箭头","3D 曲速隧道"};
         LinearLayout row=null;
         for(int i=0;i<themeButtons.length;i++){
             if(i%2==0){row=new LinearLayout(this);root.addView(row);}
             final int id=i;Button b=new Button(this);themeButtons[i]=b;b.setAllCaps(false);b.setTextSize(14);
-            b.setText(Dashboard.NAMES[i]+"\n"+subtitles[i]);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(56),1);lp.setMargins(dp(2),dp(3),dp(2),dp(3));row.addView(b,lp);
+            String subtitle=GeneratedDashboardThemeRegistry.subtitles[i];
+            b.setText(Dashboard.NAMES[i]+"\n"+subtitle);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(56),1);lp.setMargins(dp(2),dp(3),dp(2),dp(3));row.addView(b,lp);
             b.setOnClickListener(v->{prefs.edit().putInt("theme",id).apply();syncNavigationTheme();if(id==RideNavigation.THEME&&(RideNavigation.get(this).hasKey()||RideNavigation.get(this).car()))startNavigationLocation();});
         }syncNavigationTheme();card();
         label("测速模式",16);
@@ -360,11 +356,8 @@ public final class MainActivity extends Activity {
         Switch percentage = option("实时功率显示为 W%", LivePowerDisplay.ENABLED_KEY, false);
         Button reference = button("", view -> editLivePowerReferences((Button) view));
         updateLivePowerReferenceLabel(reference, LivePowerDisplay.fromPreferences(prefs));
-        reference.setVisibility(percentage.isChecked() ? View.VISIBLE : View.GONE);
         percentage.setOnCheckedChangeListener((view, enabled) -> {
             prefs.edit().putBoolean(LivePowerDisplay.ENABLED_KEY, enabled).apply();
-            if (enabled) updateLivePowerReferenceLabel(reference, LivePowerDisplay.fromPreferences(prefs));
-            reference.setVisibility(enabled ? View.VISIBLE : View.GONE);
             preview.requestFrame();
         });
     }
@@ -382,7 +375,7 @@ public final class MainActivity extends Activity {
         EditText regen = addPowerReferenceField(fields, "回收基准（W）", display.getRegenWatts());
 
         AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("实时功率 W% 基准")
+                .setTitle("功率基准")
                 .setView(fields)
                 .setNegativeButton("取消", null)
                 .setNeutralButton("恢复默认", (prompt, which) -> saveLivePowerReferences(reference,
@@ -674,7 +667,6 @@ public final class MainActivity extends Activity {
                         boolean example=ride.showsTireExample();
                         if(example&&(RideService.active||RideService.pairing||demo.isChecked())){spare=frame;return;}
                         spare=front;front=frame;
-                        tireExampleLabel.setVisibility(example?View.VISIBLE:View.GONE);
                     }else spare=frame;
                     error=result;invalidate();
                 });

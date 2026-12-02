@@ -54,6 +54,32 @@ precondition(PowerPercentDisplay(driveWatts: 0, regenWatts: -1) == percentages)
 precondition(percentages.text(for: .nan) == "—")
 print("PASS W% reference values, signed recovery, saturation, and custom reference values")
 
+var cockpit = snap
+cockpit.vehiclePowerWatts = 2100
+let cockpitPower = PowerFXState()
+func cockpitReading(_ theme: DashboardTheme = .virtualCockpit) -> PowerReading {
+    computePowerReading(state: cockpitPower, s: NinebotThemeTelemetry(cockpit, mapAccuracy: nil, theme: theme))
+}
+let defaultScale = cockpitReading()
+precondition(defaultScale.outputScale == 4200 && defaultScale.outputFrac == 0.5)
+cockpit.powerPercentReference = custom
+let changedScale = cockpitReading()
+precondition(changedScale.outputScale == 5000 && abs(changedScale.outputFrac - 0.42) < 0.0001)
+let wattsText = splitPowerValue(cockpit.vehiclePowerWatts, percentage: cockpit.powerPercentDisplay, compact: false)
+precondition(wattsText.value == "2100" && wattsText.unit == "W")
+cockpit.powerPercentEnabled = true
+let percentScale = cockpitReading()
+precondition(percentScale.outputScale == changedScale.outputScale && percentScale.outputFrac == changedScale.outputFrac)
+let percentText = splitPowerValue(cockpit.vehiclePowerWatts, percentage: cockpit.powerPercentDisplay, compact: false)
+precondition(percentText.value == "42" && percentText.unit == "W%")
+precondition(cockpitReading(.sport).outputScale == adaptivePowerOutputScale(cockpit.peakPowerWatts))
+cockpit.vehiclePowerWatts = -500
+let percentRecovery = cockpitReading()
+cockpit.powerPercentEnabled = false
+let wattsRecovery = cockpitReading()
+precondition(wattsRecovery.regenScale == percentRecovery.regenScale && wattsRecovery.outputScale == 5000)
+print("PASS cockpit drive scale uses the same saved reference for watts and W%")
+
 let renderer = DashboardRenderer()
 func pixels(_ image:CGImage) -> Data {
     let width = image.width, height = image.height
@@ -115,7 +141,7 @@ for (theme, region) in regions {
         frame.cockpitLastWatts = watts
         frame.cockpitPowerMix = 1
         let wattsImage = DashboardRenderer().renderPreviewImage(snapshot: frame, theme: theme)!.cgImage!
-        frame.powerPercentDisplay = percentages
+        frame.powerPercentEnabled = true
         let percentRenderer = DashboardRenderer()
         let percentImage = percentRenderer.renderPreviewImage(snapshot: frame, theme: theme)!.cgImage!
         precondition(pixels(wattsImage.cropping(to: region)!) != pixels(percentImage.cropping(to: region)!),

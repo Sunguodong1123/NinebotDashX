@@ -80,8 +80,12 @@ data class TelemetrySnapshot(
     val tirePressure: TirePressureReading = TirePressureReading(),
     val nosPercent: Int? = null,
     val nosReleasing: Boolean = false,
-    val nosGlowIntensity: Double = 0.0
+    val nosGlowIntensity: Double = 0.0,
+    val powerScaleOverride: Double? = null,
+    val displayedOutputWatts: Double? = null
 ) {
+    val minimumReactiveSpeedScale: Double get() = 1.0
+
     val compassLabel: String
         get() {
             if (!hasHeading) return "—"

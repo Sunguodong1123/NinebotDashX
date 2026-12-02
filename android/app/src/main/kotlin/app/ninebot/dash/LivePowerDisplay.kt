@@ -31,9 +31,8 @@ data class LivePowerDisplay(
 
         @JvmStatic
         fun fromPreferences(prefs: SharedPreferences): LivePowerDisplay {
-            if (!prefs.getBoolean(ENABLED_KEY, false)) return WATTS
             return LivePowerDisplay(
-                percentage = true,
+                percentage = prefs.getBoolean(ENABLED_KEY, false),
                 driveWatts = prefs.getInt(DRIVE_WATTS_KEY, DEFAULT_DRIVE_WATTS)
                     .takeIf { it in 1..MAX_REFERENCE_WATTS } ?: DEFAULT_DRIVE_WATTS,
                 regenWatts = prefs.getInt(REGEN_WATTS_KEY, DEFAULT_REGEN_WATTS)

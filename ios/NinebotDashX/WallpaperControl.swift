@@ -9,20 +9,30 @@ struct WallpaperControl: View {
 
     var body: some View {
         let theme = controller.theme
-        HStack {
-            Text(controller.hasMotionWallpaper(for: theme) ? "动态壁纸" : "主题壁纸").font(.subheadline.weight(.semibold))
-            Spacer()
-            if controller.pendingWallpapers[theme] != nil {
+        let pending = controller.pendingWallpapers[theme] != nil
+        HStack(spacing: 7) {
+            if pending {
                 ProgressView().accessibilityLabel("正在导入壁纸")
             }
-            if controller.hasWallpaper(for: theme) || controller.pendingWallpapers[theme] != nil {
-                Button("恢复默认") { controller.resetWallpaper(for: theme) }
-                    .foregroundStyle(.secondary)
+            if controller.hasWallpaper(for: theme) || pending {
+                Menu {
+                    Button("更换壁纸") { pickerTheme = theme }
+                    Button("恢复默认") { controller.resetWallpaper(for: theme) }
+                } label: {
+                    Label("更换壁纸", systemImage: "ellipsis.circle")
+                        .labelStyle(.titleAndIcon)
+                        .frame(minHeight: 44)
+                }
+                .accessibilityValue(controller.hasMotionWallpaper(for: theme) ? "已设置动态壁纸" : "已设置自选壁纸")
+            } else {
+                Button {
+                    pickerTheme = theme
+                } label: {
+                    Text("更换壁纸").frame(minHeight: 44)
+                }
             }
-            Button("更换壁纸") { pickerTheme = theme }
         }
         .font(.subheadline)
-        .frame(minHeight: 44)
         .sheet(item: $pickerTheme) { target in
             WallpaperPhotoPicker { provider in
                 pickerTheme = nil

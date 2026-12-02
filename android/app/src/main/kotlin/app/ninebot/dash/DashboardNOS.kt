@@ -9,7 +9,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import com.zyfzsi.ninebotdash.renderer.DashScreenProfile
-import com.zyfzsi.ninebotdash.renderer.generated.drawNOSProgress
+import com.zyfzsi.ninebotdash.renderer.drawNOSProgress
 import kotlin.math.roundToInt
 
 /** Dashboard effects painted behind the telemetry, and the fixed-artwork Firefly contour. */

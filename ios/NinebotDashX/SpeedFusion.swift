@@ -36,6 +36,8 @@ final class SpeedFusionEngine: NSObject, ObservableObject, CLLocationManagerDele
     private var lastGPSLocation: CLLocation?
     private var lastIMUAt: TimeInterval?
     private var accelerationDisplay = AccelerationDisplayFilter()
+    private var brakingDetector = HardBrakingDetector()
+    var brakingEventAt: TimeInterval? { brakingDetector.eventAt }
     private var stationaryFilter = StationarySpeedFilter()
     private var fusionTimer: Timer?
     private var running = false
@@ -89,6 +91,7 @@ final class SpeedFusionEngine: NSObject, ObservableObject, CLLocationManagerDele
         hasGPSFix = false
         stationaryFilter = StationarySpeedFilter()
         accelerationDisplay = AccelerationDisplayFilter()
+        brakingDetector = HardBrakingDetector()
         longitudinalG = 0
     }
 
@@ -193,6 +196,7 @@ final class SpeedFusionEngine: NSObject, ObservableObject, CLLocationManagerDele
     private func resetEstimatorForMotionGap(at now: Date, uptime: TimeInterval) {
         estimator.reset()
         accelerationDisplay = AccelerationDisplayFilter()
+        brakingDetector = HardBrakingDetector()
         if let location = freshGPSLocation(at: now) {
             ingestGPSSpeed(location, fixAge: now.timeIntervalSince(location.timestamp), uptime: uptime)
         }
@@ -232,6 +236,12 @@ final class SpeedFusionEngine: NSObject, ObservableObject, CLLocationManagerDele
             rotationRateMag: rotationMagnitude,
             uptime: motion.timestamp
         )
+        if usesInertialSpeed {
+            brakingDetector.ingest(forwardG: estimator.diagnostics.lastForwardAccelMps2 / 9.80665,
+                                   angularRate: rotationMagnitude, at: motion.timestamp)
+        } else {
+            brakingDetector = HardBrakingDetector()
+        }
     }
 }
 

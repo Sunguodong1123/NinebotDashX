@@ -49,6 +49,7 @@ struct NinebotThemeTelemetry: Equatable {
 
     var batteryNominalVoltage: Int? { nil }
     var batteryIsEstimated: Bool { batterySourceKind == .voltageEstimated }
+    var minimumReactiveSpeedScale: Double { 40 }
 
     init(_ snapshot: TelemetrySnapshot, mapAccuracy: Double?, theme: DashboardTheme, showsNavigation: Bool = false) {
         speedKmh = snapshot.speedKph.isFinite ? max(0, snapshot.speedKph) : 0
@@ -102,9 +103,7 @@ struct NinebotThemeTelemetry: Equatable {
         nosReleasing = snapshot.stockVehicle.nosReleaseStartedAt != nil
         nosGlowIntensity = snapshot.nosGlowIntensity
         maxScaleKmh = Double(SpeedometerScale.maximum(for: snapshot.dialLimit))
-        powerScaleOverride = theme == .virtualCockpit ? snapshot.cockpitReferenceWatts.flatMap {
-            TelemetrySnapshot.validPowerReference.contains($0) ? Double($0) : nil
-        } : nil
+        powerScaleOverride = theme == .virtualCockpit ? Double(snapshot.powerPercentReference.driveWatts) : nil
     }
 
     var formattedDuration: String {

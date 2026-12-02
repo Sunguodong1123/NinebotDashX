@@ -8,6 +8,7 @@ struct ContentView: View {
     @ViewState private var showPairing = false
     @ViewState private var showBMS = false
     @ViewState private var showNavigation = false
+    @ViewState private var showThemes = false
 
     var body: some View {
         NavigationStack {
@@ -19,19 +20,21 @@ struct ContentView: View {
                     DashboardPreviewCard(preview: controller.preview, demo:controller.demoMode, live:controller.uiSpeedSource.rawValue, toggle:controller.toggleDemo)
                         .onAppear { controller.previewOnScreen = true; controller.renderPreviewNow() }
                         .onDisappear { controller.previewOnScreen = false }
+                    themeRow
                     streamControlCard
                     NavigationHomeCard(nav: controller.rideNavigation,
                                        nativeCar: controller.rideNavigation.car && controller.localCarPlayActive,
                                        sharedStatus: controller.localCarPlayActive ? controller.localCarPlayStatus : nil,
                                        setEnabled: controller.setNavigationEnabled) { showNavigation = true }
                     vehicleCard
-                    themeCard
-                    StockReadout(state: controller.stockUI) { batteryCard(stock: $0) }
+                    BatteryHomeRow(state: controller.stockUI,
+                                   waitingForData: controller.vehicle.phase == .active ||
+                                       controller.antBMSEnabled || controller.xiaohaEnabled) { showBMS = true }
                 }
                 .padding()
             }
             .background(Color(red:0.038,green:0.059,blue:0.094))
-            .onChange(of: showSettings || showPairing || showBMS || showNavigation) { covered in
+            .onChange(of: showSettings || showPairing || showBMS || showNavigation || showThemes) { covered in
                 controller.previewCovered = covered
                 if !covered { controller.renderPreviewNow() }
             }
@@ -62,38 +65,38 @@ struct ContentView: View {
                         } }
                 }
             }
-            .sheet(isPresented: $showBMS) { BMSSettingsView().environmentObject(controller).environmentObject(updateNotice) }
+            .sheet(isPresented: $showBMS) { BMSSettingsView().environmentObject(controller) }
+            .sheet(isPresented: $showThemes) {
+                DashboardThemeGallery(selected: controller.theme) { theme in
+                    if controller.theme != theme { controller.theme = theme }
+                    showThemes = false
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
         }.preferredColorScheme(.dark)
     }
 
-    private var themeCard: some View {
-        GroupBox {
-            VStack(spacing: 14) {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                    ForEach(DashboardTheme.allCases) { theme in
-                        let selected = controller.theme == theme
-                        Button {
-                            controller.theme = theme
-                        } label: {
-                            VStack(spacing: 4) {
-                                Text(theme.title).font(.headline)
-                                Text(theme.subtitle).font(.caption)
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 54)
-                            .foregroundStyle(selected ? Color.cyan : Color.primary)
-                            .background(RoundedRectangle(cornerRadius: 12).fill(selected ? Color.cyan.opacity(0.16) : Color.secondary.opacity(0.09)))
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(selected ? Color.cyan : Color.secondary.opacity(0.25)))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                    }
+    private var themeRow: some View {
+        HStack(spacing: 12) {
+            Button {
+                showThemes = true
+            } label: {
+                HStack(spacing: 7) {
+                    Text(controller.theme.title).font(.headline)
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(homeCyan)
                 }
-                WallpaperControl()
-                SpeedScaleControl(maximum: $controller.dialLimit)
-            }.padding(.top, 6)
-        } label: {
-            Text("仪表 UI 主题")
-        }.groupBoxStyle(HomeGroupBox())
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("仪表主题")
+            .accessibilityValue(controller.theme.title)
+            WallpaperControl()
+        }
+        .homeTile(verticalPadding: 4)
     }
 
     private var streamControlCard: some View {
@@ -137,67 +140,8 @@ struct ContentView: View {
         }.homeTile()
     }
 
-    private func batteryCard(stock: StockVehicleReadings) -> some View {
-        return GroupBox {
-            VStack(spacing: 8) {
-                HStack {
-                    Label("原厂电池 · V2", systemImage: "battery.100")
-                    Spacer()
-                    Text(controller.vehicle.phase == .active ? "已连接" : "投屏连接后读取")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                if controller.vehicle.phase == .active {
-                    HStack(spacing: 24) {
-                        bmsStat("原厂电量", stock.batteryPercent.map { "\($0)%" } ?? "—")
-                        bmsStat(controller.vehicle.rangeMode.rawValue + "续航", StockVehicleReadings.rangeText(stock.rangeMode == controller.vehicle.rangeMode ? stock.rangeKm : nil))
-                        bmsStat("车辆功率", stock.watts.map { String(format: "%.0f W", $0) } ?? "—")
-                    }
-                }
-                if controller.vehicle.garage.selected?.protocolVersion == 2 {
-                    VehicleRangePicker(connection: controller.vehicle)
-                }
-                Divider()
-                HStack {
-                    Text(controller.bmsClient.status).font(.footnote).foregroundStyle(.secondary)
-                    Spacer()
-                }
-                HStack {
-                    Label("蚂蚁 ANT BMS", systemImage: "bolt.batteryblock")
-                        .font(.subheadline)
-                    Spacer()
-                    Toggle("", isOn: $controller.antBMSEnabled).labelsHidden()
-                }
-                if let reading = controller.bmsClient.freshReading {
-                    HStack(spacing: 14) {
-                        bmsStat("电量", "\(reading.stateOfCharge)%")
-                        bmsStat("总压", String(format: "%.1fV", reading.voltage))
-                        bmsStat("电流", String(format: "%+.1fA", reading.current))
-                        bmsStat("功率", "\(reading.power)W")
-                        if let t = reading.maximumTemperature { bmsStat("温度", String(format: "%.0f°C", t)) }
-                    }
-                }
-                HStack {
-                    Label("小哈锂电广播", systemImage: "dot.radiowaves.left.and.right")
-                        .font(.subheadline)
-                    Spacer()
-                    Toggle("", isOn: $controller.xiaohaEnabled).labelsHidden()
-                }
-                Button("BMS 卡片与设备设置") { showBMS = true }.font(.footnote)
-            }
-        } label: {
-            Label("电池遥测", systemImage: "battery.100.bolt")
-        }
-    }
-
-    private func bmsStat(_ label: String, _ value: String) -> some View {
-        VStack(spacing: 2) {
-            Text(label).font(.caption2).foregroundStyle(.secondary)
-            Text(value).font(.footnote.monospacedDigit().bold())
-        }
-    }
 }
 
-/// The home screen and settings both edit the same persisted dashboard scale.
 struct SpeedScaleControl: View {
     @Binding var maximum: Int
     @ViewState private var editing = false
@@ -268,22 +212,6 @@ struct SpeedScaleControl: View {
     }
 }
 
-private struct VehicleRangePicker: View {
-    @ObservedObject var connection: NinebotVehicleConnection
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("蓝牙续航来源").font(.subheadline)
-            Picker("蓝牙续航来源", selection: $connection.rangeMode) {
-                ForEach(VehicleRangeMode.allCases, id: \.self) { mode in
-                    Text(mode.rawValue + "续航").tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-        }
-    }
-}
-
 private struct DashboardPreviewCard: View {
     @ObservedObject var preview: DashboardPreviewState
     let demo: Bool, live: String, toggle: () -> Void
@@ -298,7 +226,7 @@ private struct DashboardPreviewCard: View {
                 }.buttonStyle(.plain).accessibilityLabel("切换模拟骑行")
             }
             Group { if let frame = preview.frame {
-                Image(uiImage: frame.image)
+                Image(uiImage: frame)
                     .resizable()
                     .aspectRatio(848.0 / 480.0, contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -309,25 +237,45 @@ private struct DashboardPreviewCard: View {
                     .overlay(Text("正在渲染仪表画面…").foregroundStyle(.white).font(.footnote))
             }
             }.overlay(RoundedRectangle(cornerRadius:12).stroke(homeCyan.opacity(0.28),lineWidth:1))
-            if preview.frame?.showsTireExample == true {
-                Text("胎压示例")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
         }.homeTile()
     }
 }
 
-private struct StockReadout<Content: View>: View {
+private struct BatteryHomeRow: View {
     @ObservedObject var state: DashboardStockState
-    let content: (StockVehicleReadings) -> Content
-    var body: some View { content(state.reading) }
+    let waitingForData: Bool
+    let open: () -> Void
+
+    var body: some View {
+        let summary = state.batterySummary ?? (waitingForData ? "等待电池数据" : "未接入")
+        Button(action: open) {
+            HStack(spacing: 12) {
+                Image(systemName: "battery.100.bolt")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.mint)
+                    .frame(width: 32)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("电池遥测").font(.headline)
+                    Text(summary).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .homeTile()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("电池遥测")
+        .accessibilityValue(summary)
+    }
 }
 private let homeCyan = Color(red:0.23,green:0.82,blue:0.97)
 private extension View {
-    func homeTile() -> some View {
-        padding(14).frame(maxWidth:.infinity,alignment:.leading)
+    func homeTile(verticalPadding: CGFloat = 14) -> some View {
+        padding(.horizontal, 14).padding(.vertical, verticalPadding)
+            .frame(maxWidth:.infinity,alignment:.leading)
             .background(RoundedRectangle(cornerRadius:18).fill(Color(red:0.086,green:0.106,blue:0.145)))
     }
     func badgePill(_ color:Color) -> some View {
@@ -342,9 +290,160 @@ private struct CyanPill: ButtonStyle {
             .background(Capsule().fill(homeCyan)).opacity(configuration.isPressed ? 0.7:1)
     }
 }
-private struct HomeGroupBox: GroupBoxStyle {
-    func makeBody(configuration:Configuration) -> some View {
-        VStack(alignment:.leading,spacing:5) { configuration.label.font(.headline); configuration.content }.homeTile()
+
+private struct DashboardThemeGallery: View {
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("dashboard.favoriteThemes") private var favoriteIDs = ""
+    @ViewState private var query = ""
+    let selected: DashboardTheme
+    let select: (DashboardTheme) -> Void
+
+    private var favorites: Set<String> {
+        Set(favoriteIDs.split(separator: ",").map(String.init))
+    }
+
+    private var visibleThemes: [DashboardTheme] {
+        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches = DashboardTheme.allCases.filter {
+            search.isEmpty || $0.title.localizedStandardContains(search) || $0.subtitle.localizedStandardContains(search)
+        }
+        let favoriteSet = favorites
+        return matches.filter { favoriteSet.contains($0.id) } + matches.filter { !favoriteSet.contains($0.id) }
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Text("仪表主题").font(.headline)
+                Spacer()
+                Button("完成") { dismiss() }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(homeCyan)
+            }
+            .padding(.horizontal, 16)
+
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("搜索主题", text: $query)
+                    .autocorrectionDisabled()
+                    .accessibilityIdentifier("themeGallery.search")
+                if !query.isEmpty {
+                    Button {
+                        query = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("清除搜索")
+                }
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 38)
+            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            .padding(.horizontal, 16)
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    let themes = visibleThemes
+                    if themes.isEmpty {
+                        Text("没有匹配的主题")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 24)
+                    }
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
+                        ForEach(themes) { theme in
+                            DashboardThemeTile(theme: theme, selected: theme == selected,
+                                               favorite: favorites.contains(theme.id),
+                                               select: { select(theme) },
+                                               toggleFavorite: { toggleFavorite(theme) })
+                                .id(theme.id)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 16)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .onAppear { proxy.scrollTo(selected.id, anchor: .center) }
+                .onChange(of: query) { _ in
+                    if let first = visibleThemes.first { proxy.scrollTo(first.id, anchor: .top) }
+                }
+            }
+        }
+        .padding(.top, 24)
+        .background(Color(red: 0.055, green: 0.077, blue: 0.116))
+    }
+
+    private func toggleFavorite(_ theme: DashboardTheme) {
+        var updated = favorites
+        if updated.remove(theme.id) == nil { updated.insert(theme.id) }
+        favoriteIDs = updated.sorted().joined(separator: ",")
+    }
+}
+
+private struct DashboardThemeTile: View {
+    @ViewState private var thumbnail: UIImage?
+    let theme: DashboardTheme
+    let selected: Bool
+    let favorite: Bool
+    let select: () -> Void
+    let toggleFavorite: () -> Void
+
+    var body: some View {
+        Button(action: select) {
+            VStack(alignment: .leading, spacing: 0) {
+                Color.black
+                    .aspectRatio(848.0 / 480.0, contentMode: .fit)
+                    .overlay {
+                        if let thumbnail {
+                            Image(uiImage: thumbnail).resizable().scaledToFit()
+                        } else {
+                            Image(systemName: "speedometer")
+                                .font(.title2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .accessibilityHidden(true)
+                HStack(spacing: 4) {
+                    Text(theme.title).lineLimit(1)
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill").accessibilityHidden(true)
+                    }
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(selected ? homeCyan : Color.primary)
+                .padding(.trailing, 36)
+                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+            }
+            .padding([.horizontal, .top], 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .background(selected ? homeCyan.opacity(0.12) : Color.white.opacity(0.06),
+                    in: RoundedRectangle(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(selected ? homeCyan : Color.white.opacity(0.12))
+                .allowsHitTesting(false)
+        }
+        .overlay(alignment: .bottomTrailing) {
+            Button(action: toggleFavorite) {
+                Image(systemName: favorite ? "star.fill" : "star")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(favorite ? Color.yellow : Color.secondary)
+                    .frame(width: 44, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(favorite ? "取消收藏\(theme.title)" : "收藏\(theme.title)")
+        }
+        .task(id: theme) {
+            thumbnail = await DashboardThemeThumbnails.image(for: theme)
+        }
     }
 }
 private struct NavigationHomeCard: View {

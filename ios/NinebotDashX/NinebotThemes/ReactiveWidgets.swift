@@ -4,6 +4,7 @@
 
 import Foundation
 
+// DASHX-ANDROID-NATIVE-BEGIN
 private func nosAccent(ctx: DashThemeContext, light: Bool) -> DashColor {
     if ctx.s.nosReleasing {
         return light ? rgba(167, 20, 47) : rgba(255, 106, 137)
@@ -128,6 +129,7 @@ private func tirePressureAlertColor(_ severity: Int, palette: DashThemePalette, 
     default: return normal
     }
 }
+// DASHX-ANDROID-NATIVE-END
 
 // MARK: - Standard Pluggable Widgets & Dual-Mode Slot Resolvers
 //
@@ -465,7 +467,7 @@ func drawCruiseWingWidget(
 
     let hist = s.speedHistory
     let count = hist.count
-    let maxS = dMax(40.0, s.maxScaleKmh)
+    let maxS = dMax(s.minimumReactiveSpeedScale, s.maxScaleKmh)
     if count >= 2 {
         let spark = DashPath()
         let fillPath = DashPath()
@@ -522,9 +524,11 @@ func drawCruiseWingWidget(
     )
 }
 
+// DASHX-ANDROID-NATIVE-BEGIN
 func drawNavViewportWidget(canvas: NinebotThemeCanvas, slot: SlotPlacement, slideOffsetX: Double) {
     guard slot.isVisible else { return }
     let rect = DashRect(x: slot.rect.x + slideOffsetX, y: slot.rect.y,
                         width: slot.rect.width, height: slot.rect.height)
     canvas.drawNavigation(in: rect, alpha: slot.alpha)
 }
+// DASHX-ANDROID-NATIVE-END

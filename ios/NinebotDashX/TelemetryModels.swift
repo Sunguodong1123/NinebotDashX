@@ -160,9 +160,12 @@ enum NOSGlowPulse {
 /// One immutable frame of everything the dashboard draws.
 struct TelemetrySnapshot {
     static let validPowerReference = 1...100_000
-    var powerPercentDisplay: PowerPercentDisplay? = nil
+    var powerPercentReference = PowerPercentDisplay()
+    var powerPercentEnabled = false
+    var powerPercentDisplay: PowerPercentDisplay? {
+        powerPercentEnabled ? powerPercentReference : nil
+    }
     var nosGlowIntensity: Double = 0
-    var cockpitReferenceWatts: Int? = nil
     var cockpitPowerMix: Double = 0
     var cockpitLastWatts: Double = 0
     var dialLimit = SpeedometerScale.defaultMaximum
@@ -304,6 +307,44 @@ enum SpeedSensitivityLevel: Double, CaseIterable {
     }
 }
 
+struct HardBrakingDetector {
+    private var lastSample: TimeInterval?
+    private var brakingSince: TimeInterval?
+    private var releasedSince: TimeInterval?
+    private var latched = false
+    private(set) var eventAt: TimeInterval?
+
+    mutating func ingest(forwardG: Double, angularRate: Double, at time: TimeInterval) {
+        if let lastSample {
+            guard time > lastSample else { return }
+            if time - lastSample > 0.1 {
+                brakingSince = nil
+                releasedSince = nil
+            }
+        }
+        lastSample = time
+        if latched {
+            releasedSince = forwardG > -0.12 && angularRate <= 1 ? (releasedSince ?? time) : nil
+            if let releasedSince, time - releasedSince >= 0.15 {
+                latched = false
+                self.releasedSince = nil
+            }
+            return
+        }
+        guard forwardG <= -0.30, angularRate <= 1 else {
+            brakingSince = nil
+            return
+        }
+        let start = brakingSince ?? time
+        brakingSince = start
+        if time - start >= 0.08 {
+            eventAt = time
+            brakingSince = nil
+            latched = true
+        }
+    }
+}
+
 /// Advance hysteresis only on distinct GPS fixes, independently of the render frame rate.
 struct DashboardSpeedSelector {
     private var high = false
@@ -311,21 +352,56 @@ struct DashboardSpeedSelector {
     private var aboveSince: TimeInterval?
     private var belowSince: TimeInterval?
     private var stopped = true
+    private var lastBrakeEvent: TimeInterval?
+    private var brakePriority: (onset: TimeInterval, confirmed: Bool)?
+    private static let brakeReadWindow: TimeInterval = 1.5
+
+    mutating func brakingRead(for event: TimeInterval?, enabled: Bool,
+                             previousWheel: Double?, at now: TimeInterval) -> TimeInterval? {
+        let isNew = event != lastBrakeEvent
+        lastBrakeEvent = event
+        guard enabled else { brakePriority = nil; return nil }
+        if let brakePriority, !brakePriority.confirmed, now - brakePriority.onset >= Self.brakeReadWindow {
+            self.brakePriority = nil
+        }
+        if isNew, brakePriority == nil, let event, (0..<Self.brakeReadWindow).contains(now - event),
+           let previousWheel, previousWheel >= 8 {
+            brakePriority = (event, false)
+        }
+        return brakePriority.flatMap { $0.confirmed ? nil : $0.onset }
+    }
 
     mutating func select(bluetooth: Double?, gps: Double?, fixTime: TimeInterval?,
-                         phoneSpeed: Double, compensatedGPSSpeed: Double? = nil) -> (Double, DashboardSpeedSource) {
+                         phoneSpeed: Double, compensatedGPSSpeed: Double? = nil,
+                         wheelRequestAt: TimeInterval? = nil, now: TimeInterval = 0) -> (Double, DashboardSpeedSource) {
         guard let bluetooth else {
-            self = Self()
+            resetGPSPreference()
+            stopped = true
+            if brakePriority?.confirmed == true { brakePriority = nil }
             return gps == nil ? (0, .waiting) : (compensatedGPSSpeed ?? phoneSpeed, .gps)
         }
         if stopped { stopped = bluetooth < 2.2 } else { stopped = bluetooth <= 1.5 }
         let wheel = stopped ? 0 : bluetooth
 
+        if var priority = brakePriority {
+            // The high-speed wheel field may be capped. Use it here once it confirms low speed.
+            if bluetooth < 23, let wheelRequestAt, wheelRequestAt >= priority.onset,
+               priority.confirmed || now - priority.onset < Self.brakeReadWindow {
+                priority.confirmed = true
+                resetGPSPreference(consuming: fixTime)
+                if now - priority.onset < Self.brakeReadWindow || gps.map({ $0 > wheel + 4 }) == true {
+                    brakePriority = priority
+                    return (wheel, .bluetooth)
+                }
+                brakePriority = nil
+            } else if priority.confirmed {
+                resetGPSPreference(consuming: fixTime)
+                brakePriority = nil
+            }
+        }
+
         guard let gps, let fixTime else {
-            high = false
-            previousFix = nil
-            aboveSince = nil
-            belowSince = nil
+            resetGPSPreference()
             return (wheel, .bluetooth)
         }
         if previousFix != fixTime {
@@ -345,5 +421,12 @@ struct DashboardSpeedSelector {
             return (wheel + ((compensatedGPSSpeed ?? gps) - wheel) * (gps - 24), .blended)
         }
         return (wheel, .bluetooth)
+    }
+
+    private mutating func resetGPSPreference(consuming fixTime: TimeInterval? = nil) {
+        high = false
+        previousFix = fixTime
+        aboveSince = nil
+        belowSince = nil
     }
 }

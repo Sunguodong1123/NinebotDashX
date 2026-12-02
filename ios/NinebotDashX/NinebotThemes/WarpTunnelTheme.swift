@@ -208,6 +208,7 @@ private func drawWarpTunnelScene(
         colors: [rgba(2.0, 5.0, 14.0), rgba(4.0, 13.0, 30.0), rgba(3.0, 8.0, 20.0)],
         locations: [0.0, 0.42, 1.0]
     )
+    // DASHX-ANDROID-WALLPAPER
     let nebulaAlpha = 0.24 + 0.22 * fx.warpSurge + 0.06 * idleBreath + 0.14 * fx.redlineGlow * redPulse
     canvas.drawRadialGradient(
         cx: vpX, cy: vpY, radius: work.width * 0.50,
@@ -382,7 +383,7 @@ private func drawWarpSpeedCore(
     canvas.drawArc(cx: cx, cy: cy, radius: arcR, startDeg: leftStart, endDeg: leftEnd, color: rgba(255.0, 255.0, 255.0, 0.10), lineWidth: arcW, cap: DashLineCap.butt)
     canvas.drawArc(cx: cx, cy: cy, radius: arcR, startDeg: rightStart, endDeg: rightEnd, color: rgba(255.0, 255.0, 255.0, 0.10), lineWidth: arcW, cap: DashLineCap.butt)
     drawNOSArc(canvas: canvas, ctx: ctx, cx: cx, cy: cy,
-               radius: arcR + mPx(m, 8), start: leftStart, end: 360 + rightEnd,
+               radius: arcR + mPx(m, 8.0), start: leftStart, end: 360 + rightEnd,
                labelX: cx + arcR * 0.54, labelY: cy + arcR * 0.73,
                gap: leftEnd...(360 + rightStart))
 
@@ -629,7 +630,7 @@ private func drawWarpTelemetryDeck(
         }
     } else {
         batLabel = "满刻度"
-        batValStr = "\(roundInt(dMax(40.0, s.maxScaleKmh)))"
+        batValStr = "\(roundInt(dMax(s.minimumReactiveSpeedScale, s.maxScaleKmh)))"
         batColor = wp.cyan
     }
 
@@ -648,7 +649,7 @@ private func drawWarpTelemetryDeck(
         r2Val = "\(fmt1(rng)) km"
         r2Color = wp.starWhite
         if let vt = bat.voltageText {
-            rightSubLabel = "电压"
+            rightSubLabel = platformVoltageLabel()
             rightSubVal = vt
             rightSubCol = wp.cyan
         } else {
@@ -658,7 +659,7 @@ private func drawWarpTelemetryDeck(
         }
     } else {
         if let vt = bat.voltageText {
-            r2Label = "电压"
+            r2Label = platformVoltageLabel()
             r2Val = vt
             r2Color = wp.cyan
             if let nom = s.batteryNominalVoltage {

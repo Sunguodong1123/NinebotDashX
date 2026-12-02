@@ -34,7 +34,7 @@ import SwiftUI
     func updateCompass(_ degrees: Double) {
         compass = degrees
         compassAt = Date()
-        if enabled && car && headingUp && cruiseMapVisible, let fix = rawFix { updateCruise(fix) }
+        if headingUp, let fix = rawFix { updateCruise(fix) }
     }
     private var cameraHeading: Double { headingUp ? travelHeading ?? 0 : 0 }
     private var snapshotHeading: Double = 0
@@ -43,7 +43,10 @@ import SwiftUI
     @Published var streets = UserDefaults.standard.object(forKey: "nav.streets") as? Bool ?? true {
         didSet { UserDefaults.standard.set(streets, forKey: "nav.streets"); resetMap() }
     }
-    var cruiseMapVisible = false
+    var ridingCruiseMapVisible = false
+    var usesCarPlayVideo = false {
+        didSet { if oldValue != usesCarPlayVideo { resetCruiseMap() } }
+    }
     @Published private(set) var routeSummary = ""
     private let mapContext = CIContext(options: [.useSoftwareRenderer: true])
     @Published var bike = UserDefaults.standard.bool(forKey: "nav.bicycle") {
@@ -67,12 +70,12 @@ import SwiftUI
         enabled = value
         UserDefaults.standard.set(value, forKey: "nav.enabled")
         if !value {
-            cruiseMapVisible = false
+            ridingCruiseMapVisible = false
             resetSearch()
             stop()
             frame.accuracy = rawFix?.horizontalAccuracy
-            resetCruiseMap()
         }
+        resetCruiseMap()
     }
 
     func setMode(_ value: Int) {
@@ -95,11 +98,11 @@ import SwiftUI
     private func resetCruiseMap() {
         cruiser?.cancel(); cruiser = nil; cruiseSnapshot = nil; cruiseOrigin = nil
         cruiseRequestTime = .distantPast; cruiseFailed = false
-        if car && cruiseMapVisible, let rawFix { updateCruise(rawFix) }
+        if let rawFix { updateCruise(rawFix) }
     }
 
     private func updateCruise(_ fix: CLLocation) {
-        guard enabled, abs(fix.timestamp.timeIntervalSinceNow) < 30 else { return }
+        guard enabled, car, !usesCarPlayVideo, abs(fix.timestamp.timeIntervalSinceNow) < 30 else { return }
         guard cruiser == nil,
               Date().timeIntervalSince(cruiseRequestTime) >= (cruiseFailed ? 30 : 4) else { return }
         if let origin = cruiseOrigin, origin.distance(from: fix) < 55 {
@@ -130,6 +133,7 @@ import SwiftUI
     func carFrame(liveVideo: Bool, image: CGImage?) -> GuidanceFrame {
         var f = frame
         f.car = true
+        f.carPlay = liveVideo
         if liveVideo {
             f.carImage = image.map { UIImage(cgImage: $0) }
             f.carPin = nil
@@ -304,12 +308,12 @@ import SwiftUI
         if fix.speed >= 1.2 && fix.course >= 0 && (0..<45).contains(fix.courseAccuracy) { lastCourse = fix.course }
         frame.accuracy = fix.horizontalAccuracy
         guard enabled else { return }
-        if car && cruiseMapVisible { updateCruise(fix) }
+        updateCruise(fix)
         frame.bicycle = bike
         if route == nil {
             frame.center = p
             if fix.course >= 0 { frame.bearing = fix.course * .pi / 180 }
-            if cruiseMapVisible { updateMap() }
+            if ridingCruiseMapVisible { updateMap() }
         } else { update(p,accurate:fix.horizontalAccuracy<=30) }
     }
     private func update(_ p: MapPoint,accurate: Bool) {
@@ -358,7 +362,7 @@ import SwiftUI
         return mapContext.createCGImage(dark,from:image.extent).map { UIImage(cgImage:$0) }
     }
     private func updateMap() {
-        guard enabled, !car, hasKey, latest != nil, frame.active || cruiseMapVisible,
+        guard enabled, !car, hasKey, latest != nil, frame.active || ridingCruiseMapVisible,
               streets && !(simple && frame.active), !frame.arrived, mapTask == nil,
               Date().timeIntervalSince(lastMap) > (tileUnavailable ? 30 : 12) else { return }
         let center = frame.center

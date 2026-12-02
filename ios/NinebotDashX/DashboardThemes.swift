@@ -24,21 +24,28 @@ enum DashboardTheme: String, CaseIterable, Identifiable {
     var isContinuousDynamic: Bool { self == .warpTunnel }
 
     static let fireflyTireReadingsFrame = CGRect(x: 20, y: 373, width: 184, height: 39)
+    static let fireflyNavigationViewport = CGRect(x: 346, y: 49, width: 214, height: 212)
 
     func draw(on canvas: DashCanvas, snapshot: TelemetrySnapshot,
               showsNavigation: Bool, reference: NinebotThemeRenderer) {
         let panel = RidePanel(c: canvas, s: snapshot)
+        let guidance = canvas.guidance ?? GuidanceFrame()
+        let mountsNavigation = showsNavigation && (self == .navHUD || guidance.car || guidance.active)
         if self == .firefly {
-            panel.firefly()
-        } else {
-            let guidance = canvas.guidance ?? GuidanceFrame()
-            let mountsNavigation = showsNavigation && (self == .navHUD || (!guidance.car && guidance.active))
-            reference.draw(self, on: canvas, snapshot: snapshot, showsNavigation: mountsNavigation) { viewport in
-                panel.drawNavigationMap(guidance, in: guidance.car ? GuidanceFrame.mapRect : viewport)
+            panel.firefly(showsNavigation: mountsNavigation)
+            if mountsNavigation {
+                panel.drawNavigationMap(guidance, in: Self.fireflyNavigationViewport)
             }
+            if snapshot.stockVehicle.tires.hasSamples {
+                panel.drawTireReadings(in: Self.fireflyTireReadingsFrame, light: false)
+            }
+            return
         }
-        if self == .firefly && snapshot.stockVehicle.tires.hasSamples {
-            panel.drawTireReadings(in: Self.fireflyTireReadingsFrame, light: false)
+
+        reference.draw(self, on: canvas, snapshot: snapshot, showsNavigation: mountsNavigation) { viewport in
+            guard mountsNavigation else { return }
+            let useFighterCarViewport = self == .navHUD && guidance.car
+            panel.drawNavigationMap(guidance, in: useFighterCarViewport ? GuidanceFrame.mapRect : viewport)
         }
     }
 
@@ -361,11 +368,15 @@ private extension RidePanel {
         })
     }()
 
-    func firefly() {
-        let mint=rgb(0x78f4dc),edge=rgb(0x347265)
-        c.background(rgb(0x081519))
-        DashCanvas.drawNOSAmbient(in: c.ctx, screen: .fiveInch, intensity: s.nosGlowIntensity)
+    func drawFireflyArtwork(compact: Bool) {
         c.ctx.saveGState()
+        if compact {
+            // Move the character below the map, clear of the vehicle's upper-right overlay.
+            let artworkTop = DashboardTheme.fireflyNavigationViewport.maxY + 2
+            c.ctx.clip(to: CGRect(x: 320, y: artworkTop, width: 296, height: 413 - artworkTop))
+            c.ctx.translateBy(x: 141, y: 139)
+            c.ctx.scaleBy(x: 0.74, y: 0.74)
+        }
         c.ctx.clip(to:CGRect(x:270,y:48,width:346,height:365))
         c.ctx.beginTransparencyLayer(auxiliaryInfo:nil)
         let breath=sin(phase*1.8),sway=sin(phase*0.9)
@@ -382,10 +393,20 @@ private extension RidePanel {
         let mask = CGPath(rect:CGRect(x:270,y:48,width:346,height:365),transform:nil)
         gradient(mask,CGPoint(x:578,y:0),CGPoint(x:616,y:0),[.white,.clear])
         gradient(mask,CGPoint(x:0,y:334),CGPoint(x:0,y:415),[.white,UIColor.white.withAlphaComponent(0.55)])
+        if compact {
+            gradient(mask, CGPoint(x: 0, y: 168), CGPoint(x: 0, y: 195), [.clear, .white])
+        }
         c.ctx.endTransparencyLayer()
         c.ctx.restoreGState()
+    }
+
+    func firefly(showsNavigation: Bool) {
+        let mint=rgb(0x78f4dc),edge=rgb(0x347265)
+        c.background(rgb(0x081519))
+        DashCanvas.drawNOSAmbient(in: c.ctx, screen: .fiveInch, intensity: s.nosGlowIntensity)
+        drawFireflyArtwork(compact: showsNavigation)
         Self.layers["hsr_logo"]?.draw(in:CGRect(x:17,y:49,width:145,height:81))
-        live(484,54,pill:122)
+        live(showsNavigation ? 200 : 484,54,pill:122)
         let dialCenter = CGPoint(x:184,y:258)
         let dialRadius: CGFloat = 136
         dial(dialCenter.x,dialCenter.y,dialRadius,mint,rgb(0xd6ef9d),innerPower:true)

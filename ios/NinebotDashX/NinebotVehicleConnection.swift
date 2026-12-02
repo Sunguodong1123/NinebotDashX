@@ -729,7 +729,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     }
 
     func pollStockTelemetry(at now: TimeInterval, includeSpeed: Bool,
-                            canSyncStatusTheme: Bool) -> StockVehicleReadings {
+                            canSyncStatusTheme: Bool, brakingSince: TimeInterval?) -> StockVehicleReadings {
         guard purpose == .projection, wantsSession, authenticated, !disconnecting,
               let peripheral, peripheral.state == .connected else { return StockVehicleReadings() }
         let writable = outgoing.isEmpty && writeCharacteristic != nil && peripheral.canSendWriteWithoutResponse
@@ -742,7 +742,8 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
             return StockVehicleReadings()
         }
         guard phase == .active else { return StockVehicleReadings() }
-        if canSyncStatusTheme, writable, !stockTelemetry.hasReadInFlight(at: now), let mode = statusTheme.pending(at: now) {
+        let expediteSpeed = includeSpeed && stockTelemetry.needsBrakeSpeedRead(since: brakingSince)
+        if canSyncStatusTheme, !expediteSpeed, writable, !stockTelemetry.hasReadInFlight(at: now), let mode = statusTheme.pending(at: now) {
             let request = mode.request
             statusTheme.attempted(mode)
             do {
@@ -753,7 +754,8 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
             return stockTelemetry.readings(at: now)
         }
         var message: String?
-        let field = stockTelemetry.next(at: now, canSend: writable, includeSpeed: includeSpeed) { message = $0 }
+        let field = stockTelemetry.next(at: now, canSend: writable, includeSpeed: includeSpeed,
+                                        brakingSince: brakingSince) { message = $0 }
         if let message { logBLE(message) }
         if let field {
             let request = field.request

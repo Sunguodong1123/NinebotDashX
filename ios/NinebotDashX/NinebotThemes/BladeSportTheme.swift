@@ -177,6 +177,7 @@ func drawBladeSportTheme(
 
     // Pure pitch-black base across full screen
     canvas.fillRect(rect: DashRect(x: 0.0, y: 0.0, width: sp.width, height: sp.height), color: pal.bgPrimary)
+    // DASHX-ANDROID-WALLPAPER
 
     canvas.save()
     canvas.clipOutKeepouts()
@@ -218,8 +219,8 @@ private func drawBladeDynamicUpperCockpit(
     let hdrY = hero.minY + mHy(m, 24.0)
     let divY = hero.minY + mHy(m, 50.0)
     drawNOSTrack(canvas: canvas, ctx: ctx,
-                 x1: hero.midX - mWx(m, 30), y1: hdrY + mHy(m, 11),
-                 x2: hero.midX + mWx(m, 30), y2: hdrY + mHy(m, 11),
+                 x1: hero.midX - mWx(m, 30.0), y1: hdrY + mHy(m, 11.0),
+                 x2: hero.midX + mWx(m, 30.0), y2: hdrY + mHy(m, 11.0),
                  labelX: hero.midX, labelY: hdrY)
     bladeText(canvas, s.formattedDuration, hero.minX + mWx(m, 6.0), hdrY, mSp(m, dLerp(30.0, 24.0, ease)), DashFontWeight.heavy, BLADE_WHITE, DashTextAlign.left, 0.0)
 
@@ -251,8 +252,6 @@ private func drawBladeDynamicUpperCockpit(
     bladeText(canvas, "km/h", speedRightX + mWx(m, dLerp(28.0, 14.0, ease)), speedY - speedSz * 0.27, mSp(m, dLerp(18.0, 14.5, ease)), DashFontWeight.semibold, BLADE_GREY, DashTextAlign.left, 0.16)
 
     // Power (W) <-> Longitudinal G Readout + Peak positioned cleanly on the right side of `hero`
-    let pm = dClamp(fx.powerMix, 0.0, 1.0)
-    let gm = 1.0 - pm
     let redHot = dClamp((fx.loadOutFrac - 0.80) / 0.08, 0.0, 1.0)
     let regenK = dClamp(fx.loadRegenFrac * 4.0, 0.0, 1.0)
     let valueColor = mixColor(mixColor(BLADE_WHITE, BLADE_RED_HI, redHot), BLADE_REGEN, regenK)
@@ -266,30 +265,29 @@ private func drawBladeDynamicUpperCockpit(
     let valSz = mSp(m, dLerp(31.0, 25.0, ease))
     let pkSz = mSp(m, dLerp(22.0, 18.5, ease))
 
-    if pm > 0.01 {
-        let w = s.vehiclePowerWatts ?? fx.lastValidPowerWatts
+    // The bar still eases, but its value and unit switch together.
+    if let w = s.vehiclePowerWatts {
         let parts = splitPowerValue(w, percentage: s.powerPercentDisplay, compact: false)
         let peakW = dMax(s.peakPowerWatts, dMax(0.0, w))
         if showInlineLabels {
-            bladeText(canvas, "功率", pwrLblX, row1Y + mHy(m, 4.0), mSp(m, 14.0), DashFontWeight.bold, withAlpha(BLADE_GREY, pm), DashTextAlign.left, 0.0)
-            bladeText(canvas, "峰值", pwrLblX, row2Y + mHy(m, 2.0), mSp(m, 13.5), DashFontWeight.bold, withAlpha(BLADE_GREY, pm), DashTextAlign.left, 0.0)
+            bladeText(canvas, "功率", pwrLblX, row1Y + mHy(m, 4.0), mSp(m, 14.0), DashFontWeight.bold, BLADE_GREY, DashTextAlign.left, 0.0)
+            bladeText(canvas, "峰值", pwrLblX, row2Y + mHy(m, 2.0), mSp(m, 13.5), DashFontWeight.bold, BLADE_GREY, DashTextAlign.left, 0.0)
         }
-        bladeText(canvas, parts.value, pwrRightX, row1Y, valSz, DashFontWeight.heavy, withAlpha(valueColor, pm), DashTextAlign.right, 0.12)
-        bladeText(canvas, parts.unit, pwrUnitX, row1Y + mHy(m, 5.0), mSp(m, 14.0), DashFontWeight.bold, withAlpha(BLADE_GREY, pm), DashTextAlign.left, 0.0)
-        bladeText(canvas, "\(roundInt(peakW))", pwrRightX, row2Y, pkSz, DashFontWeight.heavy, withAlpha(BLADE_ORANGE, pm), DashTextAlign.right, 0.12)
-        bladeText(canvas, "W", pwrUnitX, row2Y + mHy(m, 2.0), mSp(m, 12.5), DashFontWeight.bold, withAlpha(BLADE_GREY, pm), DashTextAlign.left, 0.0)
-    }
-    if gm > 0.01 {
+        bladeText(canvas, parts.value, pwrRightX, row1Y, valSz, DashFontWeight.heavy, valueColor, DashTextAlign.right, 0.12)
+        bladeText(canvas, parts.unit, pwrUnitX, row1Y + mHy(m, 5.0), mSp(m, 14.0), DashFontWeight.bold, BLADE_GREY, DashTextAlign.left, 0.0)
+        bladeText(canvas, "\(roundInt(peakW))", pwrRightX, row2Y, pkSz, DashFontWeight.heavy, BLADE_ORANGE, DashTextAlign.right, 0.12)
+        bladeText(canvas, "W", pwrUnitX, row2Y + mHy(m, 2.0), mSp(m, 12.5), DashFontWeight.bold, BLADE_GREY, DashTextAlign.left, 0.0)
+    } else {
         let g = s.longitudinalG
         let gText = dAbs(g) < 0.03 ? "0.00" : fmtSigned2(g)
         if showInlineLabels {
-            bladeText(canvas, "加速", pwrLblX, row1Y + mHy(m, 4.0), mSp(m, 14.0), DashFontWeight.bold, withAlpha(BLADE_GREY, gm), DashTextAlign.left, 0.0)
-            bladeText(canvas, "峰值", pwrLblX, row2Y + mHy(m, 2.0), mSp(m, 13.5), DashFontWeight.bold, withAlpha(BLADE_GREY, gm), DashTextAlign.left, 0.0)
+            bladeText(canvas, "加速", pwrLblX, row1Y + mHy(m, 4.0), mSp(m, 14.0), DashFontWeight.bold, BLADE_GREY, DashTextAlign.left, 0.0)
+            bladeText(canvas, "峰值", pwrLblX, row2Y + mHy(m, 2.0), mSp(m, 13.5), DashFontWeight.bold, BLADE_GREY, DashTextAlign.left, 0.0)
         }
-        bladeText(canvas, gText, pwrRightX, row1Y, valSz, DashFontWeight.heavy, withAlpha(valueColor, gm), DashTextAlign.right, 0.12)
-        bladeText(canvas, "G", pwrUnitX, row1Y + mHy(m, 5.0), mSp(m, 14.0), DashFontWeight.bold, withAlpha(BLADE_GREY, gm), DashTextAlign.left, 0.0)
-        bladeText(canvas, fmt2(fx.gPeak), pwrRightX, row2Y, pkSz, DashFontWeight.heavy, withAlpha(BLADE_ORANGE, gm), DashTextAlign.right, 0.12)
-        bladeText(canvas, "G", pwrUnitX, row2Y + mHy(m, 2.0), mSp(m, 12.5), DashFontWeight.bold, withAlpha(BLADE_GREY, gm), DashTextAlign.left, 0.0)
+        bladeText(canvas, gText, pwrRightX, row1Y, valSz, DashFontWeight.heavy, valueColor, DashTextAlign.right, 0.12)
+        bladeText(canvas, "G", pwrUnitX, row1Y + mHy(m, 5.0), mSp(m, 14.0), DashFontWeight.bold, BLADE_GREY, DashTextAlign.left, 0.0)
+        bladeText(canvas, fmt2(fx.gPeak), pwrRightX, row2Y, pkSz, DashFontWeight.heavy, BLADE_ORANGE, DashTextAlign.right, 0.12)
+        bladeText(canvas, "G", pwrUnitX, row2Y + mHy(m, 2.0), mSp(m, 12.5), DashFontWeight.bold, BLADE_GREY, DashTextAlign.left, 0.0)
     }
 }
 
@@ -356,7 +354,8 @@ private func drawBladeTickLabel(
 ) {
     let c = bladeCut(st, u)
     let w = dClamp((u - 0.30) / 0.03, 0.0, 1.0) * (1.0 - dClamp((u - 0.515) / 0.03, 0.0, 1.0))
-    let x = c.bx + mWx(m, 12.0) * w
+    let trackRight = st[st.count - 1].bx
+    let x = dMin(c.bx + mWx(m, 12.0) * w, trackRight - mWx(m, 20.0))
     let y = c.by + mHy(m, 16.0) - mHy(m, 3.0) * w
     let redK = dClamp((u - (BLADE_RED_START - 0.01)) / 0.02, 0.0, 1.0)
     let color = mixColor(BLADE_WHITE, rgba(255.0, 76.0, 60.0), redK)
@@ -372,7 +371,7 @@ private func drawBladePowerBand(
     let fx = ctx.fx
     let st = bladeStationsForLayout(bandRect: bandRect, m: m)
     let pm = dClamp(fx.powerMix, 0.0, 1.0)
-    let gm = 1.0 - pm
+    let powerMode = ctx.signals.hasPower
     let fill = dClamp(fx.loadOutFrac, 0.0, 1.0)
     let back = dClamp(fx.loadRegenFrac, 0.0, 1.0)
     let black = rgba(0.0, 0.0, 0.0)
@@ -390,7 +389,7 @@ private func drawBladePowerBand(
     }
 
     let cutW = mLine(m, 2.8)
-    if pm > 0.01 {
+    if powerMode {
         let minorStep: Double
         if fx.scaleKW <= 0.85 {
             minorStep = 0.1
@@ -408,13 +407,12 @@ private func drawBladePowerBand(
         for k in 1..<40 {
             let u = toDouble(k) * minorStep / fx.scaleKW
             if u < 0.995 {
-                bladeCutLine(canvas, st, u, withAlpha(black, 0.9 * pm), cutW)
+                bladeCutLine(canvas, st, u, withAlpha(black, 0.9), cutW)
             }
         }
-    }
-    if gm > 0.01 {
+    } else {
         for k in 1..<5 {
-            bladeCutLine(canvas, st, toDouble(k) * 0.2, withAlpha(black, 0.9 * gm), cutW)
+            bladeCutLine(canvas, st, toDouble(k) * 0.2, withAlpha(black, 0.9), cutW)
         }
     }
 
@@ -476,7 +474,7 @@ private func drawBladePowerBand(
 
     let pocketMidX = (pBotL + pBotR) * 0.5
     let pocketLblY = cZero.by + mHy(m, 16.0)
-    if pm > 0.01 {
+    if powerMode {
         let majorStep: Double
         let decimalTick: Bool
         if fx.scaleKW <= 0.85 {
@@ -509,17 +507,16 @@ private func drawBladePowerBand(
                 } else {
                     label = "\(roundInt(value))"
                 }
-                drawBladeTickLabel(canvas: canvas, st: st, m: m, u: dMin(u, 1.0), text: label, alpha: pm * fade)
+                drawBladeTickLabel(canvas: canvas, st: st, m: m, u: dMin(u, 1.0), text: label, alpha: fade)
             }
         }
-        bladeText(canvas, "回收", pocketMidX, pocketLblY, mSp(m, 12.5), DashFontWeight.bold, withAlpha(BLADE_GREY, pm), DashTextAlign.center, 0.0)
-    }
-    if gm > 0.01 {
+        bladeText(canvas, "回收", pocketMidX, pocketLblY, mSp(m, 12.5), DashFontWeight.bold, BLADE_GREY, DashTextAlign.center, 0.0)
+    } else {
         for k in 0..<6 {
             let label = k == 0 ? "0" : fmt1(toDouble(k) * 0.1)
-            drawBladeTickLabel(canvas: canvas, st: st, m: m, u: toDouble(k) * 0.2, text: label, alpha: gm)
+            drawBladeTickLabel(canvas: canvas, st: st, m: m, u: toDouble(k) * 0.2, text: label, alpha: 1.0)
         }
-        bladeText(canvas, "制动", pocketMidX, pocketLblY, mSp(m, 12.5), DashFontWeight.bold, withAlpha(BLADE_GREY, gm), DashTextAlign.center, 0.0)
+        bladeText(canvas, "制动", pocketMidX, pocketLblY, mSp(m, 12.5), DashFontWeight.bold, BLADE_GREY, DashTextAlign.center, 0.0)
     }
 }
 
@@ -548,23 +545,15 @@ private func drawBladeBatteryOrHeadingBox(
         color: BLADE_ORANGE, width: mLine(m, 2.6), cap: DashLineCap.butt
     )
 
-    // Never leaks phone battery! Uses vehicle battery percent/voltage when present, else crossfades to Compass Heading.
-    let hasBatPct = battery.percent != nil
-    let bm = hasBatPct ? dClamp(ctx.fx.batteryMix, 0.0, 1.0) : 0.0
-    let hm = 1.0 - bm
-
-    if bm > 0.01 {
-        if let pct = battery.percent {
-            let low = dClamp((20.0 - toDouble(pct)) / 10.0, 0.0, 1.0)
-            let numColor = mixColor(BLADE_WHITE, BLADE_RED_HI, low)
-            bladeText(canvas, "\(pct)", box.midX, box.y + box.height * 0.40, mSp(m, 28.0), DashFontWeight.heavy, withAlpha(numColor, bm), DashTextAlign.center, 0.0)
-            bladeText(canvas, "%", box.midX, box.y + box.height * 0.80, mSp(m, 12.5), DashFontWeight.bold, withAlpha(BLADE_GREY, bm), DashTextAlign.center, 0.0)
-        }
-        bladeText(canvas, battery.tag, box.minX - mWx(m, 8.0), box.y + box.height * 0.30, mSp(m, 14.0), DashFontWeight.bold, withAlpha(BLADE_GREY, bm), DashTextAlign.right, 0.0)
-    }
-    if hm > 0.01 {
-        bladeText(canvas, ctx.s.compassLabel, box.midX, box.midY, mSp(m, 25.0), DashFontWeight.heavy, withAlpha(BLADE_WHITE, hm), DashTextAlign.center, 0.0)
-        bladeText(canvas, "航向", box.minX - mWx(m, 8.0), box.y + box.height * 0.30, mSp(m, 14.0), DashFontWeight.bold, withAlpha(BLADE_GREY, hm), DashTextAlign.right, 0.0)
+    if let pct = battery.percent {
+        let low = dClamp((20.0 - toDouble(pct)) / 10.0, 0.0, 1.0)
+        let numColor = mixColor(BLADE_WHITE, BLADE_RED_HI, low)
+        bladeText(canvas, "\(pct)", box.midX, box.y + box.height * 0.40, mSp(m, 28.0), DashFontWeight.heavy, numColor, DashTextAlign.center, 0.0)
+        bladeText(canvas, "%", box.midX, box.y + box.height * 0.80, mSp(m, 12.5), DashFontWeight.bold, BLADE_GREY, DashTextAlign.center, 0.0)
+        bladeText(canvas, battery.tag, box.minX - mWx(m, 8.0), box.y + box.height * 0.30, mSp(m, 14.0), DashFontWeight.bold, BLADE_GREY, DashTextAlign.right, 0.0)
+    } else {
+        bladeText(canvas, ctx.s.compassLabel, box.midX, box.midY, mSp(m, 25.0), DashFontWeight.heavy, BLADE_WHITE, DashTextAlign.center, 0.0)
+        bladeText(canvas, "航向", box.minX - mWx(m, 8.0), box.y + box.height * 0.30, mSp(m, 14.0), DashFontWeight.bold, BLADE_GREY, DashTextAlign.right, 0.0)
     }
 }
 
@@ -598,7 +587,7 @@ private func drawBladeFooter(
     let footerRight = dMin(stage.lowerRightSlot.rect.maxX - mWx(m, 10.0), desiredRight)
     let footerSpanW = dMax(140.0, footerRight - lineX0)
     let lineY = leftR.maxY - mHy(m, 28.0)
-    let textY = leftR.maxY - mHy(m, 8.0)
+    let textY = leftR.maxY - mHy(m, 12.0)
 
     canvas.fillLinearGradient(
         rect: DashRect(x: lineX0, y: lineY, width: footerSpanW, height: mLine(m, 2.4)),
@@ -614,12 +603,12 @@ private func drawBladeFooter(
     // Standard Spec §5.1 slot resolution (BLE Range <-> GPS Compass Deg, zero forbidden Altitude!)
     let rangeOrDeg = resolveMetricSlot(blePrimary: MetricKind.vehicleRange, gpsFallback: MetricKind.compassHeading, ctx: ctx, pal: pal)
     let midSlotX = lineX0 + footerSpanW * 0.36
-    bladeFooterMetric(canvas, m, rangeOrDeg.label, rangeOrDeg.value, rangeOrDeg.unit, midSlotX, midSlotX + mWx(m, 92.0), textY)
+    bladeFooterMetric(canvas, m, rangeOrDeg.label, rangeOrDeg.value, rangeOrDeg.unit, midSlotX, midSlotX + mWx(m, 126.0), textY)
 
     // Mandatory live voltage readout when available (passes DashCanvasMathTest 73.9V check!)
     if let voltText = ctx.battery.voltageText {
         let voltRight = footerRight - mWx(m, 6.0)
-        let voltSlotX = dMax(midSlotX + mWx(m, 128.0), voltRight - mWx(m, 106.0))
+        let voltSlotX = dMax(midSlotX + mWx(m, 160.0), voltRight - mWx(m, 106.0))
         bladeFooterMetric(canvas, m, "电压", voltText, "", voltSlotX, voltRight, textY)
     }
 }

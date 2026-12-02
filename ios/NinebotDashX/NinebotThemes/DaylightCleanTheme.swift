@@ -47,6 +47,7 @@ func drawDaylightCleanTheme(
         rect: DashRect(x: 0.0, y: 0.0, width: sp.width, height: sp.height),
         color: pal.bgPrimary
     )
+    // DASHX-ANDROID-WALLPAPER
 
     canvas.save()
     canvas.clipOutKeepouts()
@@ -114,8 +115,8 @@ func drawDaylightCleanTheme(
     let hdrRight = centerCard.midX + hdrSpan * 0.5
     let hdrY = centerCard.minY + mHy(m, 22.0)
     drawNOSTrack(canvas: canvas, ctx: ctx,
-                 x1: centerCard.midX - mWx(m, 27), y1: hdrY + mHy(m, 11),
-                 x2: centerCard.midX + mWx(m, 27), y2: hdrY + mHy(m, 11),
+                 x1: centerCard.midX - mWx(m, 27.0), y1: hdrY + mHy(m, 11.0),
+                 x2: centerCard.midX + mWx(m, 27.0), y2: hdrY + mHy(m, 11.0),
                  labelX: centerCard.midX, labelY: hdrY, light: true)
     let src = sourceIndicator(s: s, darkStyle: false)
     canvas.fillCircle(cx: hdrLeft + mWx(m, 6.0), cy: hdrY, radius: mPx(m, 4.0), color: src.color)

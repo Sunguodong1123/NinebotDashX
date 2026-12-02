@@ -14,7 +14,9 @@ final class VehicleLink {
     private static final long TIRE_INTERVAL=30_000;
     private static final long GEN2_TRIP_INTERVAL=2_500;
     private static final int NOS_TIMEOUT=350;
-    private static final long NOS_INTERVAL=500;
+    private static final long NOS_INTERVAL=250, NOS_RETRY_DELAY=125;
+    private static final long WHEEL_INTERVAL=500, WHEEL_RETRY_DELAY=4000;
+    private static final long IDLE_TICK_INTERVAL=125, NOS_TICK_INTERVAL=75;
     static UUID uart(int i){return UUID.fromString("6e40000"+i+"-b5a3-f393-e0a9-e50e24dcca9e");}
     interface Events {void status(String s);CastSession.StatusSample statusSample();void projection(boolean active);void paired();void ended(boolean retry,String why);}
     enum Phase {DISCOVER,PREPARE,PAIR,AUTH,OPEN,ACTIVE,STANDBY,CLOSED}
@@ -29,7 +31,9 @@ final class VehicleLink {
     private boolean statusWrite;
     private int tireMisses;
     private int nosMisses;
+    private boolean nosTimeoutRetried;
     private final int[] gen2TripMisses=new int[2];
+    private long wheelRetryAt;
     static long now(){return SystemClock.elapsedRealtime();}
     VehicleLink(Context c,BluetoothDevice d,String vehicleName,boolean pairing,Ride r,Events e){
         context=c;device=d;events=e;ride=r;pair=pairing;keys=new OwnerKeys(c);
@@ -134,11 +138,17 @@ final class VehicleLink {
             synchronized(ride){ride.authenticated=true;}open();return;
         }
         if(src==0x23&&cmd==0x71){
-            if(phase==Phase.OPEN&&index==0){phase=Phase.ACTIVE;events.projection(true);}
+            if(phase==Phase.OPEN&&index==0){
+                phase=Phase.ACTIVE;
+                ride.setBrakeAssistAvailable(true);
+                events.projection(true);
+            }
             else if((phase==Phase.ACTIVE||phase==Phase.OPEN)&&index==255&&data.length==1&&data[0]==0){
                 phase=Phase.STANDBY;
+                ride.setBrakeAssistAvailable(false);
                 statusTheme.reset();
-                if(reading==TIRE_REGISTER||Ride.isGen2TripRegister(reading)||reading==Ride.NOS_REGISTER)reading=-1;
+                if(reading==TIRE_REGISTER||Ride.isGen2TripRegister(reading)||reading==Ride.NOS_REGISTER
+                        ||reading==Ride.WHEEL_SPEED_REGISTER)reading=-1;
                 ride.clearTires();
                 ride.clearGen2Trip();
                 ride.clearNos();
@@ -162,8 +172,10 @@ final class VehicleLink {
             if(src!=DISPLAY_BOARD)return;
             if(index==Ride.NOS_REGISTER){
                 reading=-1;
-                if(ride.readNos(data,time))nosMisses=0;
-                else backoffNos(time);
+                if(ride.readNos(data,time)){
+                    nosTimeoutRetried=false;
+                    nosMisses=0;
+                }else backoffNos(time);
                 return;
             }
             if(Ride.isGen2TripRegister(index)){
@@ -176,10 +188,10 @@ final class VehicleLink {
             boolean precise=context.getSharedPreferences("dash",0).getBoolean("precise",false);
             if((index==0xaf&&!precise)||(index==0x25&&precise)){reading=-1;return;}
             reading=-1;
-            if(index==0x26){
+            if(index==Ride.WHEEL_SPEED_REGISTER){
                 double speed=Ride.decodeWheel(data);
-                ride.reading(index,speed,now());
-                if(!Double.isFinite(speed))next[index]=now()+4000;
+                ride.wheelReading(speed,time,readAt);
+                if(!Double.isFinite(speed))deferWheelRead(time);
             }else if(index==0xb5&&data.length>=1&&data.length<=2&&(data[0]&255)<=100)ride.reading(index,data[0]&255,now());
             else if(index==0xbd){
                 double watts=data.length==2?(short)((data[0]&255)+((data[1]&255)*256)):Double.NaN;
@@ -196,11 +208,31 @@ final class VehicleLink {
         nosMisses=Math.min(2,nosMisses+1);
         next[Ride.NOS_REGISTER]=now+(nosMisses==1?60_000:300_000);
     }
+    private void timeoutNos(long now){
+        if(!nosTimeoutRetried&&ride.nosPercent(now)!=null){
+            nosTimeoutRetried=true;
+            ride.clearNosRelease();
+            next[Ride.NOS_REGISTER]=now+NOS_RETRY_DELAY;
+        }else{
+            ride.clearNos();
+            backoffNos(now);
+        }
+    }
     private void backoffGen2Trip(int register,long now){
         int index=register-Ride.GEN2_TRIP_DISTANCE;
         int misses=Math.min(2,gen2TripMisses[index]+1);
         gen2TripMisses[index]=misses;
         next[register]=now+(misses==1?60_000:300_000);
+    }
+    private void deferWheelRead(long time){
+        wheelRetryAt=time+WHEEL_RETRY_DELAY;
+        next[Ride.WHEEL_SPEED_REGISTER]=wheelRetryAt;
+    }
+    private void requestWheelSpeed(long time)throws Exception{
+        reading=Ride.WHEEL_SPEED_REGISTER;
+        next[reading]=time+WHEEL_INTERVAL;
+        send(DISPLAY_BOARD,1,reading,(byte)2);
+        readAt=writeAt;
     }
     private final Runnable tick=new Runnable(){public void run(){
         if(phase==Phase.CLOSED)return;
@@ -219,37 +251,44 @@ final class VehicleLink {
                             tireMisses=Math.min(2,tireMisses+1);
                             next[reading]=t+(tireMisses==1?60_000:300_000);
                         }else if(Ride.isGen2TripRegister(reading))backoffGen2Trip(reading,t);
-                        else if(reading==Ride.NOS_REGISTER){
-                            ride.clearNos();
-                            backoffNos(t);
-                        }else {
+                        else if(reading==Ride.NOS_REGISTER)timeoutNos(t);
+                        else if(reading==Ride.WHEEL_SPEED_REGISTER)deferWheelRead(t);
+                        else {
                             next[reading]=t+4000;
                             if(reading==0xbd)ride.clearNosRelease();
                         }
                         reading=-1;
                     }
                     boolean precise=context.getSharedPreferences("dash",0).getBoolean("precise",false);
-                    int[] fields={0xb5,precise?0xaf:0x25,0xbd,0x26,TIRE_REGISTER,Ride.GEN2_TRIP_DISTANCE,Ride.GEN2_RUNNING_TIME,Ride.NOS_REGISTER};
+                    int[] fields={0xb5,precise?0xaf:0x25,0xbd,Ride.WHEEL_SPEED_REGISTER,TIRE_REGISTER,Ride.GEN2_TRIP_DISTANCE,Ride.GEN2_RUNNING_TIME,Ride.NOS_REGISTER};
                     DashboardStatusTheme.Mode mode=sample!=null&&reading<0?statusTheme.pending(t):null;
-                    if(mode!=null)sendStatusTheme(mode);
-                    else if(reading<0)for(int n=0;n<fields.length;n++){int f=fields[(slot+n)%fields.length];if(t<next[f] || (f==0x26 && !ride.usesWheel()))continue;
-                        reading=f;readAt=t;slot=(slot+n+1)%fields.length;
-                        if(f==TIRE_REGISTER){
-                            next[f]=t+TIRE_INTERVAL;
-                            send(TIRE_BOARD,1,f,(byte)Ride.TireReadings.LENGTH);
-                        }else if(Ride.isGen2TripRegister(f)){
-                            next[f]=t+GEN2_TRIP_INTERVAL;
-                            send(DISPLAY_BOARD,1,f,(byte)Ride.GEN2_READ_LENGTH);
-                        }else{
-                            next[f]=t+(f==Ride.NOS_REGISTER?NOS_INTERVAL:f==0xbd?250:f==0x26?500:2500);
-                            send(DISPLAY_BOARD,1,f,(byte)2);
+                    if(reading<0&&t>=wheelRetryAt&&ride.takeBrakeWheelRefresh(t))requestWheelSpeed(t);
+                    else if(mode!=null)sendStatusTheme(mode);
+                    else if(reading<0)for(int n=0;n<fields.length;n++){int f=fields[(slot+n)%fields.length];if(t<next[f] || (f==Ride.WHEEL_SPEED_REGISTER && !ride.usesWheel()))continue;
+                        slot=(slot+n+1)%fields.length;
+                        if(f==Ride.WHEEL_SPEED_REGISTER)requestWheelSpeed(t);
+                        else {
+                            reading=f;readAt=t;
+                            if(f==TIRE_REGISTER){
+                                next[f]=t+TIRE_INTERVAL;
+                                send(TIRE_BOARD,1,f,(byte)Ride.TireReadings.LENGTH);
+                            }else if(Ride.isGen2TripRegister(f)){
+                                next[f]=t+GEN2_TRIP_INTERVAL;
+                                send(DISPLAY_BOARD,1,f,(byte)Ride.GEN2_READ_LENGTH);
+                            }else{
+                                next[f]=t+(f==Ride.NOS_REGISTER?NOS_INTERVAL:f==0xbd?250:2500);
+                                send(DISPLAY_BOARD,1,f,(byte)2);
+                            }
                         }
                         break;
                     }
                 }
             }
         }catch(Exception e){end(false,e.getMessage());return;}
-        if(phase!=Phase.CLOSED)h.postDelayed(this,125);
+        if(phase!=Phase.CLOSED){
+            boolean activeNos=phase==Phase.ACTIVE&&ride.nosPercent(t)!=null;
+            h.postDelayed(this,activeNos?NOS_TICK_INTERVAL:IDLE_TICK_INTERVAL);
+        }
     }};
     void close(){phase=Phase.CLOSED;statusTheme.reset();h.removeCallbacks(tick);queue.clear();ride.clearVehicle();
         BluetoothGatt g=gatt;gatt=null;if(g!=null){try{g.disconnect();}finally{g.close();}}}

@@ -8,11 +8,24 @@ final class Ride {
     static final int GEN2_RUNNING_TIME = 0xba;
     static final int GEN2_READ_LENGTH = 2;
     static final int NOS_REGISTER = 0x5e;
+    static final int WHEEL_SPEED_REGISTER = 0x26;
     private static final long NOS_LIFETIME = 2500;
     private static final long NOS_DECREASE_WINDOW = 1600;
     private static final long NOS_POWER_WINDOW = 1250;
+    private static final long NOS_POWER_CONFIRMATION_WINDOW = 400;
     private static final long NOS_RELEASE_HOLD = 1250;
     static final long GPS_SPEED_LIFETIME = 2500;
+    private static final long WHEEL_SPEED_LIFETIME = 1500;
+    private static final long BRAKE_CONFIRM_MILLIS = 80;
+    private static final long BRAKE_RELEASE_MILLIS = 150;
+    private static final long BRAKE_SAMPLE_GAP_MILLIS = 100;
+    private static final long BRAKE_PRIORITY_MILLIS = 1500;
+    private static final double HARD_BRAKE_G = -0.30;
+    private static final double BRAKE_RELEASE_G = -0.12;
+    private static final double BRAKE_MAX_ROTATION = 1.0;
+    private static final double BRAKE_MIN_SPEED = 8.0;
+    private static final double BRAKE_GPS_SPEED_GAP = 4.0;
+    private static final double BRAKE_WHEEL_SPEED_LIMIT = 23.0;
     private static final long GEN2_TRIP_LIFETIME = 9_000;
     private static final long ANT_BATTERY_LIFETIME = 5_000;
     private static final long XIAOHA_BATTERY_LIFETIME = 30_000;
@@ -33,9 +46,13 @@ final class Ride {
     private long gen2DistanceAt = -1, gen2RunningAt = -1;
     private int nosRemaining;
     private long nosAt = -1, nosReleaseStartedAt = -1, nosReleaseUntil = -1;
+    private long pendingNosDropAt = -1;
     boolean moving, demo, authenticated;
     private boolean hybrid = true, wheelMoving, high;
     private long wheelAt = -1, lastFix = -1, aboveSince = -1, belowSince = -1;
+    private long wheelRequestAt = -1;
+    private boolean brakeAssistAvailable, brakeArmed = true, brakeRefreshPending, brakeWheelSelected;
+    private long brakeCandidateAt = -1, brakeReleaseAt = -1, lastBrakeSampleAt = -1, brakeStartedAt = -1;
     private long lastSpeedEvent = -1, previousExpiry = -1, historyAt = -1;
     private double phoneSpeed, wheelSpeed, previousSpeed;
     private long phoneSpeedPredictionAt = -1, phoneSpeedPredictionFixAt = -1;
@@ -84,6 +101,7 @@ final class Ride {
         if (hybrid == enabled) return;
         hybrid = enabled;
         clearWheel();
+        clearBrakeAssist();
     }
     synchronized boolean usesWheel() { return hybrid; }
     private void resetBand() {
@@ -91,10 +109,92 @@ final class Ride {
         lastFix = aboveSince = belowSince = -1;
     }
     private void clearWheel() {
-        wheelAt = lastSpeedEvent = -1;
+        wheelAt = wheelRequestAt = lastSpeedEvent = -1;
         wheelMoving = false;
         resetBand();
     }
+
+    synchronized void setBrakeAssistAvailable(boolean available) {
+        if (available == brakeAssistAvailable) return;
+        brakeAssistAvailable = available;
+        wheelRequestAt = -1;
+        clearBrakeAssist();
+    }
+
+    synchronized void clearBrakeAssist() {
+        brakeCandidateAt = brakeReleaseAt = lastBrakeSampleAt = brakeStartedAt = -1;
+        brakeArmed = true;
+        brakeRefreshPending = brakeWheelSelected = false;
+    }
+
+    synchronized void observeBraking(double forwardG, double gyroRate, long stamp) {
+        if (!hybrid || !authenticated || !brakeAssistAvailable || stamp <= lastBrakeSampleAt) return;
+        if (lastBrakeSampleAt >= 0 && stamp - lastBrakeSampleAt > BRAKE_SAMPLE_GAP_MILLIS) {
+            brakeCandidateAt = brakeReleaseAt = -1;
+        }
+        lastBrakeSampleAt = stamp;
+        if (!Double.isFinite(forwardG) || !Double.isFinite(gyroRate) || gyroRate < 0 || gyroRate > BRAKE_MAX_ROTATION) {
+            brakeCandidateAt = brakeReleaseAt = -1;
+            return;
+        }
+        if (!brakeArmed) {
+            if (forwardG < BRAKE_RELEASE_G) brakeReleaseAt = -1;
+            else {
+                if (brakeReleaseAt < 0) brakeReleaseAt = stamp;
+                if (stamp - brakeReleaseAt >= BRAKE_RELEASE_MILLIS) brakeArmed = true;
+            }
+            return;
+        }
+        if (forwardG > HARD_BRAKE_G) {
+            brakeCandidateAt = -1;
+            return;
+        }
+        if (brakeCandidateAt < 0) {
+            if (wheelRequestAt < 0 || !fresh(stamp, wheelAt, WHEEL_SPEED_LIFETIME) || wheelSpeed < BRAKE_MIN_SPEED) return;
+            brakeCandidateAt = stamp;
+        }
+        if (stamp - brakeCandidateAt < BRAKE_CONFIRM_MILLIS || brakeWheelSelected || brakePriorityActive(stamp)) return;
+
+        brakeStartedAt = stamp;
+        brakeCandidateAt = brakeReleaseAt = -1;
+        brakeArmed = false;
+        brakeRefreshPending = true;
+    }
+
+    synchronized boolean takeBrakeWheelRefresh(long now) {
+        if (!brakeRefreshPending || !brakePriorityActive(now)) return false;
+        brakeRefreshPending = false;
+        return true;
+    }
+
+    private boolean brakePriorityActive(long now) {
+        return hybrid && authenticated && brakeAssistAvailable && fresh(now, brakeStartedAt, BRAKE_PRIORITY_MILLIS);
+    }
+
+    private void updateBrakeWheelSelection(long now, boolean wheel, boolean gps) {
+        // Above this range some wheel-speed registers clip, so keep the normal GPS handoff.
+        boolean confirmedWheel = wheel && wheelSpeed < BRAKE_WHEEL_SPEED_LIMIT
+                && authenticated && brakeAssistAvailable && brakeStartedAt >= 0
+                && wheelRequestAt >= brakeStartedAt && wheelRequestAt <= wheelAt;
+        boolean minimumHold = brakePriorityActive(now);
+        if (brakeWheelSelected) {
+            boolean waitingForGPS = gps && phoneSpeed > wheelSpeed + BRAKE_GPS_SPEED_GAP;
+            brakeWheelSelected = confirmedWheel && (minimumHold || waitingForGPS);
+            if (!brakeWheelSelected) {
+                brakeStartedAt = -1;
+                brakeRefreshPending = false;
+            }
+        } else if (confirmedWheel && minimumHold) {
+            brakeWheelSelected = true;
+        } else {
+            return;
+        }
+
+        // A GPS fix observed during braking must not restore the previous high-speed latch.
+        resetBand();
+        lastFix = gpsTime;
+    }
+
     static double decodeWheel(byte[] data) {
         if (data.length != 2) return Double.NaN;
         int raw = (data[0] & 255) | ((data[1] & 255) << 8);
@@ -165,7 +265,8 @@ final class Ride {
     }
     private void selectSpeed(long now) {
         boolean gps = fresh(now, gpsTime, GPS_SPEED_LIFETIME);
-        boolean wheel = hybrid && fresh(now, wheelAt, 1500);
+        boolean wheel = hybrid && fresh(now, wheelAt, WHEEL_SPEED_LIFETIME);
+        updateBrakeWheelSelection(now, wheel, gps);
         if (!wheel || !gps) {
             resetBand();
             source = wheel ? Source.BLE : gps ? Source.GPS : Source.WAITING;
@@ -221,7 +322,7 @@ final class Ride {
         }
         lastSpeedEvent = now;
         previousSpeed = speed;
-        previousExpiry = source == Source.GPS ? gpsTime + GPS_SPEED_LIFETIME : wheelAt + 1500;
+        previousExpiry = source == Source.GPS ? gpsTime + GPS_SPEED_LIFETIME : wheelAt + WHEEL_SPEED_LIFETIME;
         if (source != Source.WAITING && (historyAt < 0 || now - historyAt >= 500)) {
             if (history.size() == 36) history.removeFirst();
             history.add(speed);
@@ -263,28 +364,37 @@ final class Ride {
         recordSpeed(now);
         return true;
     }
+    synchronized void wheelReading(double value, long now, long requestAt) {
+        if (!hybrid) return;
+        if (!Double.isFinite(value) || value < 0 || value > 300) {
+            clearWheel();
+            return;
+        }
+        wheelMoving = fresh(now, wheelAt, WHEEL_SPEED_LIFETIME) && wheelMoving ? value > 1.5 : value >= 2.2;
+        wheelSpeed = wheelMoving ? value : 0;
+        wheelAt = now;
+        wheelRequestAt = requestAt;
+        if (brakeStartedAt >= 0 && requestAt >= brakeStartedAt) brakeRefreshPending = false;
+        recordSpeed(now);
+    }
+
     synchronized void reading(int field,double value,long now) {
         switch(field){
-            case 0x26:
-                if (!hybrid) break;
-                if (!Double.isFinite(value) || value < 0 || value > 300) {
-                    clearWheel();
-                    break;
-                }
-                wheelMoving = fresh(now, wheelAt, 1500) && wheelMoving ? value > 1.5 : value >= 2.2;
-                wheelSpeed = wheelMoving ? value : 0;
-                wheelAt = now;
-                recordSpeed(now);
-                break;
+            case WHEEL_SPEED_REGISTER:wheelReading(value, now, now);break;
             case 0xb5:battery=value;batteryAt=now;break;
             case 0xbd:
                 if (value <= 0 || !Double.isFinite(value)) clearNosRelease();
+                else if (!hasPositiveNosPower(now)) nosReleaseStartedAt = nosReleaseUntil = -1;
                 if (!Double.isFinite(value)) {
                     powerAt = -1;
                     break;
                 }
                 power = value;
                 powerAt = now;
+                if (value > 0 && pendingNosDropAt >= 0) {
+                    if (fresh(now, pendingNosDropAt, NOS_POWER_CONFIRMATION_WINDOW)) startNosRelease(now);
+                    pendingNosDropAt = -1;
+                }
                 peakPower = Math.max(peakPower, value);
                 peakRegen = Math.max(peakRegen, -value);
                 break;
@@ -354,19 +464,30 @@ final class Ride {
         }
         int remaining = word - 256;
         // The register reports remaining charge. A recent drop under drive power indicates release.
-        if (now <= nosAt || !fresh(now, nosAt, NOS_DECREASE_WINDOW)
-                || remaining > nosRemaining || !hasPositiveNosPower(now)) {
+        if (now <= nosAt || !fresh(now, nosAt, NOS_DECREASE_WINDOW) || remaining > nosRemaining) {
             clearNosRelease();
         } else if (remaining < nosRemaining) {
-            if (now >= nosReleaseUntil) nosReleaseStartedAt = now;
-            nosReleaseUntil = now + NOS_RELEASE_HOLD;
+            if (hasPositiveNosPower(now)) {
+                startNosRelease(now);
+            } else {
+                clearNosRelease();
+                // The stock power response can follow a decrease at the start of acceleration.
+                if (!(power < 0 && fresh(now, powerAt, NOS_POWER_WINDOW))) pendingNosDropAt = now;
+            }
+        } else if (!hasPositiveNosPower(now) && !fresh(now, pendingNosDropAt, NOS_POWER_CONFIRMATION_WINDOW)) {
+            clearNosRelease();
         }
         nosRemaining = remaining;
         nosAt = now;
         return true;
     }
+    private void startNosRelease(long now) {
+        if (now >= nosReleaseUntil) nosReleaseStartedAt = now;
+        nosReleaseUntil = now + NOS_RELEASE_HOLD;
+        pendingNosDropAt = -1;
+    }
     synchronized void clearNosRelease() {
-        nosReleaseStartedAt = nosReleaseUntil = -1;
+        nosReleaseStartedAt = nosReleaseUntil = pendingNosDropAt = -1;
     }
     synchronized void clearNos() {
         nosAt = -1;
@@ -388,17 +509,19 @@ final class Ride {
         double x = Math.max(0, Math.min(1, fraction));
         return x * x * (3 - 2 * x);
     }
-    synchronized void clearVehicle(){clearWheel();clearTires();clearGen2Trip();clearNos();authenticated=false;batteryAt=rangeAt=powerAt=-1;}
+    synchronized void clearVehicle(){setBrakeAssistAvailable(false);clearWheel();clearTires();clearGen2Trip();clearNos();authenticated=false;batteryAt=rangeAt=powerAt=-1;}
     synchronized String speedSourceAt(long now) {
         selectSpeed(now);
-        return source.label;
+        return (brakeWheelSelected ? Source.BLE : source).label;
     }
     synchronized Ride snapshot(long now,int maximum){
         expire(now);
         selectSpeed(now);
         Ride r=new Ride();
         r.limit=maximum;r.km=km;r.peak=peak;r.elapsed=elapsed+(segment<0?0:Math.max(0,now-segment));
-        r.gpsTime=fresh(now,gpsTime,GPS_SPEED_LIFETIME)?gpsTime:-1;r.speed=displayedSpeed(now);r.source=source;r.g=r.gpsTime<0?0:g;
+        r.gpsTime=fresh(now,gpsTime,GPS_SPEED_LIFETIME)?gpsTime:-1;
+        r.speed=brakeWheelSelected?wheelSpeed:displayedSpeed(now);
+        r.source=brakeWheelSelected?Source.BLE:source;r.g=r.gpsTime<0?0:g;
         r.heading=heading;r.altitude=altitude;r.authenticated=authenticated;
         if (fresh(now, powerAt, 2500)) {
             r.power = power;

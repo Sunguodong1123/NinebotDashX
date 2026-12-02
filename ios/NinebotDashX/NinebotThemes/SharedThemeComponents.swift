@@ -22,6 +22,24 @@ struct BatteryPresentation: Equatable, Sendable {
     let compactLabel: String
 }
 
+// DASHX-ANDROID-NATIVE-BEGIN
+private func batterySourceTag(source: NinebotThemeBatterySource, percent: Int?, voltage: Double?) -> String {
+    percent == nil && voltage != nil ? "电压" : "电量"
+}
+
+private func gpsSourceLabel(accuracy: Double) -> String {
+    accuracy > 0.0 ? "GPS ±\(fmt0(accuracy))m" : "GPS 实时"
+}
+
+func platformVoltageLabel() -> String { "电压" }
+
+func navHudDurationWeight() -> DashFontWeight { .bold }
+
+func cockpitNavigationMaskRect(slot: DashRect, slideOffsetX: Double) -> DashRect {
+    DashRect(x: slot.x + slideOffsetX, y: slot.y, width: slot.width, height: slot.height)
+}
+// DASHX-ANDROID-NATIVE-END
+
 func resolveBatteryPresentation(s: NinebotThemeTelemetry) -> BatteryPresentation {
     let pct: Int?
     if let p = s.vehicleBatteryPercent {
@@ -41,7 +59,7 @@ func resolveBatteryPresentation(s: NinebotThemeTelemetry) -> BatteryPresentation
         volt = nil
     }
 
-    let tag = pct == nil && volt != nil ? "电压" : "电量"
+    let tag = batterySourceTag(source: s.batterySourceKind, percent: pct, voltage: volt)
     let estimated = s.batteryIsEstimated || s.batterySourceKind == NinebotThemeBatterySource.voltageEstimated
     let pctText: String
     if let p = pct {
@@ -95,7 +113,7 @@ func sourceIndicator(s: NinebotThemeTelemetry, darkStyle: Bool) -> SourceIndicat
         return SourceIndicatorInfo(color: rgba(168.0, 120.0, 255.0), label: "模拟骑行")
     } else if s.hasGPSFix {
         let c = darkStyle ? rgba(0.0, 230.0, 140.0) : rgba(16.0, 175.0, 90.0)
-        return SourceIndicatorInfo(color: c, label: s.gpsAccuracyMeters > 0.0 ? "GPS ±\(fmt0(s.gpsAccuracyMeters))m" : "GPS 实时")
+        return SourceIndicatorInfo(color: c, label: gpsSourceLabel(accuracy: s.gpsAccuracyMeters))
     } else {
         return SourceIndicatorInfo(color: rgba(245.0, 165.0, 25.0), label: "GPS 定位中")
     }

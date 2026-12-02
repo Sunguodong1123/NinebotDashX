@@ -351,7 +351,10 @@ public final class RideService extends Service {
         }
 
         private void resetFusion(Ride ride) {
-            if (target != null) target.clearPhoneSpeedPrediction();
+            if (target != null) {
+                target.clearPhoneSpeedPrediction();
+                target.clearBrakeAssist();
+            }
             fusion.reset();
             target = ride;
             lastFix = motionAt = -1;
@@ -409,6 +412,12 @@ public final class RideService extends Service {
                     motionAt = stamp;
                     fusion.ingestHorizontalWorldAccel(ax, ay, gyroRate, stamp / 1_000_000_000.0);
                     target.predictPhoneSpeed(fusion.getSpeedKmh(), now, lastFix);
+                    long deliveredAt = SystemClock.elapsedRealtime();
+                    if (deliveredAt >= now && deliveredAt - now <= SENSOR_LIFETIME_NS / 1_000_000) {
+                        // The fusion diagnostic is signed only after it learns the direction of travel.
+                        double forwardG = fusion.getDiagnostics().getLastForwardAccelMps2() / SensorManager.GRAVITY_EARTH;
+                        target.observeBraking(forwardG, gyroRate, now);
+                    }
                     break;
                 default:
                     break;

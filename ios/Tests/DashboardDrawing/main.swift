@@ -288,6 +288,7 @@ DispatchQueue.global(qos: .userInitiated).async {
     mapVideo.appendDecodedFrame(source)
     var live = GuidanceFrame()
     live.car = true
+    live.carPlay = true
     live.carImage = UIImage(cgImage: mapVideo.latestImage()!)
     let phone = preview(live)
     let phoneWithTires = renderer.renderPreviewImage(snapshot: tireSnapshot, theme: .navHUD, guidance: live)!.cgImage!
@@ -323,43 +324,81 @@ DispatchQueue.global(qos: .userInitiated).async {
         precondition(pixels(disabledProjection.cropping(to: viewport)!) == hidden)
     }
     print("PASS turning navigation off clears the map panel in preview and projection")
-    for theme in DashboardTheme.allCases where theme != .navHUD {
-        let baseline = renderer.renderPreviewImage(snapshot: snapshot, theme: theme)!.cgImage!
-        let withCarPlay = renderer.renderPreviewImage(snapshot: snapshot, theme: theme, guidance: live)!.cgImage!
-        let baselineMapArea = baseline.cropping(to: viewport)!
-        precondition(pixels(withCarPlay.cropping(to: viewport)!) == pixels(baselineMapArea))
-        precondition(renderer.render(snapshot: snapshot, theme: theme, into: composed!, guidance: live))
-        let projectedWithCarPlay = renderer.previewFrame(from: composed!)!.cgImage!
-        precondition(renderer.render(snapshot: snapshot, theme: theme, into: composed!))
-        let projectedBaseline = renderer.previewFrame(from: composed!)!.cgImage!
-        precondition(pixels(projectedWithCarPlay.cropping(to: viewport)!) ==
-                     pixels(projectedBaseline.cropping(to: viewport)!))
+    var nextLive = live
+    nextLive.carImage = page
+    var waitingForLocation = GuidanceFrame()
+    waitingForLocation.car = true
+    waitingForLocation.carNotice = "等待手机定位"
+    var appleMap = waitingForLocation
+    appleMap.carImage = page
+    appleMap.carPin = CGPoint(x: 0.5, y: 0.5)
+    var waitingForVideo = waitingForLocation
+    waitingForVideo.carPlay = true
+    waitingForVideo.carNotice = "等待地图视频画面"
+    func navigationArea(for theme: DashboardTheme) -> CGRect {
+        theme == .firefly ? DashboardTheme.fireflyNavigationViewport : CGRect(x: 4, y: 48, width: 228, height: 220)
     }
-    print("PASS CarPlay picture is exclusive to the navigation dashboard")
-    for theme in DashboardTheme.allCases where theme != .firefly {
+    let stockPanel = CGRect(x: NINEBOT_RIGHT_BOX.x, y: NINEBOT_RIGHT_BOX.y,
+                            width: NINEBOT_RIGHT_BOX.width, height: NINEBOT_RIGHT_BOX.height)
+    for theme in DashboardTheme.allCases {
+        let mapArea = navigationArea(for: theme)
+        precondition(!mapArea.intersects(stockPanel), "\(theme): the native cluster panel covers the map")
+        func automotivePreview(_ frame: GuidanceFrame, enabled: Bool = true) -> CGImage {
+            renderer.renderPreviewImage(snapshot: snapshot, theme: theme,
+                                        guidance: frame, showsNavigation: enabled)!.cgImage!
+        }
+        let idle = renderer.renderPreviewImage(snapshot: snapshot, theme: theme, showsNavigation: false)!.cgImage!
+        for (before, after, label) in [(waitingForLocation, appleMap, "Apple Maps"),
+                                       (waitingForVideo, live, "CarPlay startup"),
+                                       (live, nextLive, "CarPlay frame update"),
+                                       (nextLive, appleMap, "Apple Maps after CarPlay")] {
+            let first = automotivePreview(before)
+            let second = automotivePreview(after)
+            guard let change = changedPixels(first, second) else {
+                preconditionFailure("\(theme): \(label) did not draw in the navigation viewport")
+            }
+            precondition(mapArea.contains(change.bounds), "\(theme): \(label) drew outside its viewport")
+            precondition(renderer.render(snapshot: snapshot, theme: theme, into: composed!, guidance: after))
+            let projected = renderer.previewFrame(from: composed!)!.cgImage!
+            precondition(pixels(projected.cropping(to: mapArea)!) == pixels(second.cropping(to: mapArea)!),
+                         "\(theme): \(label) disagreed in preview and projection")
+        }
+        for frame in [waitingForLocation, appleMap, waitingForVideo, live] {
+            let active = automotivePreview(frame)
+            precondition(changedPixels(active.cropping(to: mapArea)!, idle.cropping(to: mapArea)!) != nil,
+                         "\(theme): no visible automotive map or placeholder")
+            precondition(changedPixels(automotivePreview(frame, enabled: false), idle) == nil,
+                         "\(theme): automotive map remained after navigation was disabled")
+            precondition(renderer.render(snapshot: snapshot, theme: theme, into: composed!,
+                                         guidance: frame, showsNavigation: false))
+            let projected = renderer.previewFrame(from: composed!)!.cgImage!
+            precondition(pixels(projected.cropping(to: mapArea)!) == pixels(idle.cropping(to: mapArea)!))
+        }
+    }
+    print("PASS Apple Maps free cruise, CarPlay transitions and navigation toggle in every theme")
+    for theme in DashboardTheme.allCases {
+        let mapArea = navigationArea(for: theme)
         let flat = GuidanceFrame.preview(mode: .flat, elapsed: 10)
         let simple = GuidanceFrame.preview(mode: .simple, elapsed: 10)
         let phone = renderer.renderPreviewImage(snapshot: snapshot, theme: theme, guidance: flat)!.cgImage!
         let simplified = renderer.renderPreviewImage(snapshot: snapshot, theme: theme, guidance: simple)!.cgImage!
-        precondition(pixels(phone.cropping(to: viewport)!) != pixels(simplified.cropping(to: viewport)!),
-                     "\(theme): cycling map did not mount")
-        for area in outside {
-            precondition(pixels(phone.cropping(to: area)!) == pixels(simplified.cropping(to: area)!),
-                         "\(theme): cycling map drew outside its own slot")
+        guard let modeChange = changedPixels(phone, simplified) else {
+            preconditionFailure("\(theme): cycling map did not mount")
         }
+        precondition(mapArea.contains(modeChange.bounds), "\(theme): cycling map drew outside its own slot")
         precondition(renderer.render(snapshot: snapshot, theme: theme, into: composed!, guidance: simple))
         let video = renderer.previewFrame(from: composed!)!.cgImage!
-        precondition(pixels(video.cropping(to: viewport)!) == pixels(simplified.cropping(to: viewport)!),
+        precondition(pixels(video.cropping(to: mapArea)!) == pixels(simplified.cropping(to: mapArea)!),
                      "\(theme): cycling map disagreed in preview and projection")
         let navWithNOS = renderer.renderPreviewImage(snapshot: withNOS, theme: theme, guidance: simple)!.cgImage!
         guard let change = changedPixels(simplified, navWithNOS) else {
             preconditionFailure("\(theme): NOS missing when cycling navigation is visible")
         }
         precondition(change.count < nosPixelLimit(for: theme), "\(theme): NOS changed the cycling layout")
-        precondition(pixels(navWithNOS.cropping(to: viewport)!) == pixels(simplified.cropping(to: viewport)!),
+        let visibleMap = theme == .firefly ? mapArea : viewport
+        precondition(pixels(navWithNOS.cropping(to: visibleMap)!) == pixels(simplified.cropping(to: visibleMap)!),
                      "\(theme): NOS obscured the cycling map")
         if theme == .virtualCockpit {
-            let stockPanel = CGRect(x: 616, y: 48, width: 228, height: 220)
             precondition(changedPixels(navWithNOS.cropping(to: stockPanel)!,
                                        simplified.cropping(to: stockPanel)!) == nil,
                          "Virtual Cockpit NOS entered the stock display area")
@@ -379,7 +418,7 @@ DispatchQueue.global(qos: .userInitiated).async {
                          "Hyperdrive NOS crossed the ride timer")
         }
     }
-    print("PASS cycling map and projection in all ten synchronized themes")
+    print("PASS cycling map and projection in every theme")
     print("PASS decoded BGRA to dashboard preview and projection with upright map and intact telemetry")
     print("PASS fixed car map, free cruise pin, portrait and landscape sharing, preview and projection")
     print("PASS off-main drawing, shared projection frames and hot style changes")

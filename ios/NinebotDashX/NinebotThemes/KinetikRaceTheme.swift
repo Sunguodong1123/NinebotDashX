@@ -158,6 +158,7 @@ func drawKinetikRaceTheme(
         colors: [rgba(11.0, 8.0, 12.0), rgba(8.0, 6.0, 9.0), rgba(15.0, 8.0, 13.0)],
         locations: [0.0, 0.55, 1.0]
     )
+    // DASHX-ANDROID-WALLPAPER
     canvas.restore()
     canvas.drawNOSBackdrop()
     canvas.save()
@@ -372,8 +373,8 @@ private func drawKinetikPowerRing(
     let endDeg = zeroDeg + outSweep
     let regEndDeg = zeroDeg - regSweep
     drawNOSArc(canvas: canvas, ctx: ctx, cx: cx, cy: cy,
-               radius: rimR + mPx(m, 7), start: regEndDeg, end: endDeg,
-               labelX: cx, labelY: cy + rimR + mHy(m, 19))
+               radius: rimR + mPx(m, 7.0), start: regEndDeg, end: endDeg,
+               labelX: cx, labelY: cy + rimR + mHy(m, 19.0))
 
     // 1. Outer technical rim guide track
     let rimSteps = 40

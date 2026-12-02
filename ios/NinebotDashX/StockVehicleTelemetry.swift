@@ -33,8 +33,8 @@ enum StockVehicleField: UInt8, CaseIterable {
     var interval: TimeInterval {
         switch self {
         case .tires: return 30
-        case .speed, .nos: return 0.5
-        case .power: return 0.25
+        case .speed: return 0.5
+        case .power, .nos: return 0.25
         default: return 2.5
         }
     }
@@ -135,6 +135,7 @@ struct StockVehicleReadings {
     var rangeKm: Double?
     var watts: Double?
     var speedKph: Double?
+    var speedRequestAt: TimeInterval?
     var rangeMode: VehicleRangeMode = .standard
     var tires = StockTires()
     var tripDistanceKm: Double?
@@ -168,6 +169,7 @@ struct StockVehicleTelemetry {
     private struct Sample {
         let value: Double
         let time: TimeInterval
+        let requestAt: TimeInterval
     }
 
     private var samples: [StockVehicleField: Sample] = [:]
@@ -175,10 +177,14 @@ struct StockVehicleTelemetry {
     private var due: [StockVehicleField: TimeInterval] = [:]
     private var failed: Set<StockVehicleField> = []
     private var cursor = 0
-    private var pending: (field: StockVehicleField, deadline: TimeInterval)?
+    private var pending: (field: StockVehicleField, requestedAt: TimeInterval, deadline: TimeInterval)?
+    private var expeditedBrakeAt: TimeInterval?
     private var nosRelease: (onset: TimeInterval, expires: TimeInterval)?
+    private var pendingNosDropAt: TimeInterval?
+    private var retriedNosTimeout = false
     private static let nosDecreaseWindow: TimeInterval = 1.6
     private static let nosPowerWindow: TimeInterval = 1.25
+    private static let nosPowerConfirmationWindow: TimeInterval = 0.4
     private static let nosReleaseHold: TimeInterval = 1.25
 
     private(set) var rangeMode: VehicleRangeMode
@@ -192,6 +198,11 @@ struct StockVehicleTelemetry {
         pending.map { now < $0.deadline } ?? false
     }
 
+    func needsBrakeSpeedRead(since onset: TimeInterval?) -> Bool {
+        guard let onset, onset != expeditedBrakeAt, !failed.contains(.speed) else { return false }
+        return samples[.speed].map { $0.requestAt < onset } ?? true
+    }
+
     mutating func selectRange(_ mode: VehicleRangeMode) {
         guard mode != rangeMode else { return }
         if pending?.field == rangeMode.field { pendingRangeObsolete = true }
@@ -203,17 +214,30 @@ struct StockVehicleTelemetry {
 
     // One outstanding read. Each missing field backs off independently so the other fields still progress.
     mutating func next(at now: TimeInterval, canSend: Bool, includeSpeed: Bool = true,
-                       includeTires: Bool = true, report: (String) -> Void) -> StockVehicleField? {
+                       includeTires: Bool = true, brakingSince: TimeInterval? = nil,
+                       report: (String) -> Void) -> StockVehicleField? {
         if let request = pending {
             guard now >= request.deadline else { return nil }
             if pendingRangeObsolete {
                 pending = nil
                 pendingRangeObsolete = false
+            } else if request.field == .nos, !retriedNosTimeout,
+                      let lastNos = samples[.nos],
+                      (0..<StockVehicleField.nos.lifetime).contains(now - lastNos.time) {
+                // Give late replies time to drain before retrying a known-supported read.
+                retriedNosTimeout = true
+                pending = nil
+                due[.nos] = now + 0.125
+                clearNosRelease()
             } else {
                 deferField(request.field, at: now, reason: "等待回包超时", report: report)
             }
         }
         guard canSend else { return nil }
+        if includeSpeed, needsBrakeSpeedRead(since: brakingSince) {
+            expeditedBrakeAt = brakingSince
+            return beginRead(.speed, at: now)
+        }
         let fields: [StockVehicleField] = [.battery, rangeMode.field, .power, .speed, .tires,
                                           .tripDistance, .runningTime, .nos]
         for offset in fields.indices {
@@ -222,11 +246,15 @@ struct StockVehicleTelemetry {
             guard (field != .speed || includeSpeed), (field != .tires || includeTires),
                   now >= due[field, default: 0] else { continue }
             cursor = (index + 1) % fields.count
-            pending = (field, now + field.timeout)
-            due[field] = now + field.interval
-            return field
+            return beginRead(field, at: now)
         }
         return nil
+    }
+
+    private mutating func beginRead(_ field: StockVehicleField, at now: TimeInterval) -> StockVehicleField {
+        pending = (field, now, now + field.timeout)
+        due[field] = now + field.interval
+        return field
     }
 
     mutating func sendFailed(at now: TimeInterval, report: (String) -> Void) {
@@ -269,35 +297,68 @@ struct StockVehicleTelemetry {
             }
         }
         if field == .nos {
+            retriedNosTimeout = false
             observeNos(value, at: now)
-        } else if field == .power && value <= 0 {
-            nosRelease = nil
+        } else if field == .power {
+            if value <= 0 {
+                clearNosRelease()
+            } else {
+                if (recentNosPower(at: now) ?? 0) <= 0 { nosRelease = nil }
+                let dropAt = pendingNosDropAt
+                pendingNosDropAt = nil
+                if let dropAt, (0..<Self.nosPowerConfirmationWindow).contains(now - dropAt) {
+                    confirmNosRelease(at: now)
+                }
+            }
         }
-        samples[field] = Sample(value: value, time: now)
+        samples[field] = Sample(value: value, time: now, requestAt: request.requestedAt)
     }
 
-    private func hasPositivePower(at now: TimeInterval) -> Bool {
-        guard let power = samples[.power] else { return false }
-        return power.value > 0 && (0..<Self.nosPowerWindow).contains(now - power.time)
+    private func recentNosPower(at now: TimeInterval) -> Double? {
+        guard let power = samples[.power],
+              (0..<Self.nosPowerWindow).contains(now - power.time) else { return nil }
+        return power.value
     }
 
-    // The register describes remaining NOS, so corroborate each inferred release with stock power.
+    // NOS and power are polled separately. A drop may arrive just before the drive-power reply.
     private mutating func observeNos(_ remaining: Double, at now: TimeInterval) {
         guard let previous = samples[.nos], now > previous.time, now - previous.time < Self.nosDecreaseWindow,
-              remaining <= previous.value, hasPositivePower(at: now) else {
-            nosRelease = nil
+              remaining <= previous.value else {
+            clearNosRelease()
             return
         }
-        guard remaining < previous.value else { return }
+        let power = recentNosPower(at: now) ?? 0
+        guard remaining < previous.value else {
+            if power <= 0 { nosRelease = nil }
+            return
+        }
+        if power > 0 {
+            pendingNosDropAt = nil
+            confirmNosRelease(at: now)
+        } else {
+            nosRelease = nil
+            pendingNosDropAt = power == 0 ? now : nil
+        }
+    }
+
+    private mutating func confirmNosRelease(at now: TimeInterval) {
         let onset = nosRelease.flatMap { now < $0.expires ? $0.onset : nil } ?? now
         nosRelease = (onset, now + Self.nosReleaseHold)
+    }
+
+    private mutating func clearNosRelease() {
+        nosRelease = nil
+        pendingNosDropAt = nil
     }
 
     private mutating func deferField(_ field: StockVehicleField, at now: TimeInterval,
                                      reason: String, report: (String) -> Void) {
         pending = nil
-        if field == .nos { samples[.nos] = nil }
-        if field == .nos || field == .power { nosRelease = nil }
+        if field == .nos {
+            samples[.nos] = nil
+            retriedNosTimeout = false
+        }
+        if field == .nos || field == .power { clearNosRelease() }
         let first = failed.insert(field).inserted
         let slowerRetry = field == .tires || field == .tripDistance || field == .runningTime || field == .nos
         due[field] = now + (slowerRetry ? (first ? 60 : 300) : (first ? 4 : 15))
@@ -316,11 +377,13 @@ struct StockVehicleTelemetry {
             tires = StockTires()
         }
         let nos = value(.nos).map(Int.init)
-        let releaseOnset = nos != nil && hasPositivePower(at: now) ? nosRelease.flatMap {
+        let releaseOnset = nos != nil && (recentNosPower(at: now) ?? 0) > 0 ? nosRelease.flatMap {
             ($0.onset..<$0.expires).contains(now) ? $0.onset : nil
         } : nil
+        let speed = value(.speed)
         return StockVehicleReadings(batteryPercent: value(.battery).map(Int.init), rangeKm: value(rangeMode.field),
-                                    watts: value(.power), speedKph: value(.speed), rangeMode: rangeMode, tires: tires,
+                                    watts: value(.power), speedKph: speed, speedRequestAt: speed == nil ? nil : samples[.speed]?.requestAt,
+                                    rangeMode: rangeMode, tires: tires,
                                     tripDistanceKm: value(.tripDistance), runningTimeSec: value(.runningTime),
                                     nosPercent: nos, nosReleaseStartedAt: releaseOnset)
     }

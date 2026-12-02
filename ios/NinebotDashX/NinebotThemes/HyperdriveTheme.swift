@@ -102,6 +102,7 @@ func drawHyperdriveTheme(
         x1: work.minX, y1: work.minY, x2: work.maxX, y2: work.maxY,
         colors: [rgba(10.0, 4.0, 26.0), rgba(4.0, 3.0, 14.0), rgba(8.0, 3.0, 20.0)]
     )
+    // DASHX-ANDROID-WALLPAPER
     canvas.drawNOSBackdrop()
 
     // Compute adaptive reactor center & outer radius across cruise <-> navigation and 4.3" / 5" / 7"
@@ -118,7 +119,7 @@ func drawHyperdriveTheme(
     let outerR = dMax(56.0, dLerp(cruiseMaxR, navMaxR, ease))
     let rs = outerR / 194.0
 
-    let maxScale = dMax(40.0, s.maxScaleKmh)
+    let maxScale = dMax(s.minimumReactiveSpeedScale, s.maxScaleKmh)
     let frac = dClamp(ctx.fx.speedFrac, 0.0, 1.0)
     let meters = dMax(0.0, s.tripDistanceKm) * 1000.0
     let surge = dClamp(ctx.fx.loadOutFrac, 0.0, 1.0)
@@ -490,16 +491,16 @@ private func drawHyperReactor(
         )
     }
     if s.nosPercent != nil {
-        let radius = outerArcR + mPx(m, 7)
-        let headerClearY = ctx.screen.topInset + mHy(m, 32)
+        let radius = outerArcR + mPx(m, 7.0)
+        let headerClearY = ctx.screen.topInset + mHy(m, 32.0)
         let clearance = (cy - headerClearY - mLine(m, 3.2) / 2) / radius
         // A compact navigation layout can bring the arc up to the ride timer.
         // Exclude that part of the circle from both the track and the progress scale.
-        let halfGap = acos(dClamp(clearance, 0, 1)) * 180 / DASH_PI
+        let halfGap = acos(dClamp(clearance, 0.0, 1.0)) * 180 / DASH_PI
         let gap = halfGap > 0 ? (270 - halfGap)...(270 + halfGap) : nil
         drawNOSArc(canvas: canvas, ctx: ctx, cx: cx, cy: cy, radius: radius,
                    start: startDeg, end: startDeg + sweep,
-                   labelX: cx + mWx(m, 16), labelY: cy + outerArcR - mHy(m, 8), gap: gap)
+                   labelX: cx + mWx(m, 16.0), labelY: cy + outerArcR - mHy(m, 8.0), gap: gap)
     }
 }
 
@@ -547,7 +548,7 @@ private func drawHyperLeftEnergyDeck(
     let c2Val: String
     let c2Col: DashColor
     if let vt = bat.voltageText {
-        c2Label = "电压"
+        c2Label = platformVoltageLabel()
         c2Val = vt
         c2Col = hp.cyan
     } else {

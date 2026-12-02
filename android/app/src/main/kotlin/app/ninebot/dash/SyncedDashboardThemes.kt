@@ -12,7 +12,8 @@ import com.zyfzsi.ninebotdash.renderer.DashColor
 import com.zyfzsi.ninebotdash.renderer.DashFontWeight
 import com.zyfzsi.ninebotdash.renderer.DashRect
 import com.zyfzsi.ninebotdash.renderer.DashTextAlign
-import com.zyfzsi.ninebotdash.renderer.generated.*
+import com.zyfzsi.ninebotdash.renderer.generated.PowerFXState
+import com.zyfzsi.ninebotdash.renderer.generated.ReactiveThemeState
 import com.zyfzsi.ninebotdash.renderer.rgba
 import java.util.function.Consumer
 import kotlin.math.roundToInt
@@ -58,6 +59,9 @@ internal class SyncedDashboardThemes {
             },
             vehiclePowerWatts = ride.power.takeIf { it.isFinite() },
             powerDisplay = powerDisplay,
+            powerScaleOverride = if (theme == "virtualCockpit") {
+                powerDisplay.driveWatts.toDouble()
+            } else null,
             peakPowerWatts = ride.peakPower,
             peakRegenWatts = ride.peakRegen,
             vehicleBatteryPercent = currentBattery,
@@ -99,19 +103,7 @@ internal class SyncedDashboardThemes {
         }
         val restoreTo = canvas.save()
         try {
-            when (theme) {
-                "sport" -> drawCyberSportTheme(themedCanvas, power, reactive, frame)
-                "trackpro" -> drawTrackProTheme(themedCanvas, power, reactive, frame)
-                "daylight" -> drawDaylightCleanTheme(themedCanvas, power, reactive, frame)
-                "bmwSport" -> drawMotoSportTheme(themedCanvas, power, reactive, frame)
-                "hyperdrive" -> drawHyperdriveTheme(themedCanvas, power, reactive, frame)
-                "blade" -> drawBladeSportTheme(themedCanvas, power, reactive, frame)
-                "kinetik" -> drawKinetikRaceTheme(themedCanvas, power, reactive, frame)
-                "virtualCockpit" -> drawVirtualCockpitTheme(themedCanvas, power, reactive, frame)
-                "navHUD" -> drawNavHudTheme(themedCanvas, power, reactive, frame)
-                "warpTunnel" -> drawWarpTunnelTheme(themedCanvas, power, reactive, frame)
-                else -> error("未知仪表主题")
-            }
+            GeneratedDashboardThemeRegistry.draw(theme, themedCanvas, power, reactive, frame)
         } finally {
             canvas.restoreToCount(restoreTo)
         }

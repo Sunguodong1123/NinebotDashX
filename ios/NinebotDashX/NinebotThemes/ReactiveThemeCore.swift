@@ -214,7 +214,7 @@ func beginReactiveThemeFrame(
     let targetBLE = sig.hasBLEMode ? 1.0 : 0.0
     let targetBatMix = sig.hasVehicleBattery ? 1.0 : 0.0
 
-    let maxScale = dMax(40.0, s.maxScaleKmh)
+    let maxScale = dMax(s.minimumReactiveSpeedScale, s.maxScaleKmh)
     let speed = dMax(0.0, s.speedKmh)
     let targetSpeed = dClamp(speed / maxScale, 0.0, 1.0)
     let targetScaleKW = dMax(0.5, power.outputScale / 1000.0)

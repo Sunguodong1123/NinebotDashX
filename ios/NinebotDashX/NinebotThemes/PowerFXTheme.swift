@@ -5,7 +5,7 @@
 import Foundation
 
 // MARK: - Shared "Adrenaline" Motor Power FX (Cross-Platform Theme Source)
-// Auto-synced to Android Kotlin via `Tools/sync_themes.py`.
+// Synced to Android Kotlin via `tools/sync_themes.py`.
 
 final class PowerFXState {
     var holdWatts: Double = 0.0
@@ -196,6 +196,7 @@ func computePowerReading(state: PowerFXState, s: NinebotThemeTelemetry) -> Power
     return reading
 }
 
+// DASHX-ANDROID-NATIVE-BEGIN
 func splitPowerValue(_ watts: Double?, percentage: PowerPercentDisplay?, compact: Bool = true) -> PowerValueText {
     if let percentage {
         return PowerValueText(value: watts.map { percentage.text(for: $0) } ?? "--", unit: "W%")
@@ -209,6 +210,7 @@ func splitPowerValue(_ watts: Double?, percentage: PowerPercentDisplay?, compact
     }
     return PowerValueText(value: "\(rounded)", unit: "W")
 }
+// DASHX-ANDROID-NATIVE-END
 
 func powerRegenColor(dark: Bool = true, alpha: Double = 1.0) -> DashColor {
     if dark {

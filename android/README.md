@@ -11,7 +11,7 @@
 
 原厂 V2 轮询支持电量、带符号瓦数及一位小数的续航。默认读取常规续航，开启「精准续航通道」后使用该车型返回的对应字段。无回复或数据过期时显示「—」。手机不会用常规续航乘系数替代精准续航。
 
-支持原厂胎压数据的车辆会在各主题原有的胎压位置显示前后轮压力与温度。离车时手机预览标注「胎压示例」。支持 NOS 的车型会显示余量，释放时左右下方会闪红光。模拟骑行可复现氮气外圈和释放动效。已配对车辆投屏期间，DashX 会按画面亮度自动切换原厂状态栏配色。
+支持原厂胎压数据的车辆会在各主题原有的胎压位置显示前后轮压力与温度。离车时手机预览会显示胎压与胎温示例读数。支持 NOS 的车型会显示余量，释放时左右下方会闪红光。模拟骑行可复现氮气外圈和释放动效。已配对车辆投屏期间，DashX 会按画面亮度自动切换原厂状态栏配色。
 
 首页的「测速模式」可选仅 GPS 或蓝牙＋GPS。「车速灵敏度优化」提供轻度、标准、激进三档，默认标准并记住选择。骑行计时从车机对当前投屏心跳的有效回复开始。
 
@@ -32,6 +32,21 @@
 ## 构建与验证
 
 使用 JDK 17 和 Android SDK 34，在本目录执行 `./gradlew :app:assembleDebug`。成品位于 `app/build/outputs/apk/debug/app-debug.apk`。离线构建可使用仓库根目录的 `tools/build-android.sh`，需要 Android SDK Build Tools 和 Kotlin 编译器。已有相同 Gradle Wrapper 缓存时，脚本也可使用其中的 Kotlin 编译器。
+
+## 从 Swift 同步安卓仪表主题
+
+编辑 `ios/NinebotDashX/NinebotThemes/` 下的 Swift 绘制源码，再从仓库根目录运行以下命令。需要 Python 3.9 或更新版本。
+
+```sh
+python3 tools/sync_themes.py
+python3 tools/sync_themes.py --check
+```
+
+脚本使用从 NinebotDash v1.6.0 适配的 Swift 子集转译器生成 Kotlin 主题，并从 iOS 的 `DashboardTheme` 清单和 `NinebotThemeRenderer` 绘制入口同步安卓主题列表和分发代码。新增矢量主题时，把 Swift 文件放在上述目录，登记 iOS 主题并将新条目追加在现有条目之后，再运行同步。安卓按原有位置读取已保存的主题选择。生成的 Kotlin 文件随源码提交。[上游转译工具](https://github.com/zyfzsi/NinebotDash/blob/v1.6.0/Tools/sync_themes.py)
+
+绘制中可用 `// DASHX-ANDROID-WALLPAPER` 标记安卓壁纸的绘制层。胎压、NOS 等涉及平台接口的共享组件通过安卓侧适配代码接入。要确认源码和生成文件一致，单独运行 `--check` 即可。
+
+## 离线回归
 
 在本目录执行以下命令可测试骑行计时、零速滞回、遥测过期、胎压与状态栏配色、与 iOS 一致的认证消息测试向量、H.264 封装和五寸仪表 UDP 分片。
 

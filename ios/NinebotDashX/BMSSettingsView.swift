@@ -8,6 +8,8 @@ struct BMSSettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                StockBatterySection(state: controller.stockUI, connection: controller.vehicle)
+
                 Section {
                     Toggle("读取并显示 ANT BMS", isOn: $controller.antBMSEnabled)
                     HStack {
@@ -95,6 +97,35 @@ struct BMSSettingsView: View {
             Text(label)
             Spacer()
             Text(value).foregroundStyle(.secondary).font(.subheadline.monospacedDigit())
+        }
+    }
+}
+
+private struct StockBatterySection: View {
+    @ObservedObject var state: DashboardStockState
+    @ObservedObject var connection: NinebotVehicleConnection
+
+    var body: some View {
+        let stock = state.reading
+        Section("原厂电池 · V2") {
+            LabeledContent("状态", value: connection.phase == .active ? "已连接" : "投屏连接后读取")
+            if connection.phase == .active {
+                LabeledContent("原厂电量", value: stock.batteryPercent.map { "\($0)%" } ?? "—")
+                let range = stock.rangeMode == connection.rangeMode ? stock.rangeKm : nil
+                LabeledContent(connection.rangeMode.rawValue + "续航", value: StockVehicleReadings.rangeText(range))
+                LabeledContent("车辆功率", value: stock.watts.map { String(format: "%.0f W", $0) } ?? "—")
+            }
+            if connection.garage.selected?.protocolVersion == 2 {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("蓝牙续航来源").font(.subheadline)
+                    Picker("蓝牙续航来源", selection: $connection.rangeMode) {
+                        ForEach(VehicleRangeMode.allCases, id: \.self) { mode in
+                            Text(mode.rawValue + "续航").tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+            }
         }
     }
 }

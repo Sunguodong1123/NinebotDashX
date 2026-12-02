@@ -64,6 +64,7 @@ func drawTrackProTheme(
         x1: wr.minX, y1: wr.minY, x2: wr.maxX, y2: wr.maxY,
         colors: [rgba(10.0, 11.0, 14.0), rgba(4.0, 5.0, 7.0)]
     )
+    // DASHX-ANDROID-WALLPAPER
     canvas.drawNOSBackdrop()
 
     // 1. Dynamic Navigation Viewport (mounts in-place & mirrors automatically on top-left keepout!)
@@ -138,8 +139,8 @@ func drawTrackProTheme(
     let srcInfo = sourceIndicator(s: s, darkStyle: true)
     let topInfoY = speedPanel.minY + mHy(m, 18.0)
     drawNOSTrack(canvas: canvas, ctx: ctx,
-                 x1: speedPanel.midX - mWx(m, 29), y1: topInfoY + mHy(m, 11),
-                 x2: speedPanel.midX + mWx(m, 29), y2: topInfoY + mHy(m, 11),
+                 x1: speedPanel.midX - mWx(m, 29.0), y1: topInfoY + mHy(m, 11.0),
+                 x2: speedPanel.midX + mWx(m, 29.0), y2: topInfoY + mHy(m, 11.0),
                  labelX: speedPanel.midX, labelY: topInfoY)
     canvas.fillCircle(cx: speedPanel.minX + mWx(m, 8.0), cy: topInfoY, radius: mPx(m, 4.0), color: srcInfo.color)
     canvas.drawText(

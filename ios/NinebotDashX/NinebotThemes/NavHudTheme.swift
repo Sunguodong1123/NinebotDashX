@@ -43,6 +43,7 @@ func drawNavHudTheme(
 
     // Pure OLED black across entire target screen (keepouts stay strictly R=G=B=0)
     canvas.fillRect(rect: DashRect(x: 0.0, y: 0.0, width: sp.width, height: sp.height), color: pal.bgPrimary)
+    // DASHX-ANDROID-WALLPAPER
 
     canvas.save()
     canvas.clipOutKeepouts()
@@ -125,7 +126,7 @@ private func drawAeroSpeedMonument(
 
     canvas.drawText(
         text: "\(ctx.s.rideDurationLabel) \(ctx.s.formattedDuration)", x: cx, y: r.minY + r.height * 0.072,
-        size: mSp(m, 13.0), weight: DashFontWeight.bold, color: pal.textSecondary,
+        size: mSp(m, 13.0), weight: navHudDurationWeight(), color: pal.textSecondary,
         align: DashTextAlign.center, monoDigits: true
     )
 
@@ -136,10 +137,10 @@ private func drawAeroSpeedMonument(
     let railTop = r.minY + r.height * 0.175
     let railBot = r.minY + r.height * 0.855
     let railH = dMax(40.0, railBot - railTop)
-    let nosX = rightX + mWx(m, 9)
+    let nosX = rightX + mWx(m, 9.0)
     drawNOSTrack(canvas: canvas, ctx: ctx, x1: nosX, y1: railBot,
-                 x2: nosX, y2: railTop, labelX: r.maxX - mWx(m, 5),
-                 labelY: railBot + mHy(m, 13), align: .right)
+                 x2: nosX, y2: railTop, labelX: r.maxX - mWx(m, 5.0),
+                 labelY: railBot + mHy(m, 13.0), align: .right)
     let pulse = 0.5 + 0.5 * dSin(ctx.now * 2.0 * DASH_PI * 2.0)
 
     let baseW = mLine(m, 3.0)
