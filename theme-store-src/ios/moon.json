@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "id": "moon",
+  "title": "月球",
+  "subtitle": "冷蓝月面 · 外环脉冲",
+  "background": "#060B16",
+  "attribution": {
+    "author": "@shaun071212-cell",
+    "authorUrl": "https://github.com/shaun071212-cell",
+    "sourceUrl": "https://github.com/zyfzsi/NinebotDash/blob/v1.6.2/Sources/NinebotDashCore/Themes/Community/MoonTheme.swift",
+    "modified": "2026-12-02"
+  },
+  "layers": [
+    {"kind": "pulse", "rect": [253, 55, 333, 310], "color": "#408BFF", "stroke": 21, "opacity": 0.27, "period": 2.6},
+    {"kind": "arc", "rect": [278, 74, 290, 280], "color": "#23558E", "start": 0, "sweep": 360, "stroke": 18, "opacity": 0.7},
+    {"kind": "arc", "rect": [286, 82, 274, 264], "color": "#5F9FE6", "start": 0, "sweep": 360, "stroke": 5, "opacity": 0.89},
+    {"kind": "ellipse", "rect": [297, 93, 252, 242], "color": "#1A2C44", "opacity": 0.95},
+    {"kind": "ellipse", "rect": [313, 110, 220, 208], "color": "#233B58", "opacity": 0.94},
+    {"kind": "ellipse", "rect": [335, 111, 48, 24], "color": "#173251", "opacity": 0.75},
+    {"kind": "ellipse", "rect": [477, 142, 40, 33], "color": "#16314D", "opacity": 0.91},
+    {"kind": "ellipse", "rect": [352, 271, 58, 37], "color": "#122640", "opacity": 0.87},
+    {"kind": "ellipse", "rect": [435, 295, 28, 24], "color": "#152943", "opacity": 0.76},
+    {"kind": "arc", "rect": [265, 63, 315, 306], "color": "#80DFFF", "key": "speed", "start": 145, "sweep": 250, "stroke": 5},
+    {"kind": "value", "rect": [316, 121, 213, 119], "color": "#F5F8FF", "key": "speed", "size": 117, "align": "center"},
+    {"kind": "value", "rect": [316, 236, 213, 33], "color": "#ABD7FF", "key": "speedUnit", "size": 19, "align": "center"},
+    {"kind": "nos", "rect": [345, 285, 157, 44], "color": "#B293FC"},
+    {"kind": "value", "rect": [39, 265, 191, 67], "color": "#BBE3FF", "key": "power", "size": 31, "align": "center"},
+    {"kind": "text", "rect": [625, 278, 171, 25], "color": "#ABD7FF", "text": "续航", "size": 16, "align": "left"},
+    {"kind": "value", "rect": [625, 304, 171, 37], "color": "#F5F8FF", "key": "range", "size": 27, "align": "left"},
+    {"kind": "navigation", "rect": [36, 93, 200, 143], "color": "#ABD7FF"},
+    {"kind": "rect", "rect": [36, 377, 776, 1], "color": "#ABD7FF", "opacity": 0.33},
+    {"kind": "tires", "rect": [36, 388, 212, 49], "color": "#ABD7FF"},
+    {"kind": "rect", "rect": [302, 386, 132, 2], "color": "#ABD7FF", "opacity": 0.47},
+    {"kind": "text", "rect": [302, 397, 132, 21], "color": "#ABD7FF", "text": "行驶时长", "size": 16, "align": "left"},
+    {"kind": "value", "rect": [302, 420, 132, 36], "color": "#F5F8FF", "key": "duration", "size": 25, "align": "left"},
+    {"kind": "rect", "rect": [449, 386, 132, 2], "color": "#ABD7FF", "opacity": 0.47},
+    {"kind": "text", "rect": [449, 397, 132, 21], "color": "#ABD7FF", "text": "里程", "size": 16, "align": "left"},
+    {"kind": "value", "rect": [449, 420, 132, 36], "color": "#F5F8FF", "key": "distance", "size": 25, "align": "left"},
+    {"kind": "rect", "rect": [596, 386, 132, 2], "color": "#ABD7FF", "opacity": 0.47},
+    {"kind": "text", "rect": [596, 397, 132, 21], "color": "#ABD7FF", "text": "电量", "size": 16, "align": "left"},
+    {"kind": "value", "rect": [596, 420, 132, 36], "color": "#F5F8FF", "key": "battery", "size": 25, "align": "left"}
+  ]
+}
