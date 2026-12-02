@@ -1,0 +1,146 @@
+name: Sync Dash theme stores
+
+on:
+  schedule:
+    - cron: '17 20 * * *' # 04:17 Asia/Shanghai
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: Stable NinebotDash tag. Leave empty for the latest stable version.
+        required: false
+        type: string
+      dry_run:
+        description: Validate the candidate and upload the report without publishing.
+        default: false
+        required: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-dash-theme-stores
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      UPSTREAM_URL: https://github.com/zyfzsi/NinebotDash.git
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Fetch stable Dash theme sources
+        id: upstream
+        env:
+          REQUESTED_TAG: ${{ inputs.upstream_tag }}
+        run: |
+          tag="$REQUESTED_TAG"
+          if [[ -n "$tag" && ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Expected a stable tag in the form vN.N.N"
+            exit 1
+          fi
+
+          refs="$(git ls-remote --tags --refs "$UPSTREAM_URL")"
+          if [[ -z "$tag" ]]; then
+            tag="$(awk '$2 ~ /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/ {sub(/^refs\/tags\//, "", $2); print $2}' <<< "$refs" |
+              sort -V | tail -n 1)"
+          fi
+          ref="refs/tags/$tag"
+          object="$(awk -v ref="$ref" '$2 == ref {print $1}' <<< "$refs")"
+          if [[ -z "$tag" || ! "$object" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Stable NinebotDash tag was not found"
+            exit 1
+          fi
+
+          upstream_dir="$RUNNER_TEMP/upstream-dash"
+          git init --quiet "$upstream_dir"
+          git -C "$upstream_dir" fetch --quiet --depth=1 --no-tags --no-recurse-submodules \
+            "$UPSTREAM_URL" "$ref:$ref"
+          if [[ "$(git -C "$upstream_dir" rev-parse "$ref")" != "$object" ]]; then
+            echo "::error::The upstream tag changed during checkout"
+            exit 1
+          fi
+          git -C "$upstream_dir" checkout --quiet --detach "$ref^{commit}"
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Test theme store tooling
+        run: python3 -m unittest discover -s tools/tests -p 'test*theme_store*.py'
+
+      - name: Convert portable Dash themes
+        id: convert
+        env:
+          UPSTREAM_TAG: ${{ steps.upstream.outputs.tag }}
+        run: |
+          python3 -m tools.sync_dash_theme_store \
+            --upstream "$RUNNER_TEMP/upstream-dash" \
+            --tag "$UPSTREAM_TAG" \
+            --report "$RUNNER_TEMP/theme-sync-report.json"
+
+      - name: Verify iOS and Android catalogs
+        run: python3 tools/theme_store.py --check
+
+      - name: Upload theme sync report
+        if: ${{ !cancelled() && (steps.convert.outcome == 'success' || steps.convert.outcome == 'failure') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: dashx-theme-sync-report
+          path: ${{ runner.temp }}/theme-sync-report.json
+          if-no-files-found: warn
+
+      - name: Publish theme stores to main
+        id: publish
+        if: github.event_name != 'workflow_dispatch' || !inputs.dry_run
+        env:
+          UPSTREAM_TAG: ${{ steps.upstream.outputs.tag }}
+        run: |
+          git add -A -- theme-store-src/ios/ theme-store-src/android/ \
+            ios/NinebotDashX/NinebotThemes/store/v1/ \
+            android/app/src/main/assets/theme-store/v1/
+          if ! git diff --quiet || [[ -n "$(git ls-files --others --exclude-standard)" ]]; then
+            echo "::error::Theme sync changed files outside the theme store paths"
+            exit 1
+          fi
+
+          if git diff --cached --quiet; then
+            printf 'status=%s\n' 'The published stores already match the candidate.' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Sync theme stores from NinebotDash $UPSTREAM_TAG"
+          git push origin HEAD:refs/heads/main
+          printf 'status=%s\n' 'Published the validated theme stores to main.' >> "$GITHUB_OUTPUT"
+
+      - name: Summarize theme sync
+        if: ${{ !cancelled() }}
+        env:
+          UPSTREAM_TAG: ${{ steps.upstream.outputs.tag }}
+          PUBLISH_STATUS: ${{ steps.publish.outputs.status }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          {
+            printf '### Dash theme store sync\n\n'
+            if [[ -n "$UPSTREAM_TAG" ]]; then
+              printf 'Upstream version: `%s`\n\n' "$UPSTREAM_TAG"
+            fi
+            if [[ "$JOB_STATUS" == 'failure' ]]; then
+              printf 'The sync failed. See the failed step for details.\n\n'
+            elif [[ "$DRY_RUN" == 'true' ]]; then
+              printf 'Dry run passed. The theme stores were not published.\n\n'
+            elif [[ -n "$PUBLISH_STATUS" ]]; then
+              printf '%s\n\n' "$PUBLISH_STATUS"
+            fi
+            if [[ -f "$RUNNER_TEMP/theme-sync-report.json" ]]; then
+              printf 'See the **dashx-theme-sync-report** artifact for per-theme results.\n'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

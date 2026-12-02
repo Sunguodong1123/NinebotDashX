@@ -24,4 +24,12 @@
 
 每层都需要 `kind`、`rect` 和 `color`。一个主题最多 64 层，至少要有一层绑定车速的 `value`。`power` 使用 App 的 W/W% 设置，手机测速且无功率时使用纵向 G 值。轮胎读数、行驶时长和导航按 App 的数据源更新。自定义壁纸按主题 ID 保存。
 
-首批五套主题以 NinebotDash v1.6.2 为来源，使用 v1 图层重新排版。上游 Swift 自定义绘制逻辑需要先改编为商店数据。原作者、源文件和改编日期记录在各主题的 `attribution`，上游许可与声明见 `theme-store-src/LICENSE` 和 `theme-store-src/NOTICE`。
+首批五套主题以 NinebotDash v1.6.2 为来源。支持原绘制的客户端会对这五个已验证的主题包使用随 App 编译的原版布局与动效。原作者、源文件和改编日期记录在各主题的 `attribution`，上游许可与声明见 `theme-store-src/LICENSE` 和 `theme-store-src/NOTICE`。
+
+## GitHub 自动同步
+
+「Sync Dash theme stores」每天北京时间 04:17 检查 `zyfzsi/NinebotDash` 最新的 `v主.次.修订` 稳定标签。也支持手动指定标签和试跑。它识别有主题声明的新 Swift 文件，并读取相邻的 `主题名.ios.dashx.json` 或 `主题名.android.dashx.json`。两个系统可各自提供布局，也可各自采用兼容的 `主题名.dashx.json`。转换验证通过后会分别写入对应主题商店并更新目录。已在 App 或商店里的主题保持原样。
+
+布局文件需要 `schema: 1`、`background` 和 `layers`，由上游主题声明提供 ID、名称及署名。`value` 的 `clock` 或 `time` 会接入行驶时长，`motorPower` 或 `longitudinalG` 会接入 DashX 的 W/W% 与 GPS 纵向 G。布局可在 `anchors` 里给缺少的 `duration`、`power`、`distance`、`battery`、`tires`、`nos` 或 `navigation` 指定显示区域，格式和相应图层一致，省略 `kind` 与 `key`。转换保留其余绘制层和位置。
+
+报告中的 `needs_adaptation` 表示主题需要先完成图层或原生绘制适配。上游只提供 Swift 绘制时，工作流会记录该主题，等适配后再上架。
