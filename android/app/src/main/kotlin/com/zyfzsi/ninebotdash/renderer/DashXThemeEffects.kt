@@ -60,9 +60,19 @@ internal fun drawCockpitNOS(
     if (clipped) canvas.restore()
 }
 
+internal fun drawCockpitNOSOnDial(canvas: DashCanvas, cx: Double, cy: Double, radius: Double) {
+    if (!canvas.usesCenterNOSGlow) return
+    val face = DashPath()
+    face.addRoundedRect(DashRect(cx - radius, cy - radius, radius * 2, radius * 2), radius)
+    canvas.save()
+    canvas.clipPath(path = face)
+    canvas.drawNOSBackdrop()
+    canvas.restore()
+}
+
 internal fun drawCockpitNOSFlare(canvas: DashCanvas, ctx: DashThemeContext, work: DashRect, clip: DashRect) {
     val intensity = dClamp(ctx.s.nosGlowIntensity, 0.0, 1.0)
-    if (!ctx.s.nosReleasing || intensity <= 0.0) return
+    if (canvas.usesCenterNOSGlow || !ctx.s.nosReleasing || intensity <= 0.0) return
     val m = ctx.metrics
     val depth = mHy(m, 116.0)
     val floor = DashRect(work.minX, work.maxY - depth, work.width, depth)

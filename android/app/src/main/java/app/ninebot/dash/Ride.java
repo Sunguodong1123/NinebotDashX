@@ -9,6 +9,7 @@ final class Ride {
     static final int GEN2_READ_LENGTH = 2;
     static final int NOS_REGISTER = 0x5e;
     static final int WHEEL_SPEED_REGISTER = 0x26;
+    static final long NOS_GLOW_PERIOD_MILLIS = 1020;
     private static final long NOS_LIFETIME = 2500;
     private static final long NOS_DECREASE_WINDOW = 1600;
     private static final long NOS_POWER_WINDOW = 1250;
@@ -505,7 +506,7 @@ final class Ride {
     }
     synchronized double nosGlowIntensity(long now) {
         if (!nosReleasing(now)) return 0;
-        double phase = ((now - nosReleaseStartedAt) % 1020) / 1000.0;
+        double phase = ((now - nosReleaseStartedAt) % NOS_GLOW_PERIOD_MILLIS) / 1000.0;
         return smooth(phase / .17) * (1 - smooth((phase - .21) / .49));
     }
     private static double smooth(double fraction) {

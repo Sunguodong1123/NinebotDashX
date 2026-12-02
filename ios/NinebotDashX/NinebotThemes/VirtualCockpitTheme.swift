@@ -154,7 +154,11 @@ func drawVirtualCockpitTheme(
     canvas.clipOutKeepouts()
 
     let work = stage.workRect
-    drawCockpitNOSFlare(canvas: canvas, ctx: ctx, work: work, clip: work)
+    if canvas.usesCenterNOSGlow {
+        canvas.drawNOSBackdrop()
+    } else {
+        drawCockpitNOSFlare(canvas: canvas, ctx: ctx, work: work, clip: work)
+    }
     let footerH = mHy(m, 44.0)
     let footerTop = work.maxY - footerH
     let hero = stage.upperHeroSlot.rect
@@ -348,6 +352,8 @@ private func drawCockpitMainDial(
         locations: [0.0, 0.56, 0.87, 1.0]
     )
 
+    drawCockpitNOSOnDial(canvas: canvas, cx: cx, cy: cy, radius: outerR)
+
     // Clipped ruby redline wedge
     let redBoost = 0.22 * fx.redlineGlow + 0.14 * fx.redlineGlow * pulse
     let redWedge = buildAnnularWedgePath(cx: cx, cy: cy, innerR: hubR + 2.0 * ds, outerR: trackOuterR, startDeg: redStartDeg, endDeg: endDeg, steps: 24)
@@ -455,6 +461,7 @@ private func drawCockpitMainDial(
         colors: [rgba(18.0, 23.0, 32.0, 0.65), rgba(8.0, 10.0, 15.0, 0.94), rgba(3.0, 4.0, 7.0, 1.0)],
         locations: [0.0, 0.66, 1.0]
     )
+    drawCockpitNOSOnDial(canvas: canvas, cx: cx, cy: cy, radius: hubR)
     drawMachinedChromeBezel(canvas: canvas, cx: cx, cy: cy, radius: hubR + 2.0 * ds, outerWidth: dMax(1.6, 3.0 * ds), withTopBloom: false, alpha: 1.0)
 
     // NoneBot slanted sport badge
@@ -570,6 +577,17 @@ private func drawCockpitNOS(canvas: NinebotThemeCanvas, ctx: DashThemeContext, c
     canvas.drawText(text: "NOS \(percent)%", x: cx, y: cy + outerR * 0.68,
                     size: mSp(m, 19), weight: .heavy, color: ink,
                     align: .center, monoDigits: true)
+}
+
+private func drawCockpitNOSOnDial(canvas: NinebotThemeCanvas, cx: Double, cy: Double, radius: Double) {
+    if canvas.usesCenterNOSGlow {
+        let face = buildAnnularWedgePath(cx: cx, cy: cy, innerR: 0.0, outerR: radius,
+                                        startDeg: 0.0, endDeg: 360.0, steps: 64)
+        canvas.save()
+        canvas.clipPath(path: face)
+        canvas.drawNOSBackdrop()
+        canvas.restore()
+    }
 }
 
 private func drawCockpitNOSFlare(canvas: NinebotThemeCanvas, ctx: DashThemeContext,
@@ -746,7 +764,14 @@ private func drawCockpitBottomBar(
         colors: [rgba(22.0, 26.0, 35.0), rgba(10.0, 12.0, 17.0), rgba(3.0, 4.0, 6.0)],
         locations: [0.0, 0.22, 1.0]
     )
-    drawCockpitNOSFlare(canvas: canvas, ctx: ctx, work: stage.workRect, clip: barRect)
+    if canvas.usesCenterNOSGlow {
+        canvas.save()
+        canvas.clipRect(rect: barRect)
+        canvas.drawNOSBackdrop()
+        canvas.restore()
+    } else {
+        drawCockpitNOSFlare(canvas: canvas, ctx: ctx, work: stage.workRect, clip: barRect)
+    }
     canvas.fillLinearGradient(
         rect: DashRect(x: x0, y: footerTop - 1.0, width: spanW, height: mLine(m, 2.4)),
         x1: x0, y1: footerTop, x2: x1, y2: footerTop,

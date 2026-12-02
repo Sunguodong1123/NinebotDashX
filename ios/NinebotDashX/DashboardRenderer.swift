@@ -105,6 +105,7 @@ final class DashboardRenderer: @unchecked Sendable {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
+        if wallpaper != nil { format.preferredRange = .standard }
         let image = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
             let canvas = DashCanvas(ctx: ctx.cgContext, size: size, wallpaper: wallpaper)
             canvas.guidance = guidance

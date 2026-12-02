@@ -12,9 +12,11 @@ final class DashCanvas {
     var guidance: GuidanceFrame?
     var themeStyle = ThemeStyle()
     let wallpaper: UIImage?
+    let wallpaperText: WallpaperTextContrast?
 
     init(ctx: CGContext, size: CGSize, wallpaper: UIImage? = nil) {
         self.wallpaper = wallpaper
+        wallpaperText = wallpaper == nil ? nil : WallpaperTextContrast(context: ctx)
         self.ctx = ctx
         self.size = size
     }
@@ -28,21 +30,53 @@ final class DashCanvas {
         }
     }
 
+    static func drawNOSBackground(in ctx: CGContext, screen: DashScreenProfile, phase: Double?,
+                                  intensity: Double, light: Bool = false) {
+        guard let phase else {
+            drawNOSAmbient(in: ctx, screen: screen, intensity: intensity, light: light)
+            return
+        }
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        clipNOSBackground(in: ctx, screen: screen)
+        drawNOSCenterWave(in: ctx, screen: screen, phase: phase, light: light)
+    }
+
+    /// Complete the wave under the OEM overlays, where the theme does not paint its own instruments.
+    func drawNOSCenterWaveUnderVehicleOverlays(screen: DashScreenProfile, phase: Double, light: Bool) {
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        let regions = CGMutablePath()
+        regions.addRect(CGRect(x: 0, y: 0, width: screen.width, height: screen.topInset))
+        if let box = screen.floatingKeepout {
+            regions.addRect(CGRect(x: box.x, y: box.y, width: box.width, height: box.height))
+        }
+        ctx.addPath(regions)
+        ctx.clip()
+        Self.drawNOSCenterWave(in: ctx, screen: screen, phase: phase, light: light)
+    }
+
+    private static func drawNOSCenterWave(in ctx: CGContext, screen: DashScreenProfile,
+                                          phase: Double, light: Bool) {
+        let growth = min(1, phase / 0.82)
+        let radius = 40 + hypot(screen.width, screen.height) * 0.82 * growth * (2 - growth)
+        let rise = min(1, phase / 0.14)
+        let fade = min(1, max(0, (phase - 0.58) / 0.42))
+        let opacity = (0.30 + 0.70 * rise * rise * (3 - 2 * rise)) * (1 - fade * fade * (3 - 2 * fade))
+        let center = CGPoint(x: screen.width / 2, y: screen.height / 2)
+        ctx.setAlpha(opacity * (light ? 0.78 : 1))
+        ctx.drawRadialGradient(nosSideGlow, startCenter: center, startRadius: 0,
+                               endCenter: center, endRadius: radius, options: [])
+    }
+
     /// Draw below the data layer and outside the instrument's native overlays.
     static func drawNOSAmbient(in ctx: CGContext, screen: DashScreenProfile,
                                intensity: Double, light: Bool = false) {
         guard intensity.isFinite, intensity > 0 else { return }
         let width = screen.width, bottom = screen.height
-        let allowed = CGMutablePath()
-        allowed.addRect(CGRect(x: 0, y: screen.topInset, width: width, height: bottom - screen.topInset))
-        if let keepout = screen.floatingKeepout {
-            allowed.addRect(CGRect(x: keepout.x, y: keepout.y, width: keepout.width, height: keepout.height))
-        }
-
         ctx.saveGState()
         defer { ctx.restoreGState() }
-        ctx.addPath(allowed)
-        ctx.clip(using: .evenOdd)
+        clipNOSBackground(in: ctx, screen: screen)
         ctx.setAlpha(min(1, intensity) * (light ? 0.78 : 1))
         let floorDepth = bottom * (116.0 / 480.0)
         ctx.drawLinearGradient(nosFloorGlow, start: CGPoint(x: 0, y: bottom),
@@ -58,6 +92,16 @@ final class DashCanvas {
                                    endCenter: center, endRadius: radius, options: [])
             ctx.restoreGState()
         }
+    }
+
+    private static func clipNOSBackground(in ctx: CGContext, screen: DashScreenProfile) {
+        let allowed = CGMutablePath()
+        allowed.addRect(CGRect(x: 0, y: screen.topInset, width: screen.width, height: screen.height - screen.topInset))
+        if let keepout = screen.floatingKeepout {
+            allowed.addRect(CGRect(x: keepout.x, y: keepout.y, width: keepout.width, height: keepout.height))
+        }
+        ctx.addPath(allowed)
+        ctx.clip(using: .evenOdd)
     }
 
     private static let nosFloorGlow = makeNOSGradient(
@@ -157,5 +201,106 @@ final class DashCanvas {
 
     static func monoFont(_ size: CGFloat, weight: UIFont.Weight = .semibold) -> UIFont {
         UIFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
+    }
+}
+
+
+/// Samples the composited pixels under each label, including instrument panels over the wallpaper.
+struct WallpaperTextContrast {
+    struct Style {
+        let fill: DashColor?
+        let edge: DashColor
+        let width: CGFloat
+    }
+
+    private struct Bitmap {
+        let pixels: UnsafePointer<UInt8>
+        let width: Int
+        let height: Int
+        let stride: Int
+        let channels: (red: Int, green: Int, blue: Int)
+
+        init?(_ context: CGContext) {
+            guard context.bitsPerComponent == 8, context.bitsPerPixel == 32,
+                  context.colorSpace?.model == .rgb, let data = context.data else { return nil }
+            switch context.alphaInfo {
+            case .premultipliedFirst, .first, .noneSkipFirst:
+                channels = context.bitmapInfo.contains(.byteOrder32Little) ? (2, 1, 0) : (1, 2, 3)
+            case .premultipliedLast, .last, .noneSkipLast:
+                channels = context.bitmapInfo.contains(.byteOrder32Little) ? (3, 2, 1) : (0, 1, 2)
+            default:
+                return nil
+            }
+            pixels = UnsafePointer(data.assumingMemoryBound(to: UInt8.self))
+            width = context.width
+            height = context.height
+            stride = context.bytesPerRow
+        }
+
+        func luminanceRange(in rect: CGRect) -> ClosedRange<Double>? {
+            let bounds = rect.intersection(CGRect(x: 0, y: 0, width: width, height: height))
+            guard !bounds.isEmpty, bounds.minX.isFinite, bounds.minY.isFinite,
+                  bounds.maxX.isFinite, bounds.maxY.isFinite else { return nil }
+            var minimum = 255.0
+            var maximum = 0.0
+            for row in 0..<3 {
+                let y = min(height - 1, Int(bounds.minY + bounds.height * (Double(row) + 0.5) / 3))
+                for column in 0..<3 {
+                    let x = min(width - 1, Int(bounds.minX + bounds.width * (Double(column) + 0.5) / 3))
+                    let pixel = pixels + y * stride + x * 4
+                    let level = Double(54 * Int(pixel[channels.red]) + 183 * Int(pixel[channels.green])
+                                       + 19 * Int(pixel[channels.blue])) / 256
+                    minimum = min(minimum, level)
+                    maximum = max(maximum, level)
+                }
+            }
+            return minimum...maximum
+        }
+    }
+
+    private let context: CGContext
+    private let bitmap: Bitmap?
+
+    init(context: CGContext) {
+        self.context = context
+        bitmap = Bitmap(context)
+    }
+
+    func style(for ink: DashColor, size: CGFloat, in bounds: CGRect, adjustFill: Bool = true) -> Style {
+        let local = bitmap?.luminanceRange(in: context.convertToDeviceSpace(bounds))
+        let originalLight = Self.luminance(ink) >= 128
+        let smallText = size <= 18
+        let chroma = max(ink.r, ink.g, ink.b) - min(ink.r, ink.g, ink.b)
+
+        func risk(forLightInk isLight: Bool) -> Double {
+            let adverse = local.map { isLight ? $0.upperBound : 255 - $0.lowerBound } ?? 128
+            return min(1, max(0, (adverse - 75) / 150))
+        }
+
+        var fill: DashColor?
+        if adjustFill && chroma <= 70 {
+            let matching = local.map { originalLight ? $0.lowerBound : 255 - $0.upperBound } ?? 0
+            let transition = min(1, max(0, (matching - 188) / 37))
+            let reversal = transition * transition * (3 - 2 * transition)
+            let originalTone = originalLight ? 255.0 : 0.0
+            let oppositeTone = 255 - originalTone
+            if smallText || reversal > 0 {
+                let base = smallText
+                    ? mixColor(ink, rgba(originalTone, originalTone, originalTone, ink.a),
+                               0.22 + 0.42 * risk(forLightInk: originalLight))
+                    : ink
+                fill = mixColor(base, rgba(oppositeTone, oppositeTone, oppositeTone, ink.a), reversal)
+            }
+        }
+
+        let isLight = fill.map { Self.luminance($0) >= 128 } ?? originalLight
+        let edgeRisk = risk(forLightInk: isLight)
+        let width = min(2.35, max(0.95, size * 0.05)) + edgeRisk * (smallText ? 0.85 : 1.15)
+        let edge = isLight ? 0.0 : 255.0
+        return Style(fill: fill, edge: rgba(edge, edge, edge, ink.a * (0.72 + 0.24 * edgeRisk)), width: width)
+    }
+
+    private static func luminance(_ ink: DashColor) -> Double {
+        (54 * ink.r + 183 * ink.g + 19 * ink.b) / 256
     }
 }

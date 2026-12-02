@@ -98,7 +98,11 @@ fun drawVirtualCockpitTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveF
     canvas.clipOutNinebotKeepouts()
 
     val work = stage.workRect
-    drawCockpitNOSFlare(canvas = canvas, ctx = ctx, work = work, clip = work)
+    if (canvas.usesCenterNOSGlow) {
+        canvas.drawNOSBackdrop()
+    } else {
+        drawCockpitNOSFlare(canvas = canvas, ctx = ctx, work = work, clip = work)
+    }
     val footerH = mHy(m, 44.0)
     val footerTop = work.maxY - footerH
     val hero = stage.upperHeroSlot.rect
@@ -254,6 +258,8 @@ private fun drawCockpitMainDial(canvas: DashCanvas, cx: Double, cy: Double, oute
     canvas.fillCircle(cx = cx, cy = cy, radius = outerR, color = rgba(6.0, 8.0, 11.0))
     canvas.drawRadialGradient( cx = cx, cy = cy, radius = outerR, colors = listOf(rgba(3.0, 4.0, 7.0), rgba(12.0, 15.0, 21.0), rgba(26.0, 32.0, 42.0), rgba(13.0, 16.0, 22.0)), locations = listOf(0.0, 0.56, 0.87, 1.0) )
 
+    drawCockpitNOSOnDial(canvas = canvas, cx = cx, cy = cy, radius = outerR)
+
     // Clipped ruby redline wedge
     val redBoost = 0.22 * fx.redlineGlow + 0.14 * fx.redlineGlow * pulse
     val redWedge = buildAnnularWedgePath(cx = cx, cy = cy, innerR = hubR + 2.0 * ds, outerR = trackOuterR, startDeg = redStartDeg, endDeg = endDeg, steps = 24)
@@ -329,6 +335,7 @@ private fun drawCockpitMainDial(canvas: DashCanvas, cx: Double, cy: Double, oute
     // Recessed inner central hub
     canvas.fillCircle(cx = cx, cy = cy, radius = hubR, color = rgba(4.0, 5.0, 8.0))
     canvas.drawRadialGradient( cx = cx, cy = cy, radius = hubR, colors = listOf(rgba(18.0, 23.0, 32.0, 0.65), rgba(8.0, 10.0, 15.0, 0.94), rgba(3.0, 4.0, 7.0, 1.0)), locations = listOf(0.0, 0.66, 1.0) )
+    drawCockpitNOSOnDial(canvas = canvas, cx = cx, cy = cy, radius = hubR)
     drawMachinedChromeBezel(canvas = canvas, cx = cx, cy = cy, radius = hubR + 2.0 * ds, outerWidth = dMax(1.6, 3.0 * ds), withTopBloom = false, alpha = 1.0)
 
     // NoneBot slanted sport badge
@@ -521,7 +528,14 @@ private fun drawCockpitBottomBar(canvas: DashCanvas, footerTop: Double, stage: R
     val barRect = DashRect(x = x0 - mWx(m, 12.0), y = footerTop, width = spanW + mWx(m, 24.0), height = stage.workRect.maxY - footerTop)
 
     canvas.fillLinearGradient( rect = barRect, x1 = barRect.midX, y1 = barRect.minY, x2 = barRect.midX, y2 = barRect.maxY, colors = listOf(rgba(22.0, 26.0, 35.0), rgba(10.0, 12.0, 17.0), rgba(3.0, 4.0, 6.0)), locations = listOf(0.0, 0.22, 1.0) )
-    drawCockpitNOSFlare(canvas = canvas, ctx = ctx, work = stage.workRect, clip = barRect)
+    if (canvas.usesCenterNOSGlow) {
+        canvas.save()
+        canvas.clipRect(rect = barRect)
+        canvas.drawNOSBackdrop()
+        canvas.restore()
+    } else {
+        drawCockpitNOSFlare(canvas = canvas, ctx = ctx, work = stage.workRect, clip = barRect)
+    }
     canvas.fillLinearGradient( rect = DashRect(x = x0, y = footerTop - 1.0, width = spanW, height = mLine(m, 2.4)), x1 = x0, y1 = footerTop, x2 = x1, y2 = footerTop, colors = listOf(rgba(86.0, 96.0, 114.0, 0.16), rgba(196.0, 208.0, 228.0, 0.72), rgba(250.0, 252.0, 255.0, 0.96), rgba(196.0, 208.0, 228.0, 0.72), rgba(86.0, 96.0, 114.0, 0.16)), locations = listOf(0.0, 0.24, 0.50, 0.76, 1.0) )
 
     val barY = barRect.midY + mHy(m, 1.0)

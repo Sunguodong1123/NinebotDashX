@@ -4,41 +4,91 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import com.zyfzsi.ninebotdash.renderer.DashScreenProfile
 import com.zyfzsi.ninebotdash.renderer.drawNOSProgress
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /** Dashboard effects painted behind the telemetry, and the fixed-artwork Firefly contour. */
 internal class DashboardNOS {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val keepoutBackgrounds = Path().apply {
+        addRect(0f, 0f, screen.width.toFloat(), screen.topInset.toFloat(), Path.Direction.CW)
+        screen.floatingKeepout?.let {
+            addRect(it.minX.toFloat(), it.minY.toFloat(), it.maxX.toFloat(), it.maxY.toFloat(), Path.Direction.CW)
+        }
+    }
 
-    fun drawBackdrop(canvas: Canvas, intensity: Double, light: Boolean) {
-        if (!intensity.isFinite() || intensity <= 0.0) return
+    fun drawBackdrop(
+        canvas: Canvas, now: Long, releaseStart: Long, intensity: Double, light: Boolean,
+        hasNOSWallpaper: Boolean
+    ) {
+        if (releaseStart < 0 || now < releaseStart) return
+        if (hasNOSWallpaper && (!intensity.isFinite() || intensity <= 0.0)) return
         val bottom = screen.height.toFloat()
         val width = screen.width.toFloat()
-        val saved = canvas.save()
-        try {
+        paintBackdrop(canvas) {
             canvas.clipRect(0f, screen.topInset.toFloat(), width, bottom)
             screen.floatingKeepout?.let {
                 canvas.clipOutRect(it.minX.toFloat(), it.minY.toFloat(), it.maxX.toFloat(), it.maxY.toFloat())
             }
+            if (hasNOSWallpaper) {
+                val themeOpacity = if (light) DAYLIGHT_OPACITY else 1.0
+                paint.alpha = (intensity.coerceIn(0.0, 1.0) * themeOpacity * 255).roundToInt()
+                paint.shader = floorGlow
+                canvas.drawRect(0f, bottom - FLOOR_DEPTH, width, bottom, paint)
+                paint.shader = sideGlow
+                drawSide(canvas, 0f, 0.52f)
+                drawSide(canvas, width, -0.52f)
+            } else {
+                drawCenterWave(canvas, now, releaseStart, light)
+            }
+        }
+    }
+
+    /** Continues the wave under the vehicle's own status indicators and floating panel. */
+    fun drawCenterWaveKeepouts(canvas: Canvas, now: Long, releaseStart: Long, light: Boolean) {
+        if (releaseStart < 0 || now < releaseStart) return
+        paintBackdrop(canvas) {
+            canvas.clipPath(keepoutBackgrounds)
+            drawCenterWave(canvas, now, releaseStart, light)
+        }
+    }
+
+    private inline fun paintBackdrop(canvas: Canvas, draw: () -> Unit) {
+        val saved = canvas.save()
+        try {
             paint.style = Paint.Style.FILL
             paint.color = Color.WHITE
-            paint.alpha = (intensity.coerceIn(0.0, 1.0) * (if (light) 0.78 else 1.0) * 255).roundToInt()
-            paint.shader = floorGlow
-            canvas.drawRect(0f, bottom - FLOOR_DEPTH, width, bottom, paint)
-            paint.shader = sideGlow
-            drawSide(canvas, 0f, 0.52f)
-            drawSide(canvas, width, -0.52f)
+            draw()
         } finally {
             paint.shader = null
             paint.alpha = 255
             canvas.restoreToCount(saved)
         }
+    }
+
+    private fun drawCenterWave(canvas: Canvas, now: Long, releaseStart: Long, light: Boolean) {
+        val width = screen.width.toFloat()
+        val height = screen.height.toFloat()
+        val period = Ride.NOS_GLOW_PERIOD_MILLIS
+        val phase = ((now - releaseStart) % period).toDouble() / period
+        val themeOpacity = if (light) DAYLIGHT_OPACITY else 1.0
+        val grow = (phase / 0.82).coerceAtMost(1.0)
+        val radius = (40 + centerGlowExpansion * grow * (2 - grow)).toFloat()
+        val rise = (phase / 0.14).coerceAtMost(1.0)
+        val fade = ((phase - 0.58) / 0.42).coerceIn(0.0, 1.0)
+        val opacity = (0.30 + 0.70 * rise * rise * (3 - 2 * rise)) * (1 - fade * fade * (3 - 2 * fade))
+        paint.alpha = (opacity * themeOpacity * 255).roundToInt()
+        paint.shader = centerWave
+        canvas.translate(width / 2, height / 2)
+        canvas.scale(radius, radius)
+        canvas.drawRect(-1f, -1f, 1f, 1f, paint)
     }
 
     private fun drawSide(canvas: Canvas, edge: Float, horizontalScale: Float) {
@@ -72,17 +122,18 @@ internal class DashboardNOS {
     private companion object {
         val screen = DashScreenProfile.FIVE_INCH
         const val FLOOR_DEPTH = 116f
+        const val DAYLIGHT_OPACITY = 0.78
         const val SIDE_RADIUS = 286f
         val floorGlow = LinearGradient(
             0f, 480f, 0f, 480f - FLOOR_DEPTH,
             intArrayOf(0x7dde1039, 0x3bd80932, 0x0ebf042a, 0x00b30326),
             floatArrayOf(0f, 0.27f, 0.62f, 1f), Shader.TileMode.CLAMP
         )
-        val sideGlow = RadialGradient(
-            -10f, 0f, SIDE_RADIUS,
-            intArrayOf(0x99f41944.toInt(), 0x5ee50d2c, 0x1cc00427, 0x00c00027),
-            floatArrayOf(0f, 0.24f, 0.60f, 1f), Shader.TileMode.CLAMP
-        )
+        val glowColors = intArrayOf(0x99f41944.toInt(), 0x5ee50d2c, 0x1cc00427, 0x00c00027)
+        val glowStops = floatArrayOf(0f, 0.24f, 0.60f, 1f)
+        val sideGlow = RadialGradient(-10f, 0f, SIDE_RADIUS, glowColors, glowStops, Shader.TileMode.CLAMP)
+        val centerWave = RadialGradient(0f, 0f, 1f, glowColors, glowStops, Shader.TileMode.CLAMP)
+        val centerGlowExpansion = hypot(screen.width, screen.height) * 0.82
         val fireflyRing = RectF(29f, 103f, 339f, 413f)
         val nosFont: Typeface = Typeface.create("sans-serif-black", Typeface.NORMAL)
     }

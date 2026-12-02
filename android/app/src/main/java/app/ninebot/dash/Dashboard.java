@@ -6,6 +6,7 @@ import android.graphics.*;
 import android.net.Uri;
 import android.os.Build;
 import android.util.LruCache;
+import com.zyfzsi.ninebotdash.renderer.AdaptiveTextContrast;
 import com.zyfzsi.ninebotdash.renderer.DashRect;
 import org.json.*;
 import java.io.*;
@@ -87,7 +88,7 @@ final class Dashboard {
             for(int i=0;i<rows.length();i++)slots.add(new Slot(rows.getJSONArray(i)));selectedLimit=limit;
         }
     }
-    private void selectWallpaper(String theme, ThemeResources.Style style, long now, long releaseStart) {
+    private boolean selectWallpaper(String theme, ThemeResources.Style style, long now, long releaseStart) {
         String ordinaryUri = prefs.getString(WallpaperMedia.preferenceKey(theme, false), "");
         if (ordinaryUri.isEmpty() && style.gif != null) ordinaryUri = Uri.fromFile(style.gif).toString();
         if (!ordinaryUri.equals(ordinaryWallpaperUri)) {
@@ -102,46 +103,53 @@ final class Dashboard {
             visibleWallpaper = release;
             wallpaperFrame = releaseFrame;
             wallpaperPlayhead = now - releaseStart;
-        } else {
-            visibleWallpaper = ordinaryWallpaper;
-            wallpaperFrame = ordinaryWallpaper.motionMime == null ? null
-                : MotionWallpaper.ORDINARY.frame(context, ordinaryWallpaperUri, ordinaryWallpaper.motionMime, now, -1);
-            wallpaperPlayhead = now;
+            return true;
         }
+        visibleWallpaper = ordinaryWallpaper;
+        wallpaperFrame = ordinaryWallpaper.motionMime == null ? null
+            : MotionWallpaper.ORDINARY.frame(context, ordinaryWallpaperUri, ordinaryWallpaper.motionMime, now, -1);
+        wallpaperPlayhead = now;
+        return false;
     }
 
     private boolean hasWallpaper(){return visibleWallpaper.canDraw(wallpaperFrame);}
 
-    void draw(Canvas canvas,Ride r,String theme,long now)throws Exception{
+    void draw(Canvas canvas,Bitmap frame,Ride r,String theme,long now)throws Exception{
         LivePowerDisplay powerDisplay=LivePowerDisplay.fromPreferences(prefs);
         ThemeResources.Style style=ThemeResources.current(context).themes.get(theme);
         if(style==null)style=ThemeResources.DEFAULT;
-        selectWallpaper(theme, style, now, r.nosReleaseStart(now));
+        long nosReleaseStart = r.nosReleaseStart(now);
+        boolean hasNOSWallpaper = selectWallpaper(theme, style, now, nosReleaseStart);
+        boolean wallpaperVisible = hasWallpaper();
+        AdaptiveTextContrast adaptiveText = wallpaperVisible ? new AdaptiveTextContrast(frame) : null;
         Ride.TireReadings tires=r.tires==null?Ride.TireReadings.EMPTY:r.tires;
         if(theme.equals("firefly")){
             prepare(theme,r.limit);
             canvas.drawBitmap(backdrop,0,0,null);
             drawWallpaper(canvas);
-            nos.drawBackdrop(canvas,r.nosGlowIntensity(now),false);
+            nos.drawBackdrop(canvas,now,nosReleaseStart,r.nosGlowIntensity(now),false,hasNOSWallpaper);
             drawFireflyLayers(canvas,r,now);
-            for(Slot slot:slots)drawSlot(canvas,r,style,slot,powerDisplay);
+            for(Slot slot:slots)drawSlot(canvas,r,style,slot,powerDisplay,adaptiveText);
             nos.drawFireflyArc(canvas,r.nosPercent(now),r.nosReleasing(now));
-            drawTires(canvas,theme,tires,new DashRect(20,373,184,39));
+            drawTires(canvas,theme,tires,new DashRect(20,373,184,39),adaptiveText);
         }else{
             RideNavigation nav=RideNavigation.get(context);
             boolean navigationActive=nav.enabled()
                 && (theme.equals("navHUD") || (!nav.car() && nav.frame.active));
             int phoneBattery=navHUD.phonePercent(nav);
             syncedThemes.draw(canvas,r,theme,style,now,navigationActive,phoneBattery,powerDisplay,nos,
-                hasWallpaper(),()->drawWallpaper(canvas),
+                wallpaperVisible,hasNOSWallpaper,adaptiveText,()->drawWallpaper(canvas),
                 viewport->navHUD.drawMapPanel(canvas,r,nav,viewport));
-            if(hasWallpaper()){
+            if(wallpaperVisible){
                 // The OEM status row uses the wallpaper's own brightness.
                 canvas.save();
                 canvas.clipRect(0,0,848,48);
                 drawWallpaper(canvas);
                 canvas.restore();
             }
+        }
+        if (nosReleaseStart >= 0 && !hasNOSWallpaper) {
+            nos.drawCenterWaveKeepouts(canvas, now, nosReleaseStart, theme.equals("daylight"));
         }
         p.setStyle(Paint.Style.FILL);p.setTextSkewX(0);
     }
@@ -165,12 +173,12 @@ final class Dashboard {
         else canvas.drawBitmap(image,null,new Rect(0,0,w,h),wallpaperPaint);
         canvas.restore();
     }
-    private void drawTires(Canvas canvas,String theme,Ride.TireReadings tires,DashRect bounds) {
+    private void drawTires(Canvas canvas,String theme,Ride.TireReadings tires,DashRect bounds,
+                           AdaptiveTextContrast adaptiveText) {
         if(!tires.hasSample() || bounds.getWidth()<=0 || bounds.getHeight()<=0)return;
         boolean light="daylight".equals(theme);
         int numberInk=light?0xff101521:0xfff3f8ff;
         int unitInk=light?0xff303e55:0xffc6d4e7;
-        int shadow=hasWallpaper()?(light?0xd9ffffff:0xd9000000):0;
         float scale=(float)Math.min(1,Math.min(bounds.getWidth()/172,bounds.getHeight()/36));
         float column=Math.min((float)bounds.getWidth()/scale/2,100);
         canvas.save();
@@ -179,31 +187,32 @@ final class Dashboard {
         canvas.scale(scale,scale);
         float left=-(column+82)/2;
         drawTireGroup(canvas,left,"F",tires.frontPressureText,tires.frontTemperatureText,
-            tires.frontPressure,tires.frontTemperature,numberInk,unitInk,shadow,light);
+            tires.frontPressure,tires.frontTemperature,numberInk,unitInk,adaptiveText,light);
         drawTireGroup(canvas,left+column,"R",tires.rearPressureText,tires.rearTemperatureText,
-            tires.rearPressure,tires.rearTemperature,numberInk,unitInk,shadow,light);
+            tires.rearPressure,tires.rearTemperature,numberInk,unitInk,adaptiveText,light);
         canvas.restore();
     }
     private void drawTireGroup(Canvas canvas,float x,String wheel,String pressure,String temperature,
-                               double pressureBar,double temperatureC,int numberInk,int unitInk,int shadow,boolean light) {
+                               double pressureBar,double temperatureC,int numberInk,int unitInk,
+                               AdaptiveTextContrast adaptiveText,boolean light) {
         int level=Ride.TireReadings.alertLevel(pressureBar,temperatureC);
         int tempLevel=Ride.TireReadings.alertLevel(Double.NaN,temperatureC);
         int alertInk=tireAlertInk(level,numberInk,light);
         tireText.setTypeface(TIRE_PRESSURE_FONT);
         tireText.setColor(numberInk);
-        drawTireInk(canvas,wheel,x,-8,16,16,Paint.Align.CENTER,shadow);
+        drawTireInk(canvas,wheel,x,-8,16,16,Paint.Align.CENTER,adaptiveText);
         if(level>0){
             tireText.setColor(alertInk);
             canvas.drawCircle(x+8,13,2.5f,tireText);
         }
         tireText.setColor(Double.isFinite(pressureBar)?alertInk:numberInk);
-        drawTireInk(canvas,pressure,x+18,-16,38,16,Paint.Align.RIGHT,shadow);
+        drawTireInk(canvas,pressure,x+18,-16,38,16,Paint.Align.RIGHT,adaptiveText);
         tireText.setTypeface(TIRE_TEMPERATURE_FONT);
         tireText.setColor(tireAlertInk(tempLevel,numberInk,light));
-        drawTireInk(canvas,temperature,x+18,2,38,14,Paint.Align.RIGHT,shadow);
+        drawTireInk(canvas,temperature,x+18,2,38,14,Paint.Align.RIGHT,adaptiveText);
         tireText.setColor(unitInk);
-        drawTireInk(canvas,"bar",x+59,-10,23,10,Paint.Align.LEFT,shadow);
-        drawTireInk(canvas,"°C",x+59,6,23,10,Paint.Align.LEFT,shadow);
+        drawTireInk(canvas,"bar",x+59,-10,23,10,Paint.Align.LEFT,adaptiveText);
+        drawTireInk(canvas,"°C",x+59,6,23,10,Paint.Align.LEFT,adaptiveText);
     }
     private int tireAlertInk(int level,int normal,boolean light) {
         if(level==2)return light?0xffb31729:0xffff6576;
@@ -211,7 +220,7 @@ final class Dashboard {
         return normal;
     }
     private void drawTireInk(Canvas canvas,String value,float x,float y,float width,float height,
-                             Paint.Align align,int shadow) {
+                             Paint.Align align,AdaptiveTextContrast adaptiveText) {
         float alignment=align==Paint.Align.RIGHT?1:align==Paint.Align.CENTER?.5f:0;
         if(value.equals("—")){
             float dashWidth=Math.min(width,height*1.05f);
@@ -226,9 +235,13 @@ final class Dashboard {
         canvas.save();
         canvas.translate(x+offset,y+(height-glyph.height()*scale)/2);
         canvas.scale(scale,scale);
-        if(shadow!=0)tireText.setShadowLayer(2/scale,0,0,shadow);
+        int ink=tireText.getColor();
+        if(adaptiveText!=null){
+            tireText.setColor(adaptiveText.drawEdge(canvas,tireText,value,-glyph.left,-glyph.top,
+                0,0,glyph.width(),glyph.height(),ink,glyph.height(),true));
+        }
         canvas.drawText(value,-glyph.left,-glyph.top,tireText);
-        tireText.clearShadowLayer();
+        tireText.setColor(ink);
         canvas.restore();
     }
     private void drawFireflyLayers(Canvas canvas,Ride r,long now)throws Exception{
@@ -241,7 +254,8 @@ final class Dashboard {
         if(Double.isFinite(r.battery))layer(canvas,"b"+Math.round(r.battery/5));
         drawChart(canvas,r,new float[]{630,351,190,36});
     }
-    private void drawSlot(Canvas canvas,Ride r,ThemeResources.Style style,Slot s,LivePowerDisplay powerDisplay) {
+    private void drawSlot(Canvas canvas,Ride r,ThemeResources.Style style,Slot s,LivePowerDisplay powerDisplay,
+                          AdaptiveTextContrast adaptiveText) {
         String text=s.value(r,powerDisplay);if(text.isEmpty())return;
         p.setColor(s.color);p.setTypeface(s.font);p.setTextSize(100);p.setTextSkewX(s.italic?-.17f:0);
         p.setStyle(s.outline?Paint.Style.STROKE:Paint.Style.FILL);p.setStrokeWidth(2);
@@ -255,14 +269,11 @@ final class Dashboard {
         canvas.save();
         canvas.translate(s.x+dx+(patch==null?0:patch.dx),s.y+(patch==null?0:patch.dy));
         canvas.scale(scale,scale);
-        if(hasWallpaper()){
-            int ink=p.getColor();
-            int brightness=(54*Color.red(ink)+183*Color.green(ink)+19*Color.blue(ink))/256;
-            int shadow=brightness>=125?Color.BLACK:Color.WHITE;
-            p.setShadowLayer(1.8f/scale,0,0,(shadow&0x00ffffff)|(Color.alpha(ink)<<24));
+        if(adaptiveText!=null && !s.outline){
+            p.setColor(adaptiveText.drawEdge(canvas,p,text,-glyph.left,-glyph.top,
+                0,0,glyph.width(),glyph.height(),p.getColor(),glyph.height(),true));
         }
         canvas.drawText(text,-glyph.left,-glyph.top,p);
-        p.clearShadowLayer();
         canvas.restore();
     }
     private void drawChart(Canvas c,Ride r,float[] b){

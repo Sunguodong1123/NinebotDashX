@@ -145,10 +145,20 @@ struct PowerPercentDisplay: Equatable {
 }
 
 enum NOSGlowPulse {
+    private static let period: TimeInterval = 1.02
+
+    private static func elapsedInPulse(at now: TimeInterval, since releaseStart: TimeInterval?) -> TimeInterval? {
+        guard let releaseStart, releaseStart.isFinite, now.isFinite, now >= releaseStart else { return nil }
+        return (now - releaseStart).truncatingRemainder(dividingBy: period)
+    }
+
     static func intensity(at now: TimeInterval, since releaseStart: TimeInterval?) -> Double {
-        guard let releaseStart, releaseStart.isFinite, now.isFinite, now >= releaseStart else { return 0 }
-        let phase = (now - releaseStart).truncatingRemainder(dividingBy: 1.02)
-        return smooth(phase / 0.17) * (1 - smooth((phase - 0.21) / 0.49))
+        guard let elapsed = elapsedInPulse(at: now, since: releaseStart) else { return 0 }
+        return smooth(elapsed / 0.17) * (1 - smooth((elapsed - 0.21) / 0.49))
+    }
+
+    static func phase(at now: TimeInterval, since releaseStart: TimeInterval?) -> Double? {
+        elapsedInPulse(at: now, since: releaseStart).map { $0 / period }
     }
 
     private static func smooth(_ fraction: Double) -> Double {
@@ -166,6 +176,7 @@ struct TelemetrySnapshot {
         powerPercentEnabled ? powerPercentReference : nil
     }
     var nosGlowIntensity: Double = 0
+    var centerNOSPhase: Double?
     var cockpitPowerMix: Double = 0
     var cockpitLastWatts: Double = 0
     var dialLimit = SpeedometerScale.defaultMaximum

@@ -746,8 +746,14 @@ final class DashboardController: ObservableObject {
         var frame = snapshot
         frame.powerPercentReference = powerPercentReference
         frame.powerPercentEnabled = powerPercentEnabled
-        let theme = self.theme, s = frame, session = udpSession, epoch = previewEpoch
-        let wallpaper = wallpaperFrame(at: uptime, nosReleaseStartedAt: s.stockVehicle.nosReleaseStartedAt)
+        let theme = self.theme
+        let nosStart = frame.stockVehicle.nosReleaseStartedAt
+        if let phase = NOSGlowPulse.phase(at: uptime, since: nosStart),
+           wallpapers.image(for: ThemeWallpaperTarget(theme: theme, slot: .nos)) == nil {
+            frame.centerNOSPhase = phase
+        }
+        let s = frame, session = udpSession, epoch = previewEpoch
+        let wallpaper = wallpaperFrame(at: uptime, nosReleaseStartedAt: nosStart)
         let style = styles[theme.rawValue] ?? ThemeStyle()
         let showsTireExample = wantsPreview && !video && canShowPreviewTireExample
         let showsNavigation = rideNavigation.enabled

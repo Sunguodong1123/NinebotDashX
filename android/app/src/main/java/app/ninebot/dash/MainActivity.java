@@ -688,7 +688,7 @@ public final class MainActivity extends Activity {
             worker.execute(()->{
                 Bitmap frame=next!=null?next:Bitmap.createBitmap(848,480,Bitmap.Config.ARGB_8888);
                 String problem=null;
-                try{dash.draw(new Canvas(frame),ride,id,now);}
+                try{dash.draw(new Canvas(frame),frame,ride,id,now);}
                 catch(Exception e){problem=e.getMessage()==null?"资源加载失败":e.getMessage();}
                 String result=problem;
                 ui.post(()->{

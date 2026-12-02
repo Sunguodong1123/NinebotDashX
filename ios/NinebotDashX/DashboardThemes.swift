@@ -31,6 +31,11 @@ enum DashboardTheme: String, CaseIterable, Identifiable {
         let panel = RidePanel(c: canvas, s: snapshot)
         let guidance = canvas.guidance ?? GuidanceFrame()
         let mountsNavigation = showsNavigation && (self == .navHUD || guidance.car || guidance.active)
+        defer {
+            if let phase = snapshot.centerNOSPhase {
+                canvas.drawNOSCenterWaveUnderVehicleOverlays(screen: .fiveInch, phase: phase, light: self == .daylight)
+            }
+        }
         if self == .firefly {
             panel.firefly(showsNavigation: mountsNavigation)
             if mountsNavigation {
@@ -176,12 +181,6 @@ struct RidePanel {
         if outline {
             attrs[.strokeWidth] = 4
             attrs[.strokeColor] = color
-        } else if c.wallpaper != nil {
-            var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
-            color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
-            let outline = 0.2126 * red + 0.7152 * green + 0.0722 * blue >= 0.49 ? UIColor.black : .white
-            attrs[.strokeWidth] = -min(12, max(4.5, 125 / height))
-            attrs[.strokeColor] = outline.withAlphaComponent(alpha * 0.88)
         }
         let attributed = NSAttributedString(string:text, attributes:attrs)
         let line = CTLineCreateWithAttributedString(attributed)
@@ -193,14 +192,39 @@ struct RidePanel {
         let rendered = bounds.width * scale
         let left = x + (align == .center ? (width-rendered)/2 : align == .right ? width-rendered : 0)
         let ctx = c.ctx
+        let textTop = y + (height - ink.height * scale) / 2
+        let rasterSize = height * scale
+        var adaptive: WallpaperTextContrast.Style?
+        if let wallpaperText = c.wallpaperText, !outline {
+            var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+            if color.getRed(&red, green: &green, blue: &blue, alpha: &alpha) {
+                let fill = rgba(red * 255, green * 255, blue * 255, alpha)
+                adaptive = wallpaperText.style(for: fill, size: rasterSize,
+                                               in: CGRect(x: left, y: textTop, width: rendered, height: ink.height * scale))
+            }
+        }
+        let fillLine: CTLine
+        if let fill = adaptive?.fill {
+            attrs[.foregroundColor] = UIColor(red: fill.r / 255, green: fill.g / 255, blue: fill.b / 255, alpha: fill.a)
+            fillLine = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attrs))
+        } else {
+            fillLine = line
+        }
         ctx.saveGState()
-        if let glow { ctx.setShadow(offset:.zero,blur:9,color:glow.cgColor) }
-        ctx.translateBy(x:left-bounds.minX*scale,y:y+(height-ink.height*scale)/2+ink.maxY*scale)
+        ctx.translateBy(x: left - bounds.minX * scale, y: textTop + ink.maxY * scale)
         ctx.scaleBy(x:scale,y:-scale)
         ctx.concatenate(CGAffineTransform(a:1,b:0,c:shear,d:1,tx:0,ty:0))
         ctx.textMatrix = .identity
+        if let adaptive {
+            let edge = adaptive.edge
+            attrs[.strokeWidth] = adaptive.width / rasterSize * 100
+            attrs[.strokeColor] = UIColor(red: edge.r / 255, green: edge.g / 255, blue: edge.b / 255, alpha: edge.a)
+            ctx.textPosition = .zero
+            CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attrs)), ctx)
+        }
+        if let glow { ctx.setShadow(offset:.zero,blur:9,color:glow.cgColor) }
         ctx.textPosition = .zero
-        CTLineDraw(line,ctx)
+        CTLineDraw(fillLine,ctx)
         ctx.restoreGState()
     }
     func rect(_ x: CGFloat,_ y: CGFloat,_ w: CGFloat,_ h: CGFloat,_ color: UIColor,_ radius: CGFloat = 0) {
@@ -335,7 +359,7 @@ private extension RidePanel {
     }
 
     func drawFireflyNOSInside(_ panel: CGPath) {
-        guard s.nosGlowIntensity > 0 else { return }
+        guard s.centerNOSPhase == nil, s.nosGlowIntensity > 0 else { return }
         c.ctx.saveGState()
         defer { c.ctx.restoreGState() }
         c.ctx.addPath(panel)
@@ -412,7 +436,8 @@ private extension RidePanel {
     func firefly(showsNavigation: Bool) {
         let mint=rgb(0x78f4dc),edge=rgb(0x347265)
         c.background(rgb(0x081519))
-        DashCanvas.drawNOSAmbient(in: c.ctx, screen: .fiveInch, intensity: s.nosGlowIntensity)
+        DashCanvas.drawNOSBackground(in: c.ctx, screen: .fiveInch, phase: s.centerNOSPhase,
+                                     intensity: s.nosGlowIntensity)
         drawFireflyArtwork(compact: showsNavigation)
         Self.layers["hsr_logo"]?.draw(in:CGRect(x:17,y:49,width:145,height:81))
         live(showsNavigation ? 200 : 484,54,pill:122)

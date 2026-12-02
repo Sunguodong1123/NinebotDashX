@@ -6,6 +6,7 @@ import com.zyfzsi.ninebotdash.core.battery.BatterySourceKind
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
 import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
+import com.zyfzsi.ninebotdash.renderer.AdaptiveTextContrast
 import com.zyfzsi.ninebotdash.renderer.AndroidDashCanvas
 import com.zyfzsi.ninebotdash.renderer.DashCanvas
 import com.zyfzsi.ninebotdash.renderer.DashColor
@@ -35,6 +36,8 @@ internal class SyncedDashboardThemes {
         powerDisplay: LivePowerDisplay,
         nos: DashboardNOS,
         wallpaperVisible: Boolean,
+        hasNOSWallpaper: Boolean,
+        adaptiveText: AdaptiveTextContrast?,
         wallpaper: Runnable,
         navigation: Consumer<DashRect>
     ) {
@@ -42,6 +45,7 @@ internal class SyncedDashboardThemes {
         val heading = ride.heading.takeIf { ride.gpsTime >= 0 && it.isFinite() }
         val speedSource = ride.field("source")
         val nosGlowIntensity = ride.nosGlowIntensity(now)
+        val nosReleaseStart = ride.nosReleaseStart(now)
         val frame = TelemetrySnapshot(
             speedKmh = ride.speed,
             maxSpeedKmh = ride.peak,
@@ -94,13 +98,14 @@ internal class SyncedDashboardThemes {
                 rearTemperatureC = ride.tires?.rearTemperature?.takeIf(Double::isFinite)
             ),
             nosPercent = ride.nosPercent(now),
-            nosReleasing = ride.nosReleasing(now),
+            nosReleasing = nosReleaseStart >= 0,
             nosGlowIntensity = nosGlowIntensity
         )
         val surface = drawingSurface ?: AndroidDashCanvas(canvas).also { drawingSurface = it }
-        surface.bind(canvas, wallpaperVisible)
-        val themedCanvas = DashXCanvas(surface, canvas, style, wallpaper, navigation) {
-            nos.drawBackdrop(canvas, nosGlowIntensity, theme == "daylight")
+        surface.bind(canvas, wallpaperVisible, adaptiveText)
+        val usesCenterNOSGlow = nosReleaseStart >= 0 && !hasNOSWallpaper
+        val themedCanvas = DashXCanvas(surface, canvas, style, wallpaper, navigation, usesCenterNOSGlow) {
+            nos.drawBackdrop(canvas, now, nosReleaseStart, nosGlowIntensity, theme == "daylight", hasNOSWallpaper)
         }
         val restoreTo = canvas.save()
         try {
@@ -117,6 +122,7 @@ private class DashXCanvas(
     private val style: ThemeResources.Style,
     private val wallpaper: Runnable,
     private val navigation: Consumer<DashRect>,
+    override val usesCenterNOSGlow: Boolean,
     private val nosBackdrop: () -> Unit
 ) : DashCanvas by canvas {
     override fun drawWallpaper() = wallpaper.run()

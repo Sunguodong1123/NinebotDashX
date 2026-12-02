@@ -34,9 +34,10 @@ final class NinebotThemeRenderer {
                                            height: canvas.size.height - headerHeight))
             }
             let target = NinebotThemeGraphics(ctx: canvas.ctx, colorSpace: colorSpace, fontProvider: self,
-                                              hasWallpaper: canvas.wallpaper != nil, theme: theme,
+                                              wallpaperText: canvas.wallpaperText, theme: theme,
                                               style: canvas.themeStyle, screen: screen, navigation: drawNavigation,
-                                              nosGlowIntensity: snapshot.nosGlowIntensity)
+                                              nosGlowIntensity: snapshot.nosGlowIntensity,
+                                              centerNOSPhase: snapshot.centerNOSPhase)
             switch theme {
             case .sport: drawCyberSportTheme(canvas: target, powerFX: powerFX, reactiveFX: reactiveFX, s: s)
             case .trackpro: drawTrackProTheme(canvas: target, powerFX: powerFX, reactiveFX: reactiveFX, s: s)
@@ -90,30 +91,34 @@ private final class NinebotThemeGraphics: NinebotThemeCanvas {
     private let ctx: CGContext
     private let colorSpace: CGColorSpace
     private let fontProvider: NinebotThemeRenderer
-    let hasWallpaper: Bool
+    private let wallpaperText: WallpaperTextContrast?
+    var hasWallpaper: Bool { wallpaperText != nil }
     private let theme: DashboardTheme
     private let style: ThemeStyle
     private let navigation: ((CGRect) -> Void)?
     private let nosGlowIntensity: Double
+    private let centerNOSPhase: Double?
+    var usesCenterNOSGlow: Bool { centerNOSPhase != nil }
     let screen: DashScreenProfile
 
     init(ctx: CGContext, colorSpace: CGColorSpace, fontProvider: NinebotThemeRenderer,
-         hasWallpaper: Bool, theme: DashboardTheme, style: ThemeStyle, screen: DashScreenProfile,
-         navigation: ((CGRect) -> Void)?, nosGlowIntensity: Double) {
+         wallpaperText: WallpaperTextContrast?, theme: DashboardTheme, style: ThemeStyle, screen: DashScreenProfile,
+         navigation: ((CGRect) -> Void)?, nosGlowIntensity: Double, centerNOSPhase: Double?) {
         self.ctx = ctx
         self.colorSpace = colorSpace
         self.fontProvider = fontProvider
-        self.hasWallpaper = hasWallpaper
+        self.wallpaperText = wallpaperText
         self.theme = theme
         self.style = style
         self.screen = screen
         self.navigation = navigation
         self.nosGlowIntensity = nosGlowIntensity
+        self.centerNOSPhase = centerNOSPhase
     }
 
     func drawNOSBackdrop() {
-        DashCanvas.drawNOSAmbient(in: ctx, screen: screen, intensity: nosGlowIntensity,
-                                  light: theme == .daylight)
+        DashCanvas.drawNOSBackground(in: ctx, screen: screen, phase: centerNOSPhase,
+                                     intensity: nosGlowIntensity, light: theme == .daylight)
     }
 
     func drawNavigation(in rect: DashRect, alpha: Double) {
@@ -338,10 +343,6 @@ private final class NinebotThemeGraphics: NinebotThemeCanvas {
         if let strokeColor, strokeWidthPercent != 0.0 {
             attrs[NSAttributedString.Key(kCTStrokeColorAttributeName as String)] = cgColor(strokeColor)
             attrs[NSAttributedString.Key(kCTStrokeWidthAttributeName as String)] = NSNumber(value: strokeWidthPercent)
-        } else if hasWallpaper {
-            attrs[NSAttributedString.Key(kCTStrokeColorAttributeName as String)] = wallpaperTextOutline(color)
-            attrs[NSAttributedString.Key(kCTStrokeWidthAttributeName as String)] =
-                NSNumber(value: -wallpaperOutlineWidth(at: size) / size * 100)
         }
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attrs))
         var a: CGFloat = 0, d: CGFloat = 0, l: CGFloat = 0
@@ -357,13 +358,32 @@ private final class NinebotThemeGraphics: NinebotThemeCanvas {
         let capHeight = CTFontGetCapHeight(font)
         let baselineY = CGFloat(y) + capHeight * 0.5
 
+        let textBounds = CGRect(x: drawX, y: baselineY - a, width: lineWidth, height: a + d)
+        let adaptive = strokeColor == nil || strokeWidthPercent == 0
+            ? wallpaperText?.style(for: color, size: size, in: textBounds) : nil
+        let fillLine: CTLine
+        if let fill = adaptive?.fill {
+            attrs[NSAttributedString.Key(kCTForegroundColorAttributeName as String)] = cgColor(fill)
+            fillLine = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attrs))
+        } else {
+            fillLine = line
+        }
+
         ctx.saveGState()
+        ctx.textMatrix = CGAffineTransform(a: 1, b: 0, c: CGFloat(skew), d: -1, tx: 0, ty: 0)
+        let position = CGPoint(x: drawX, y: baselineY)
+        if let adaptive {
+            // Draw the edge first so it never fills in the counters of small labels.
+            attrs[NSAttributedString.Key(kCTStrokeColorAttributeName as String)] = cgColor(adaptive.edge)
+            attrs[NSAttributedString.Key(kCTStrokeWidthAttributeName as String)] = NSNumber(value: adaptive.width / size * 100)
+            ctx.textPosition = position
+            CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attrs)), ctx)
+        }
         if let glowColor {
             ctx.setShadow(offset: .zero, blur: kern != 0.0 ? 12 : 14, color: cgColor(glowColor))
         }
-        ctx.textMatrix = CGAffineTransform(a: 1, b: 0, c: CGFloat(skew), d: -1, tx: 0, ty: 0)
-        ctx.textPosition = CGPoint(x: drawX, y: baselineY)
-        CTLineDraw(line, ctx)
+        ctx.textPosition = position
+        CTLineDraw(fillLine, ctx)
         ctx.restoreGState()
     }
 
@@ -407,6 +427,9 @@ private final class NinebotThemeGraphics: NinebotThemeCanvas {
         case .right: x0 = CGFloat(x) - width
         }
         let baseline = CGFloat(y) + cap * 0.5
+        let adaptive = wallpaperText?.style(for: colors.first ?? fallbackColor, size: size,
+                                            in: CGRect(x: x0, y: baseline - a, width: width, height: a + d),
+                                            adjustFill: false)
         let matrix = CGAffineTransform(a: 1, b: 0, c: CGFloat(skew), d: -1, tx: 0, ty: 0)
 
         // Glow pass
@@ -440,9 +463,9 @@ private final class NinebotThemeGraphics: NinebotThemeCanvas {
         }
         guard !glyphPath.isEmpty else { return }
         ctx.saveGState()
-        if hasWallpaper {
-            ctx.setStrokeColor(wallpaperTextOutline(colors.first ?? fallbackColor))
-            ctx.setLineWidth(wallpaperOutlineWidth(at: size))
+        if let adaptive {
+            ctx.setStrokeColor(cgColor(adaptive.edge))
+            ctx.setLineWidth(adaptive.width)
             ctx.setLineJoin(.round)
             ctx.addPath(glyphPath)
             ctx.strokePath()
@@ -459,16 +482,6 @@ private final class NinebotThemeGraphics: NinebotThemeCanvas {
     private func replacesThemeBackdrop(_ rect: DashRect) -> Bool {
         hasWallpaper && rect.minX <= screen.leftInset && rect.maxX >= screen.width - screen.rightInset
             && rect.minY <= screen.topInset && rect.maxY >= screen.height - screen.bottomInset
-    }
-
-    private func wallpaperTextOutline(_ ink: DashColor) -> CGColor {
-        let luminance = (54 * ink.r + 183 * ink.g + 19 * ink.b) / 256
-        let contrast = luminance >= 125 ? 0.0 : 255.0
-        return cgColor(rgba(contrast, contrast, contrast, ink.a * 0.88))
-    }
-
-    private func wallpaperOutlineWidth(at size: Double) -> CGFloat {
-        CGFloat(min(3.25, max(1.25, size * 0.045)))
     }
 
     private func textStyle(x: Double, y: Double) -> ThemeStyle.Slot? {
