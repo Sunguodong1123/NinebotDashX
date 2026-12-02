@@ -32,6 +32,24 @@ def bundle(identifier="night"):
     }
 
 
+def vector_bundle(identifier="orbit"):
+    art = bundle(identifier)
+    return {
+        "schema": 2,
+        "id": identifier,
+        "title": "星空",
+        "subtitle": "",
+        "attribution": art["attribution"],
+        "paths": [[["M", 0, 0], ["Q", 2, 3, 8, 12], ["Z"]]],
+        "background": [["rect", [0, 0, 848, 480], [0, 5, 20, 1]]],
+        "layers": [
+            ["speed", [248, 80, 352, 180], [255, 255, 255, 1], [0] * 10, 91, 113, 1.06, 7, 7],
+            ["path", 0, [80, 80, 80, 1], ["drive", 0.5, [255, 80, 60, 1]]],
+        ],
+        "navigation": True,
+    }
+
+
 class ThemeStoreTests(unittest.TestCase):
     def setUp(self):
         self.tmp = TemporaryDirectory()
@@ -55,6 +73,44 @@ class ThemeStoreTests(unittest.TestCase):
     def catalog(self, index):
         directory = self.stores[index][2]
         return json.loads((directory / "index.json").read_bytes())
+
+    def test_vector_catalog_is_separate_and_preserves_legacy_catalog(self):
+        stores = [(p, src, out / "v1") for p, src, out in self.stores]
+        self.write_source(0, bundle())
+        with contextlib.redirect_stdout(io.StringIO()):
+            store.generate(stores)
+        _, ios_sources, legacy = stores[0]
+        old_index = (legacy / "index.json").read_bytes()
+        vectors = ios_sources / "vector"
+        vectors.mkdir()
+        (vectors / "orbit.json").write_bytes(store.encode(vector_bundle(), "fixture"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(store.generate(stores), 0)
+            self.assertEqual(store.generate(stores, check=True), 0)
+        self.assertEqual((legacy / "index.json").read_bytes(), old_index)
+        self.assertFalse(stores[1][2].with_name("v2").exists())
+        new_store = legacy.with_name("v2")
+        index = json.loads((new_store / "index.json").read_bytes())
+        self.assertEqual(index["schema"], 2)
+        self.assertEqual([entry.get("schema", 1) for entry in index["themes"]], [1, 2])
+        for entry in index["themes"]:
+            data = (new_store / "objects" / (entry["sha256"] + ".json")).read_bytes()
+            self.assertEqual(sha256(data).hexdigest(), entry["sha256"])
+
+    def test_vector_scene_requires_bounded_path_references_and_live_speed(self):
+        valid = vector_bundle()
+        self.assertEqual(store.validate_bundle(valid, "fixture"), valid)
+        invalid = [
+            {**valid, "paths": [[["L", 3, 4]]]},
+            {**valid, "paths": [[["M", float("nan"), 3]]]},
+            {**valid, "paths": [[["M", 0, 0]] + [["L", 3, 4]] * 30_000]},
+            {**valid, "layers": [["path", 32, [1, 2, 3, 1]]]},
+            {**valid, "layers": [["text", "42", 8, 9, 22, [2, 3, 4, 1], "left", 0]]},
+            {**valid, "background": [["power", 3, 4, 40, [1, 2, 3, 1], 0]]},
+        ]
+        for pack in invalid:
+            with self.assertRaises(ValueError):
+                store.validate_bundle(pack, "fixture")
 
     def test_canonical_objects_belong_to_separate_platform_catalogs(self):
         source_bundle = bundle()

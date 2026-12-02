@@ -4,8 +4,8 @@
 
 | 系统 | 编辑主题数据 | App 读取的发布目录 |
 | --- | --- | --- |
-| iOS | `theme-store-src/ios/` | `ios/NinebotDashX/NinebotThemes/store/v1/` |
-| Android | `theme-store-src/android/` | `android/app/src/main/assets/theme-store/v1/` |
+| iOS | `theme-store-src/ios/` | `ios/NinebotDashX/NinebotThemes/store/v1/` 和 `store/v2/` |
+| Android | `theme-store-src/android/` | `android/app/src/main/assets/theme-store/v1/` 和 `theme-store/v2/` |
 
 两个系统分别读取 GitHub `main` 分支下自己的 `index.json`，并从同目录的 `objects/` 下载带 SHA-256 的主题包。只更新一个平台时，在相应的源码目录操作，再运行 `python3 tools/theme_store.py --platform ios` 或 `python3 tools/theme_store.py --platform android`。将源码和该平台生成的文件一同提交。工作流会校验生成结果。手动运行「Validate theme stores」也可从当前分支生成并下载两个平台的目录。
 
@@ -26,10 +26,18 @@
 
 首批五套主题以 NinebotDash v1.6.2 为来源。支持原绘制的客户端会对这五个已验证的主题包使用随 App 编译的原版布局与动效。原作者、源文件和改编日期记录在各主题的 `attribution`，上游许可与声明见 `theme-store-src/LICENSE` 和 `theme-store-src/NOTICE`。
 
+## 主题包 v2
+
+支持 v2 的客户端从各自的 `v2/index.json` 读取目录，可继续使用原有 v1 包。Build 87 及更早的客户端读取原有 `v1/index.json`。风切线和星轨邮局只出现在 v2 目录。
+
+v2 包以 `paths` 存储原画和速度数字，支持移动、直线、二次曲线和闭合轮廓。`background` 在未使用壁纸时绘制，`layers` 保存原画、读数和联动组件的顺序。透视换位、功率刻度、W/W% 和 G 切换随实时数据更新。胎压胎温、氮气余量与红光、壁纸和导航由宿主 App 提供。生成器限制包体、路径和指令数量，下载后客户端会校验 SHA-256 并解析这些绘制数据。
+
 ## GitHub 自动同步
 
 「Sync Dash theme stores」每天北京时间 04:17 检查 `zyfzsi/NinebotDash` 最新的 `v主.次.修订` 稳定标签。也支持手动指定标签和试跑。它识别有主题声明的新 Swift 文件，并读取相邻的 `主题名.ios.dashx.json` 或 `主题名.android.dashx.json`。两个系统可各自提供布局，也可各自采用兼容的 `主题名.dashx.json`。转换验证通过后会分别写入对应主题商店并更新目录。已在 App 或商店里的主题保持原样。
 
 布局文件需要 `schema: 1`、`background` 和 `layers`，由上游主题声明提供 ID、名称及署名。`value` 的 `clock` 或 `time` 会接入行驶时长，`motorPower` 或 `longitudinalG` 会接入 DashX 的 W/W% 与 GPS 纵向 G。布局可在 `anchors` 里给缺少的 `duration`、`power`、`distance`、`battery`、`tires`、`nos` 或 `navigation` 指定显示区域，格式和相应图层一致，省略 `kind` 与 `key`。转换保留其余绘制层和位置。
 
-报告中的 `needs_adaptation` 表示主题需要先完成图层或原生绘制适配。上游只提供 Swift 绘制时，工作流会记录该主题，等适配后再上架。
+风切线和星轨邮局由工作流从 Dash v1.6.3 的 Swift 源文件提取原画路径和绘制参数。规则位于 `tools/export_dash_vector_theme.py`，校验上游文件指纹，再生成 `theme-store-src/ios/vector/` 和 `theme-store-src/android/vector/` 下的数据及各自的 v2 商店目录。工作流通过校验后自行提交生成文件。
+
+报告中的 `needs_adaptation` 表示上游绘制需要新增或更新转换规则。符合 v2 指令范围的新主题完成规则和生成校验后，可以直接进入商店供现有 v2 客户端下载。

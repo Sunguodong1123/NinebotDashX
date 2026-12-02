@@ -14,8 +14,9 @@ import sys
 from urllib.parse import quote
 
 from .dash_theme_source import UpstreamTheme, discover_themes, verify_license
+from .export_dash_vector_theme import export_theme
 from .theme_store import (
-    SOURCE_ROOT, STORE_DIRECTORIES, encode, generate, read_json, validate_bundle,
+    MAX_VECTOR_BYTES, SOURCE_ROOT, STORE_DIRECTORIES, encode, generate, read_json, validate_bundle,
     write_atomically,
 )
 
@@ -129,17 +130,40 @@ def sync(upstream: Path, tag: str, stores: list[tuple[str, Path, Path]], approve
     themes, issues = discover_themes(upstream)
     report = {
         "tag": tag, "revision": revision, "discovered": len(themes), "added": [],
-        "existing": [], "needs_adaptation": [], "issues": [asdict(issue) for issue in issues],
+        "updated": [], "existing": [], "needs_adaptation": [], "issues": [asdict(issue) for issue in issues],
     }
     pending = []
     for theme in themes:
         if theme.id in BUILT_IN:
             continue
+        vector = None
+        vector_problem = None
+        try:
+            vector = export_theme(theme, revision)
+        except (ValueError, KeyError, IndexError) as error:
+            vector_problem = str(error)
         for platform, sources, _ in stores:
             status = {"id": theme.id, "platform": platform, "source": theme.relative_path}
             target = sources / f"{theme.id}.json"
             if target.exists() or target.is_symlink():
                 report["existing"].append(status)
+                continue
+            if vector is not None:
+                target = sources / "vector" / f"{theme.id}.json"
+                bundle = validate_bundle(vector, theme.relative_path)
+                content = encode(bundle, str(target), maximum=MAX_VECTOR_BYTES)
+                existed = target.exists()
+                if target.is_symlink():
+                    raise ValueError(f"unexpected symlink at {target}")
+                record = {**status, "schema": 2}
+                if existed and target.read_bytes() == content:
+                    report["existing"].append(record)
+                else:
+                    pending.append((target, content))
+                    report["updated" if existed else "added"].append(record)
+                continue
+            if vector_problem is not None:
+                report["needs_adaptation"].append({**status, "reason": vector_problem})
                 continue
             layout = portable_layout(upstream, theme, platform)
             if layout is None:
@@ -155,6 +179,7 @@ def sync(upstream: Path, tag: str, stores: list[tuple[str, Path, Path]], approve
             report["added"].append(status)
 
     for target, content in pending:
+        target.parent.mkdir(parents=True, exist_ok=True)
         write_atomically(target, content)
     if pending:
         generate(stores)
@@ -178,6 +203,7 @@ def main() -> int:
         return 1
     print(f"{report['tag']}: {report['discovered']} themes inspected, "
           f"{len(report['added'])} platform entries added, "
+          f"{len(report['updated'])} updated, "
           f"{len(report['needs_adaptation'])} platform entries need adaptation.")
     return 0
 

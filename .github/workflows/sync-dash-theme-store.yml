@@ -73,9 +73,11 @@ jobs:
           printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
 
       - name: Test theme store tooling
-        run: python3 -m unittest discover -s tools/tests -p 'test*theme_store*.py'
+        env:
+          DASHX_VECTOR_TEST_UPSTREAM: ${{ runner.temp }}/upstream-dash
+        run: python3 -m unittest discover -s tools/tests
 
-      - name: Convert portable Dash themes
+      - name: Export Dash themes as portable data
         id: convert
         env:
           UPSTREAM_TAG: ${{ steps.upstream.outputs.tag }}
@@ -103,8 +105,8 @@ jobs:
           UPSTREAM_TAG: ${{ steps.upstream.outputs.tag }}
         run: |
           git add -A -- theme-store-src/ios/ theme-store-src/android/ \
-            ios/NinebotDashX/NinebotThemes/store/v1/ \
-            android/app/src/main/assets/theme-store/v1/
+            ios/NinebotDashX/NinebotThemes/store/ \
+            android/app/src/main/assets/theme-store/
           if ! git diff --quiet || [[ -n "$(git ls-files --others --exclude-standard)" ]]; then
             echo "::error::Theme sync changed files outside the theme store paths"
             exit 1
@@ -127,6 +129,7 @@ jobs:
           PUBLISH_STATUS: ${{ steps.publish.outputs.status }}
           DRY_RUN: ${{ inputs.dry_run }}
           JOB_STATUS: ${{ job.status }}
+          REPORT_FILE: ${{ runner.temp }}/theme-sync-report.json
         run: |
           {
             printf '### Dash theme store sync\n\n'
@@ -140,7 +143,19 @@ jobs:
             elif [[ -n "$PUBLISH_STATUS" ]]; then
               printf '%s\n\n' "$PUBLISH_STATUS"
             fi
-            if [[ -f "$RUNNER_TEMP/theme-sync-report.json" ]]; then
+            if [[ -f "$REPORT_FILE" ]]; then
+              python3 - "$REPORT_FILE" <<'PY'
+          import json, sys
+          from pathlib import Path
+
+          report = json.loads(Path(sys.argv[1]).read_text())
+          for key, label in (("added", "已新增"), ("updated", "已更新"), ("needs_adaptation", "待适配")):
+              entries = report[key]
+              if entries:
+                  names = ", ".join(sorted({row["id"] for row in entries}))
+                  print(f"{label} {len(entries)} 个平台条目 · {names}")
+          print()
+          PY
               printf 'See the **dashx-theme-sync-report** artifact for per-theme results.\n'
             fi
           } >> "$GITHUB_STEP_SUMMARY"

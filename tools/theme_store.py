@@ -22,6 +22,7 @@ STORE_DIRECTORIES = {
     "android": ROOT / "android/app/src/main/assets/theme-store/v1",
 }
 MAX_BYTES = 64 * 1024
+MAX_VECTOR_BYTES = 2 * 1024 * 1024
 MAX_THEMES = 256
 ID_PATTERN = re.compile(r"[a-z][a-z0-9-]{0,47}", re.ASCII)
 COLOR_PATTERN = re.compile(r"#[0-9A-Fa-f]{6}", re.ASCII)
@@ -45,7 +46,7 @@ def fail(field: str, message: str) -> None:
     raise ValueError(f"{field}: {message}")
 
 
-def read_json(path: Path, *, digest: str | None = None) -> object:
+def read_json(path: Path, *, digest: str | None = None, maximum: int = MAX_BYTES) -> object:
     def unique_fields(pairs):
         fields = {}
         for key, value in pairs:
@@ -60,9 +61,9 @@ def read_json(path: Path, *, digest: str | None = None) -> object:
     if path.is_symlink() or not path.is_file():
         fail(str(path), "expected a regular JSON file")
     with path.open("rb") as file:
-        data = file.read(MAX_BYTES + 1)
-    if len(data) > MAX_BYTES:
-        fail(str(path), "exceeds 64 KiB")
+        data = file.read(maximum + 1)
+    if len(data) > maximum:
+        fail(str(path), f"exceeds {maximum // 1024} KiB")
     if digest is not None and sha256(data).hexdigest() != digest:
         fail(str(path), "historical object SHA-256 does not match its filename")
     try:
@@ -162,38 +163,203 @@ def validate_attribution(data: object, field: str) -> dict:
 def validate_bundle(data: object, field: str) -> dict:
     if not isinstance(data, dict):
         fail(field, "expected a theme object")
-    if type(data.get("schema")) is not int or data["schema"] != 1:
-        fail(field + ".schema", "expected JSON integer 1")
+    schema = data.get("schema")
+    if type(schema) is not int or schema not in (1, 2):
+        fail(field + ".schema", "expected JSON integer 1 or 2")
     identifier = data.get("id")
     if not isinstance(identifier, str) or not ID_PATTERN.fullmatch(identifier):
         fail(field + ".id", "expected 1…48 lowercase ASCII letters, digits or hyphens, beginning with a letter")
+    bundle = {
+        "schema": schema,
+        "id": identifier,
+        "title": text(data.get("title"), field + ".title", 1, 40),
+        "subtitle": text(data.get("subtitle"), field + ".subtitle", 0, 100),
+    }
+    if schema == 2:
+        if set(data) != {*bundle, "attribution", "paths", "background", "layers", "navigation"}:
+            fail(field, "expected version 2 vector scene fields")
+        bundle["attribution"] = validate_attribution(data["attribution"], field + ".attribution")
+        validate_vector_scene(data, field)
+        bundle.update({key: data[key] for key in ("paths", "background", "layers", "navigation")})
+        return bundle
     layers = data.get("layers")
     if not isinstance(layers, list) or not 1 <= len(layers) <= 64:
         fail(field + ".layers", "expected 1…64 layers")
     layers = [validate_layer(layer, f"{field}.layers[{i}]") for i, layer in enumerate(layers)]
     if not any(layer["kind"] == "value" and layer["key"] == "speed" for layer in layers):
         fail(field + ".layers", "expected a speed value layer")
-    bundle = {
-        "schema": 1,
-        "id": identifier,
-        "title": text(data.get("title"), field + ".title", 1, 40),
-        "subtitle": text(data.get("subtitle"), field + ".subtitle", 0, 100),
-        "background": color(data.get("background"), field + ".background"),
-        "layers": layers,
-    }
+    bundle["background"] = color(data.get("background"), field + ".background")
+    bundle["layers"] = layers
     if "attribution" in data:
         bundle["attribution"] = validate_attribution(data["attribution"], field + ".attribution")
     return bundle
 
 
-def encode(data: object, field: str) -> bytes:
+def validate_vector_scene(data: dict, field: str) -> None:
+    paths = data["paths"]
+    if not isinstance(paths, list) or not 1 <= len(paths) <= 160:
+        fail(field + ".paths", "expected 1…160 paths")
+    if not all(isinstance(path, list) and path for path in paths):
+        fail(field + ".paths", "expected non-empty path arrays")
+    if sum(map(len, paths)) > 30_000:
+        fail(field + ".paths", "maximum of 30,000 path commands")
+    path_lengths = {"M": 3, "L": 3, "Q": 5, "Z": 1}
+    for path_index, path in enumerate(paths):
+        location = f"{field}.paths[{path_index}]"
+        if not path[0] or not isinstance(path[0], list) or path[0][0] != "M":
+            fail(location, "a path must start with M")
+        for command in path:
+            if not isinstance(command, list) or not command or not isinstance(command[0], str):
+                fail(location, "expected a path command array")
+            if len(command) != path_lengths.get(command[0]):
+                fail(location, "invalid path opcode or argument count")
+            for coordinate in command[1:]:
+                number(coordinate, location, -4096, 4096)
+
+    background, layers = data["background"], data["layers"]
+    if not isinstance(background, list) or not isinstance(layers, list) or not layers:
+        fail(field, "expected ordered background and layer lists")
+    if len(background) + len(layers) > 180:
+        fail(field, "maximum of 180 drawing commands")
+    if type(data["navigation"]) is not bool:
+        fail(field + ".navigation", "expected a boolean")
+    for group, commands in (("background", background), ("layers", layers)):
+        for index, command in enumerate(commands):
+            validate_vector_command(command, f"{field}.{group}[{index}]", len(paths),
+                                    background=group == "background")
+    if not any(command[0] == "speed" for command in layers):
+        fail(field + ".layers", "expected a speed command")
+
+
+def validate_vector_command(command: object, field: str, path_count: int, *, background: bool) -> None:
+    counts = {
+        "rect": (3,), "path": (3, 4), "stroke": (4,), "circle": (5,), "line": (7, 8),
+        "text": (8,), "value": (11,), "speed": (9,), "power": (6,), "portrait": (3,),
+        "tires": (3,), "nosTrack": (7,), "nosArc": (8,),
+    }
+    if not isinstance(command, list) or not command or not isinstance(command[0], str):
+        fail(field, "expected a drawing command array")
+    op, *args = command
+    if len(command) not in counts.get(op, ()):
+        fail(field, "invalid drawing opcode or argument count")
+    if background and op not in {"rect", "path", "stroke", "circle", "line", "text"}:
+        fail(field, "live widgets belong in layers")
+
+    def limit(value, minimum, maximum):
+        return number(value, field, minimum, maximum)
+
+    def coords(values):
+        for value in values:
+            limit(value, -4096, 4096)
+
+    def positive(value, maximum):
+        limit(value, 0, maximum)
+        if value == 0:
+            fail(field, "size must be positive")
+
+    def ink(value):
+        if not isinstance(value, list) or len(value) != 4:
+            fail(field, "expected RGBA")
+        for channel in value[:3]:
+            limit(channel, 0, 255)
+        limit(value[3], 0, 1)
+
+    def box(value):
+        if not isinstance(value, list) or len(value) != 4:
+            fail(field, "expected a rectangle")
+        coords(value[:2])
+        for dimension in value[2:]:
+            positive(dimension, 4096)
+
+    def path_index(value):
+        if type(value) is not int or not 0 <= value < path_count:
+            fail(field, "path reference is out of range")
+
+    def meter(value):
+        if not isinstance(value, list) or len(value) != 3 or background:
+            fail(field, "invalid meter modifier")
+        choice(value[0], field, {"drive", "regen"})
+        limit(value[1], 0, 1)
+        ink(value[2])
+
+    if op in {"rect", "tires"}:
+        box(args[0])
+        ink(args[1])
+    elif op in {"path", "stroke"}:
+        path_index(args[0])
+        ink(args[1])
+        if op == "stroke":
+            positive(args[2], 256)
+        elif len(args) == 3:
+            meter(args[2])
+    elif op == "circle":
+        coords(args[:2])
+        positive(args[2], 4096)
+        ink(args[3])
+    elif op == "line":
+        coords(args[:4])
+        positive(args[4], 256)
+        ink(args[5])
+        if len(args) == 7:
+            meter(args[6])
+    elif op in {"text", "value"}:
+        if op == "text":
+            label = text(args[0], field, 0, 80)
+            if label and not label.isprintable():
+                fail(field, "expected printable text")
+        else:
+            choice(args[0], field, {"duration", "peak", "peakKm", "distance", "voltage", "loadLabel"})
+            limit(args[7], 0, 4096)
+            limit(args[8], 0.001, 4)
+            limit(args[9], 0, 4)
+        coords(args[1:3])
+        positive(args[3], 256)
+        ink(args[4])
+        choice(args[5], field, {"left", "center", "right"})
+        limit(args[6], -1, 1)
+    elif op == "speed":
+        box(args[0])
+        ink(args[1])
+        if not isinstance(args[2], list) or len(args[2]) != 10:
+            fail(field, "expected ten digit paths")
+        for glyph in args[2]:
+            path_index(glyph)
+        positive(args[3], 1024)
+        positive(args[4], 1024)
+        limit(args[5], 0.01, 4)
+        for gap in args[6:]:
+            limit(gap, -256, 256)
+    elif op == "power":
+        coords(args[:2])
+        positive(args[2], 256)
+        ink(args[3])
+        limit(args[4], -1, 1)
+    elif op == "portrait":
+        coords(args[:1])
+        if not isinstance(args[1], list) or not 1 <= len(args[1]) <= 64:
+            fail(field, "expected 1…64 portrait layers")
+        for layer in args[1]:
+            if not isinstance(layer, list) or len(layer) != 2:
+                fail(field, "invalid portrait layer")
+            path_index(layer[0])
+            ink(layer[1])
+    elif op == "nosTrack":
+        coords(args)
+    elif op == "nosArc":
+        coords(args[:2] + args[5:])
+        positive(args[2], 4096)
+        for angle in args[3:5]:
+            limit(angle, -720, 720)
+
+
+def encode(data: object, field: str, *, maximum: int = MAX_BYTES) -> bytes:
     result = (json.dumps(data, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
-    if len(result) > MAX_BYTES:
-        fail(field, "generated JSON exceeds 64 KiB")
+    if len(result) > maximum:
+        fail(field, f"generated JSON exceeds {maximum // 1024} KiB")
     return result
 
 
-def read_sources(directory: Path, platform: str) -> tuple[bytes, dict[str, bytes]]:
+def read_sources(directory: Path, platform: str, *, vector=False) -> tuple[list[dict], dict[str, bytes]]:
     if directory.is_symlink() or not directory.is_dir():
         fail(str(directory), "expected a theme source directory")
     paths = sorted(directory.glob("*.json"))
@@ -204,15 +370,18 @@ def read_sources(directory: Path, platform: str) -> tuple[bytes, dict[str, bytes
     ids = set()
     for path in paths:
         field = str(path)
-        data = read_json(path)
+        maximum = MAX_VECTOR_BYTES if vector else MAX_BYTES
+        data = read_json(path, maximum=maximum)
         bundle = validate_bundle(data, field)
+        if bundle["schema"] != (2 if vector else 1):
+            fail(field, "theme schema does not match its source directory")
         identifier = bundle["id"]
         if path.stem != identifier:
             fail(field, f"expected filename {identifier}.json")
         if identifier in ids:
             fail(field, f"duplicate theme ID {identifier!r}")
         ids.add(identifier)
-        blob = encode(bundle, field)
+        blob = encode(bundle, field, maximum=maximum)
         digest = sha256(blob).hexdigest()
         bundles[f"{digest}.json"] = blob
         entries.append({
@@ -220,10 +389,12 @@ def read_sources(directory: Path, platform: str) -> tuple[bytes, dict[str, bytes
             "platforms": [platform],
             "sha256": digest,
         })
-    return encode({"schema": 1, "themes": entries}, "index.json"), bundles
+        if vector:
+            entries[-1]["schema"] = 2
+    return entries, bundles
 
 
-def validate_history(directory: Path, current_names: set[str]) -> None:
+def validate_history(directory: Path, current_names: set[str], *, vector=False) -> None:
     if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
         fail(str(directory), "expected a theme object directory")
     for path in sorted(directory.glob("*.json")):
@@ -232,7 +403,10 @@ def validate_history(directory: Path, current_names: set[str]) -> None:
         if path.name in current_names:
             continue
         # Clients with a cached older index can still request its immutable objects.
-        validate_bundle(read_json(path, digest=path.stem), str(path))
+        previous = validate_bundle(read_json(path, digest=path.stem,
+                                           maximum=MAX_VECTOR_BYTES if vector else MAX_BYTES), str(path))
+        if not vector and previous["schema"] != 1:
+            fail(str(path), "expected a version 1 object")
 
 
 def same_bytes(path: Path, expected: bytes) -> bool:
@@ -257,14 +431,24 @@ def generate(stores: list[tuple[str, Path, Path]], *, check: bool = False) -> in
     pending = []
     summaries = []
     for platform, sources, directory in stores:
-        index, bundles = read_sources(sources, platform)
-        objects = directory / "objects"
-        validate_history(objects, set(bundles))
-        # Write the catalog after the objects it names have been installed.
-        outputs = [(objects / name, data) for name, data in bundles.items()]
-        outputs.append((directory / "index.json", index))
-        pending.extend((path, data) for path, data in outputs if not same_bytes(path, data))
-        summaries.append(f"{platform} {len(bundles)}")
+        entries, bundles = read_sources(sources, platform)
+        editions = [(directory, 1, entries, bundles)]
+        vector_sources = sources / "vector"
+        if vector_sources.exists() or vector_sources.is_symlink():
+            vector_entries, vector_bundles = read_sources(vector_sources, platform, vector=True)
+            combined = entries + vector_entries
+            if len(combined) > MAX_THEMES or len({entry["id"] for entry in combined}) != len(combined):
+                fail(str(sources), "combined catalog exceeds the theme limit or has duplicate IDs")
+            editions.append((directory.with_name("v2"), 2, combined, {**bundles, **vector_bundles}))
+        for store, schema, catalog, objects_to_write in editions:
+            objects = store / "objects"
+            validate_history(objects, set(objects_to_write), vector=schema == 2)
+            index = store / "index.json"
+            # Write the catalog after the objects it names have been installed.
+            outputs = [(objects / name, data) for name, data in objects_to_write.items()]
+            outputs.append((index, encode({"schema": schema, "themes": catalog}, str(index))))
+            pending.extend((path, data) for path, data in outputs if not same_bytes(path, data))
+            summaries.append(f"{platform} v{schema} {len(catalog)}")
 
     if check and pending:
         for path, _ in pending:
