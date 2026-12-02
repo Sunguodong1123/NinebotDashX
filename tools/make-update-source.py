@@ -35,7 +35,7 @@ icon = f"https://raw.githubusercontent.com/huajiaoshu520/NinebotDashX/{tag}/ios/
 package = subprocess.check_output([args.aapt, "dump", "badging", args.apk], text=True).splitlines()[0]
 android = dict(re.findall(r"(\w+)='([^']+)'", package))
 android_version = android["versionName"]
-if (info["CFBundleIdentifier"] != "com.huajiaoshu520.ninebotdashx" or android["name"] != "app.ninebot.dash"
+if (info["CFBundleIdentifier"] != "com.ninebotdashx.app" or android["name"] != "app.ninebot.dash"
         or args.ipa.name != f"NinebotDashX-{version}-build{build}-unsigned.ipa"
         or args.apk.name != f"NinebotDashX-android-{android_version}.apk"):
     parser.error("Package identifiers or filenames do not match the release")
