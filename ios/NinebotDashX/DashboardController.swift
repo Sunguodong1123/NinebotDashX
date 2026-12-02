@@ -117,10 +117,11 @@ final class DashboardController: ObservableObject {
     private var resourceGIF: URL? {
         styles[theme.rawValue]?.wallpaperGIF.map { resourceStore.directory.appendingPathComponent($0 + ".gif") }
     }
-    private func wallpaperFrame(at uptime: TimeInterval) -> UIImage? {
-        wallpapers.frame(for: theme, at: uptime) ?? downloadedWallpaper.frame(resourceGIF, at: uptime)
+    private func wallpaperFrame(at uptime: TimeInterval, nosReleaseStartedAt: TimeInterval?) -> UIImage? {
+        wallpapers.frame(for: theme, at: uptime, nosReleaseStartedAt: nosReleaseStartedAt)
+            ?? downloadedWallpaper.frame(resourceGIF, at: uptime)
     }
-    @Published private(set) var pendingWallpapers: [DashboardTheme: UUID] = [:]
+    @Published private(set) var pendingWallpapers: [ThemeWallpaperTarget: UUID] = [:]
     @Published var wallpaperError: String?
     @Published var demoMode = false
     @Published var dashboardIP = "192.168.1.1" {
@@ -687,6 +688,9 @@ final class DashboardController: ObservableObject {
             s.cockpitLastWatts = snapshot.cockpitLastWatts
             s.cockpitPowerMix = max(0, snapshot.cockpitPowerMix - max(0, dt) / 0.35)
         }
+        if (snapshot.stockVehicle.nosReleaseStartedAt == nil) != (s.stockVehicle.nosReleaseStartedAt == nil) {
+            lastPreviewAt = 0
+        }
         snapshot = s
         if uiSpeedSource != s.speedSource { uiSpeedSource = s.speedSource }
         if uiConnected != s.dashboardConnected { uiConnected = s.dashboardConnected }
@@ -697,7 +701,9 @@ final class DashboardController: ObservableObject {
         let animatedPreview = theme.isContinuousDynamic || s.isSimulated || s.stockVehicle.nosReleaseStartedAt != nil || s.speedKph > 0.5
             || abs(s.vehiclePowerWatts ?? 0) > 15
         let previewInterval = (animatedPreview || localCarPlayActive || animatingDial) ? 0.061 : 0.19
-        let wantsPreview = foreground && previewOnScreen && !previewCovered && (wallpapers.isAnimated(theme) || resourceGIF != nil || uptime - lastPreviewAt >= previewInterval)
+        let normalWallpaper = ThemeWallpaperTarget(theme: theme, slot: .normal)
+        let wantsPreview = foreground && previewOnScreen && !previewCovered &&
+            (wallpapers.isAnimated(normalWallpaper) || resourceGIF != nil || uptime - lastPreviewAt >= previewInterval)
         let sendVideo = streaming && !waitingForPower && (streamer.state == .streaming || streamer.state == .waitingReply)
         requestFrame(preview: wantsPreview, video: sendVideo, at: uptime)
     }
@@ -741,7 +747,8 @@ final class DashboardController: ObservableObject {
         frame.powerPercentReference = powerPercentReference
         frame.powerPercentEnabled = powerPercentEnabled
         let theme = self.theme, s = frame, session = udpSession, epoch = previewEpoch
-        let wallpaper = wallpaperFrame(at: uptime), style = styles[theme.rawValue] ?? ThemeStyle()
+        let wallpaper = wallpaperFrame(at: uptime, nosReleaseStartedAt: s.stockVehicle.nosReleaseStartedAt)
+        let style = styles[theme.rawValue] ?? ThemeStyle()
         let showsTireExample = wantsPreview && !video && canShowPreviewTireExample
         let showsNavigation = rideNavigation.enabled
         var guidance = showsNavigation && !rideNavigation.car
@@ -805,13 +812,11 @@ final class DashboardController: ObservableObject {
         }
     }
 
-    func hasMotionWallpaper(for theme: DashboardTheme) -> Bool { wallpapers.isAnimated(theme) }
-
-    func hasWallpaper(for theme: DashboardTheme) -> Bool {
-        wallpapers.image(for: theme) != nil
+    func hasWallpaper(for target: ThemeWallpaperTarget) -> Bool {
+        wallpapers.image(for: target) != nil
     }
 
-    func importWallpaper(_ provider: NSItemProvider, for target: DashboardTheme) {
+    func importWallpaper(_ provider: NSItemProvider, for target: ThemeWallpaperTarget) {
         let request = UUID()
         pendingWallpapers[target] = request
         WallpaperPickerImport.load(provider) { [weak self] result in
@@ -820,21 +825,21 @@ final class DashboardController: ObservableObject {
                 self.pendingWallpapers[target] = nil
                 do {
                     try self.wallpapers.save(result.get(), for: target)
-                    if self.theme == target { self.renderPreviewNow() }
+                    if self.theme == target.theme { self.renderPreviewNow() }
                 } catch {
-                    self.wallpaperError = "\(target.title)：\(error.localizedDescription)"
+                    self.wallpaperError = "\(target.theme.title) · \(error.localizedDescription)"
                 }
             }
         }
     }
 
-    func resetWallpaper(for target: DashboardTheme) {
+    func resetWallpaper(for target: ThemeWallpaperTarget) {
         pendingWallpapers[target] = nil
         do {
             try wallpapers.reset(target)
-            if theme == target { renderPreviewNow() }
+            if theme == target.theme { renderPreviewNow() }
         } catch {
-            wallpaperError = "\(target.title)：\(error.localizedDescription)"
+            wallpaperError = "\(target.theme.title) · \(error.localizedDescription)"
         }
     }
 

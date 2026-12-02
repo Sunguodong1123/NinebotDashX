@@ -30,13 +30,14 @@ final class Dashboard {
     private final LruCache<String,Bitmap> images=new LruCache<String,Bitmap>(12*1024){
         protected int sizeOf(String k, Bitmap v){return Math.max(1,v.getAllocationByteCount()/1024);}
     };
-    private String id="", uri="";
+    private String id="", ordinaryWallpaperUri="";
     private JSONObject layouts, layers;
     private int selectedLimit;
     private List<Slot> slots=new ArrayList<>();
-    private Bitmap backdrop,wall,motionFrame;
-    private String motionMime;
-    private Movie movie;
+    private Bitmap backdrop, wallpaperFrame;
+    private WallpaperMedia ordinaryWallpaper = WallpaperMedia.EMPTY;
+    private WallpaperMedia visibleWallpaper = WallpaperMedia.EMPTY;
+    private long wallpaperPlayhead;
     Dashboard(Context ctx){
         context=ctx.getApplicationContext();
         assets=context.getAssets();
@@ -85,59 +86,41 @@ final class Dashboard {
             for(int i=0;i<rows.length();i++)slots.add(new Slot(rows.getJSONArray(i)));selectedLimit=limit;
         }
     }
-    private void wallpaper(String next){
-        if(next.equals(uri))return;
-        uri=next;
-        wall=null;
-        movie=null;
-        motionFrame=null;
-        motionMime=null;
-        if(next.isEmpty())return;
-        try{
-            ContentResolver cr=context.getContentResolver();
-            Uri source=Uri.parse(next);
-            String declared="content".equals(source.getScheme())?cr.getType(source):null;
-            if(declared!=null && declared.startsWith("video/")){
-                motionMime=declared;
-                return;
-            }
-            BitmapFactory.Options opts=new BitmapFactory.Options();
-            opts.inJustDecodeBounds=true;
-            try(InputStream in=cr.openInputStream(source)){BitmapFactory.decodeStream(in,null,opts);}
-            String mime=opts.outMimeType!=null?opts.outMimeType:declared;
-            if(MotionWallpaper.supportsImageMime(mime))motionMime=mime;
-            else if(MotionWallpaper.supportsImageMime(declared))motionMime=declared;
-            if(opts.outWidth<=0 || opts.outHeight<=0){
-                if(mime==null || "application/octet-stream".equals(mime))motionMime="";
-                return;
-            }
-            if("image/gif".equalsIgnoreCase(opts.outMimeType) && (long)opts.outWidth*opts.outHeight<=4000000){
-                try(InputStream in=cr.openInputStream(source)){movie=Movie.decodeStream(in);}
-            }
-            if(movie==null){
-                opts.inJustDecodeBounds=false;opts.inSampleSize=1;
-                while(Math.max(opts.outWidth,opts.outHeight)/opts.inSampleSize>1800)opts.inSampleSize*=2;
-                try(InputStream in=cr.openInputStream(source)){wall=BitmapFactory.decodeStream(in,null,opts);}
-            }
-        }catch(Exception ignored){
-            wall=null;
-            movie=null;
+    private void selectWallpaper(String theme, ThemeResources.Style style, long now, long releaseStart) {
+        String ordinaryUri = prefs.getString(WallpaperMedia.preferenceKey(theme, false), "");
+        if (ordinaryUri.isEmpty() && style.gif != null) ordinaryUri = Uri.fromFile(style.gif).toString();
+        if (!ordinaryUri.equals(ordinaryWallpaperUri)) {
+            ordinaryWallpaperUri = ordinaryUri;
+            ordinaryWallpaper = WallpaperMedia.read(context, ordinaryUri);
+        }
+        String releaseUri = prefs.getString(WallpaperMedia.preferenceKey(theme, true), "");
+        WallpaperMedia release = WallpaperMedia.nos(context, releaseUri);
+        Bitmap releaseFrame = release.motionMime == null ? null
+            : MotionWallpaper.NOS.frame(context, releaseUri, release.motionMime, now, releaseStart);
+        if (releaseStart >= 0 && release.canDraw(releaseFrame)) {
+            visibleWallpaper = release;
+            wallpaperFrame = releaseFrame;
+            wallpaperPlayhead = now - releaseStart;
+        } else {
+            visibleWallpaper = ordinaryWallpaper;
+            wallpaperFrame = ordinaryWallpaper.motionMime == null ? null
+                : MotionWallpaper.ORDINARY.frame(context, ordinaryWallpaperUri, ordinaryWallpaper.motionMime, now, -1);
+            wallpaperPlayhead = now;
         }
     }
 
-    private boolean hasWallpaper(){return wall!=null || movie!=null || motionFrame!=null;}
+    private boolean hasWallpaper(){return visibleWallpaper.canDraw(wallpaperFrame);}
 
-    void draw(Canvas canvas,Ride r,String theme,String wallpaper,long now)throws Exception{
+    void draw(Canvas canvas,Ride r,String theme,long now)throws Exception{
         LivePowerDisplay powerDisplay=LivePowerDisplay.fromPreferences(prefs);
         ThemeResources.Style style=ThemeResources.current(context).themes.get(theme);
         if(style==null)style=ThemeResources.DEFAULT;
-        wallpaper(wallpaper.isEmpty() && style.gif!=null ? Uri.fromFile(style.gif).toString() : wallpaper);
-        motionFrame=motionMime==null?null:MotionWallpaper.frame(context,uri,motionMime,now);
+        selectWallpaper(theme, style, now, r.nosReleaseStart(now));
         Ride.TireReadings tires=r.tires==null?Ride.TireReadings.EMPTY:r.tires;
         if(theme.equals("firefly")){
             prepare(theme,r.limit);
             canvas.drawBitmap(backdrop,0,0,null);
-            drawWallpaper(canvas,now);
+            drawWallpaper(canvas,0x55ffffff);
             nos.drawBackdrop(canvas,r.nosGlowIntensity(now),false);
             drawFireflyLayers(canvas,r,now);
             for(Slot slot:slots)drawSlot(canvas,r,style,slot,powerDisplay);
@@ -149,24 +132,22 @@ final class Dashboard {
                 && (theme.equals("navHUD") || (!nav.car() && nav.frame.active));
             int phoneBattery=navHUD.phonePercent(nav);
             syncedThemes.draw(canvas,r,theme,style,now,navigationActive,phoneBattery,powerDisplay,nos,
-                ()->drawWallpaper(canvas,now),
+                ()->drawWallpaper(canvas,0x55ffffff),
                 viewport->navHUD.drawMapPanel(canvas,r,nav,viewport));
             if(hasWallpaper()){
                 // The OEM status row uses the wallpaper's own brightness.
                 canvas.save();
                 canvas.clipRect(0,0,848,48);
-                drawWallpaper(canvas,now,Color.WHITE);
+                drawWallpaper(canvas,Color.WHITE);
                 canvas.restore();
             }
         }
         p.setStyle(Paint.Style.FILL);p.setTextSkewX(0);
     }
-    private void drawWallpaper(Canvas canvas,long now){
-        drawWallpaper(canvas,now,0x55ffffff);
-    }
-    private void drawWallpaper(Canvas canvas,long now,int tint){
+    private void drawWallpaper(Canvas canvas,int tint){
         if(!hasWallpaper())return;
-        Bitmap image=motionFrame!=null?motionFrame:wall;
+        Movie movie=visibleWallpaper.movie;
+        Bitmap image=wallpaperFrame!=null?wallpaperFrame:visibleWallpaper.image;
         int w=movie!=null?movie.width():image.getWidth(), h=movie!=null?movie.height():image.getHeight();
         if(w<=0||h<=0)return;
         float scale=Math.max(848f/w,480f/h);
@@ -174,7 +155,13 @@ final class Dashboard {
         canvas.translate((848-w*scale)/2,(480-h*scale)/2);
         canvas.scale(scale,scale);
         p.setColor(tint);p.setStyle(Paint.Style.FILL);
-        if(movie!=null){movie.setTime((int)(now%Math.max(1,movie.duration())));movie.draw(canvas,0,0,p);}
+        if(movie!=null){
+            // NOS GIFs are shared by the phone preview and the projection renderer.
+            synchronized (movie) {
+                movie.setTime((int)(wallpaperPlayhead%Math.max(1,movie.duration())));
+                movie.draw(canvas,0,0,p);
+            }
+        }
         else canvas.drawBitmap(image,null,new Rect(0,0,w,h),p);
         canvas.restore();
     }

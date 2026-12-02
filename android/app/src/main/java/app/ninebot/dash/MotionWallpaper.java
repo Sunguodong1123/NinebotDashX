@@ -16,50 +16,62 @@ import java.util.concurrent.TimeUnit;
 
 /** Shares a muted, asynchronous wallpaper frame between the phone preview and the projector. */
 final class MotionWallpaper {
+    static final MotionWallpaper ORDINARY = new MotionWallpaper(false);
+    static final MotionWallpaper NOS = new MotionWallpaper(true);
     private static final long SAMPLE_INTERVAL_MS = 100;
     private static final long DECODER_IDLE_MS = 5000;
     private static final long MAX_SOURCE_PIXELS = 10_000_000;
     private static final long MAX_API_26_PIXELS = 2_200_000;
     private static final int MAX_FRAME_EDGE = 960;
-    private static final ScheduledExecutorService WORKER = Executors.newSingleThreadScheduledExecutor(task ->
-        new Thread(task, "DashWallpaper"));
-    private static Entry selection;
-    private static boolean sampling, idleCheckScheduled;
-    private static long lastRequestAt;
+    private final boolean releaseOnly;
+    private final ScheduledExecutorService worker;
+    private Entry selection;
+    private boolean sampling, idleCheckScheduled;
+    private long lastRequestAt;
     // Only the wallpaper worker accesses the retriever or replaces the native decoder.
-    private static Decoder decoder;
+    private Decoder decoder;
 
-    private MotionWallpaper() {}
+    private MotionWallpaper(boolean releaseOnly) {
+        this.releaseOnly = releaseOnly;
+        worker = Executors.newSingleThreadScheduledExecutor(task ->
+            new Thread(task, releaseOnly ? "DashNOSVideo" : "DashWallpaper"));
+    }
 
     static boolean supportsImageMime(String mime) {
         return "image/jpeg".equals(mime) || "image/heic".equals(mime)
             || "image/heif".equals(mime) || "image/avif".equals(mime);
     }
 
-    static synchronized Bitmap frame(Context context, String source, String mime, long now) {
+    synchronized Bitmap frame(Context context, String source, String mime, long now, long releaseStart) {
         if (selection == null || !selection.source.equals(source)) {
             selection = new Entry(context.getApplicationContext(), source, mime, now);
         }
         Entry requested = selection;
-        if (requested.unavailable) return requested.frame;
-        lastRequestAt = SystemClock.elapsedRealtime();
-        if (!sampling && now >= requested.nextSampleAt) {
+        long timeline = releaseOnly ? releaseStart : requested.startedAt;
+        // Preload the first video frame for a short release without advancing the animation.
+        boolean firstFrame = releaseOnly && requested.firstFrame == null;
+        boolean needsSamples = !requested.unavailable && (timeline >= 0 || firstFrame);
+        if (needsSamples) {
+            lastRequestAt = SystemClock.elapsedRealtime();
+            if (!idleCheckScheduled) {
+                idleCheckScheduled = true;
+                worker.schedule(this::closeWhenIdle, DECODER_IDLE_MS, TimeUnit.MILLISECONDS);
+            }
+        }
+        if (needsSamples && !sampling && now >= requested.nextSampleAt) {
             sampling = true;
             requested.nextSampleAt = now + SAMPLE_INTERVAL_MS;
-            WORKER.execute(() -> sample(requested, now));
+            worker.execute(() -> sample(requested, now, timeline, firstFrame));
         }
-        if (!idleCheckScheduled) {
-            idleCheckScheduled = true;
-            WORKER.schedule(MotionWallpaper::closeWhenIdle, DECODER_IDLE_MS, TimeUnit.MILLISECONDS);
-        }
-        return requested.frame;
+        if (!releaseOnly || (timeline >= 0 && requested.frameTimeline == timeline)) return requested.frame;
+        return requested.firstFrame;
     }
 
-    static synchronized boolean isAnimating(String source) {
+    synchronized boolean isAnimating(String source) {
         return selection != null && selection.source.equals(source) && selection.frame != null && !selection.unavailable;
     }
 
-    private static void sample(Entry entry, long uptime) {
+    private void sample(Entry entry, long uptime, long timeline, boolean firstFrame) {
         Bitmap bitmap = null;
         boolean prepared = false;
         try {
@@ -69,16 +81,20 @@ final class MotionWallpaper {
             }
             if (decoder != null) {
                 prepared = true;
-                bitmap = decoder.frame(Math.max(0, uptime - entry.startedAt));
+                bitmap = decoder.frame(firstFrame ? 0 : Math.max(0, uptime - timeline));
             }
         } catch (IOException | RuntimeException e) {
             closeDecoder();
         } finally {
-            synchronized (MotionWallpaper.class) {
+            synchronized (this) {
                 sampling = false;
                 if (entry == selection) {
                     if (bitmap != null) {
-                        entry.frame = bitmap;
+                        if (firstFrame) entry.firstFrame = bitmap;
+                        else {
+                            entry.frame = bitmap;
+                            entry.frameTimeline = timeline;
+                        }
                         entry.failedFrames = 0;
                     } else if (!prepared || ++entry.failedFrames >= 4) {
                         entry.unavailable = true;
@@ -90,11 +106,11 @@ final class MotionWallpaper {
         }
     }
 
-    private static void closeWhenIdle() {
-        synchronized (MotionWallpaper.class) {
+    private void closeWhenIdle() {
+        synchronized (this) {
             long remaining = DECODER_IDLE_MS - (SystemClock.elapsedRealtime() - lastRequestAt);
             if (remaining > 0) {
-                WORKER.schedule(MotionWallpaper::closeWhenIdle, remaining, TimeUnit.MILLISECONDS);
+                worker.schedule(this::closeWhenIdle, remaining, TimeUnit.MILLISECONDS);
                 return;
             }
             idleCheckScheduled = false;
@@ -102,7 +118,7 @@ final class MotionWallpaper {
         closeDecoder();
     }
 
-    private static void closeDecoder() {
+    private void closeDecoder() {
         if (decoder == null) return;
         release(decoder.retriever);
         decoder = null;
@@ -117,8 +133,8 @@ final class MotionWallpaper {
         final String source;
         final String mime;
         final long startedAt;
-        Bitmap frame;
-        long nextSampleAt;
+        Bitmap frame, firstFrame;
+        long nextSampleAt, frameTimeline = -1;
         int failedFrames;
         boolean unavailable;
 

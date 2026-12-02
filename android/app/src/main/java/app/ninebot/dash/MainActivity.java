@@ -16,6 +16,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
+    private static final int WALLPAPER_REQUEST = 8;
     private SharedPreferences prefs;private LinearLayout root;private Preview preview;private TextView status,chosen,speedSource;private Button start;private Switch demo;
     HomeUpdateBanner updateBanner;
     CarMapAction carMap;
@@ -121,6 +122,7 @@ public final class MainActivity extends Activity {
     private int autoProjectionGeneration;
     private long autoProjectionRetryAt;
     private int wallTheme;
+    private boolean wallNOS;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final Runnable tick=new Runnable(){public void run(){if(!visible)return;
         String label=RideService.status;if(!label.contentEquals(status.getText()))status.setText(label);
@@ -143,14 +145,17 @@ public final class MainActivity extends Activity {
         preview.requestFrame();
         String theme = Dashboard.IDS[prefs.getInt("theme", 3)];
         boolean animatedPreview=demo.isChecked()||RideService.active || "warpTunnel".equals(theme)
-            || MotionWallpaper.isAnimating(prefs.getString("wall." + theme, ""));
+            || MotionWallpaper.ORDINARY.isAnimating(prefs.getString(WallpaperMedia.preferenceKey(theme, false), ""));
         ui.postDelayed(this,animatedPreview?66:125);
     }};
     int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
     TextView label(String value,int size){TextView v=new TextView(this);v.setText(value);v.setTextSize(size);v.setTextColor(0xffe5eff8);v.setPadding(0,dp(12),0,dp(5));root.addView(v);return v;}
     Button button(String title,View.OnClickListener action){Button b=new Button(this);b.setText(title);b.setAllCaps(false);b.setOnClickListener(action);root.addView(b);return b;}
     Switch option(String title,String key,boolean value){Switch s=new Switch(this);s.setText(title);s.setChecked(prefs.getBoolean(key,value));s.setPadding(0,dp(9),0,dp(9));root.addView(s);s.setOnCheckedChangeListener((btn,on)->prefs.edit().putBoolean(key,on).apply());return s;}
-    public void onCreate(Bundle state){super.onCreate(state);prefs=getSharedPreferences("dash",0);if(state!=null)wallTheme=state.getInt("wallTheme",0);
+    public void onCreate(Bundle state){super.onCreate(state);prefs=getSharedPreferences("dash",0);if(state!=null){
+        wallTheme=state.getInt("wallTheme",0);
+        wallNOS=state.getBoolean("wallNOS",false);
+    }
         ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(0xff0b111b);root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(16),dp(10),dp(16),dp(32));scroll.addView(root);
         FrameLayout stack = new FrameLayout(this);
         FrameLayout webHost = new FrameLayout(this);
@@ -244,19 +249,30 @@ public final class MainActivity extends Activity {
         for(int i=0;i<limits.length;i++){limits[i]=Dashboard.LIMITS[i]+" km/h";if(prefs.getInt("scale",80)==Dashboard.LIMITS[i])current=i;}
         Spinner scale=new Spinner(this);scale.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,limits));root.addView(scale);scale.setSelection(current);scale.setOnItemSelectedListener(listener(i->prefs.edit().putInt("scale",Dashboard.LIMITS[i]).apply()));
         addLivePowerSettings();
-        button("为当前主题选择照片或视频", v -> {
-            wallTheme = prefs.getInt("theme", 3);
-            Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
-                .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"})
-                .addCategory(Intent.CATEGORY_OPENABLE)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-            startActivityForResult(picker, 8);
-        });
-        button("恢复当前主题默认壁纸",v->prefs.edit().remove("wall."+Dashboard.IDS[prefs.getInt("theme",3)]).apply());
+        button("为当前主题选择照片或视频", v -> chooseWallpaper(false));
+        button("恢复当前主题默认壁纸", v -> clearWallpaper(false));
+        button("选择当前主题的氮气释放壁纸", v -> chooseWallpaper(true));
+        button("清除当前主题的氮气释放壁纸", v -> clearWallpaper(true));
         option("精准续航通道（按车型支持）","precise",false).setOnCheckedChangeListener((b,on)->{prefs.edit().putBoolean("precise",on).apply();synchronized(RideService.ride){RideService.ride.rangeAt=-1;}});
         option("仪表重新上电后重投","reconnect",true);
         label("应用更新",18);
         button("检查更新",v->ReleaseUpdates.check(this,(Button)v));
+    }
+
+    private void chooseWallpaper(boolean nos) {
+        wallTheme = prefs.getInt("theme", 3);
+        wallNOS = nos;
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
+            .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"})
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(picker, WALLPAPER_REQUEST);
+    }
+
+    private void clearWallpaper(boolean nos) {
+        String theme = Dashboard.IDS[prefs.getInt("theme", 3)];
+        prefs.edit().remove(WallpaperMedia.preferenceKey(theme, nos)).apply();
+        preview.requestFrame();
     }
 
     private void refreshBatterySettings() {
@@ -616,10 +632,26 @@ public final class MainActivity extends Activity {
         }
         if (action != null && grants.length > 0) action.run();
     }
-    protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(req!=8||result!=RESULT_OK||data==null||data.getData()==null)return;
-        Uri uri=data.getData();try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);prefs.edit().putString("wall."+Dashboard.IDS[wallTheme],uri.toString()).apply();}
-        catch(SecurityException e){toast("无法保存此图片的读取权限");}}
-    protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("wallTheme",wallTheme);carMap.save(out);}
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != WALLPAPER_REQUEST || result != RESULT_OK || data == null || data.getData() == null) return;
+        if (wallTheme < 0 || wallTheme >= Dashboard.IDS.length) return;
+        Uri uri = data.getData();
+        try {
+            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            prefs.edit().putString(WallpaperMedia.preferenceKey(Dashboard.IDS[wallTheme], wallNOS), uri.toString()).apply();
+            preview.requestFrame();
+        } catch (SecurityException e) {
+            toast("无法保存此壁纸的读取权限");
+        }
+    }
+
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putInt("wallTheme", wallTheme);
+        out.putBoolean("wallNOS", wallNOS);
+        carMap.save(out);
+    }
     void toast(String text){Toast.makeText(this,text,Toast.LENGTH_LONG).show();}
     protected void onResume(){super.onResume();visible=true;nextBatteryRefresh=0;RideNavigation nav=RideNavigation.get(this);cruisePage.active=nav.enabled();updateBanner.check();wantsNavigationGPS|=nav.destination!=null || prefs.getInt("theme",3)==RideNavigation.THEME;startNavigationGPS();ui.post(tick);ui.post(autoProjectionProbe);}
     protected void onPause(){super.onPause();visible=false;closePreviewBatteries();cruisePage.active=false;RideNavigation.get(this).compass.disable(this);RideService.SpeedMotion.get(this).disable(this);getSystemService(LocationManager.class).removeUpdates(navigationGPS);ui.removeCallbacks(tick);ui.removeCallbacks(autoProjectionProbe);autoProjectionGeneration++;}
@@ -650,14 +682,13 @@ public final class MainActivity extends Activity {
             if(busy || !isShown() || !getLocalVisibleRect(visibleArea))return;
             long now=SystemClock.elapsedRealtime();
             int limit=prefs.getInt("scale",80);String id=Dashboard.IDS[prefs.getInt("theme",3)];
-            String wallpaper=prefs.getString("wall."+id,"");
             Ride ride=demo.isChecked()?Ride.demo(now,limit,demoAcceleration,Math.max(0,now-demoStartedAt))
                 :RideService.ride.previewSnapshot(now,limit,!RideService.active&&!RideService.pairing);
             Bitmap next=spare;spare=null;busy=true;
             worker.execute(()->{
                 Bitmap frame=next!=null?next:Bitmap.createBitmap(848,480,Bitmap.Config.ARGB_8888);
                 String problem=null;
-                try{dash.draw(new Canvas(frame),ride,id,wallpaper,now);}
+                try{dash.draw(new Canvas(frame),ride,id,now);}
                 catch(Exception e){problem=e.getMessage()==null?"资源加载失败":e.getMessage();}
                 String result=problem;
                 ui.post(()->{
@@ -665,7 +696,10 @@ public final class MainActivity extends Activity {
                     if(isDestroyed())return;
                     if(result==null){
                         boolean example=ride.showsTireExample();
-                        if(example&&(RideService.active||RideService.pairing||demo.isChecked())){spare=frame;return;}
+                        if(ride.demo!=demo.isChecked() || (example&&(RideService.active||RideService.pairing))){
+                            spare=frame;
+                            return;
+                        }
                         spare=front;front=frame;
                     }else spare=frame;
                     error=result;invalidate();

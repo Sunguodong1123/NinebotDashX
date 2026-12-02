@@ -327,7 +327,7 @@ final class DemoRideSimulator {
         let releaseDuration = 2.8
         if (0..<releaseDuration).contains(secondsFromRelease) {
             s.stockVehicle.nosPercent = 100 - Int((58 * secondsFromRelease / releaseDuration).rounded())
-            s.stockVehicle.nosReleaseStartedAt = now - secondsFromRelease
+            s.stockVehicle.nosReleaseStartedAt = startedAt + (t / 56).rounded(.down) * 56 + 2
         } else {
             s.stockVehicle.nosPercent = secondsFromRelease < 0
                 ? 100 : min(100, 42 + Int((secondsFromRelease - releaseDuration) * 1.2))

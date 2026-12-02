@@ -3,6 +3,16 @@ import ImageIO
 import UIKit
 import UniformTypeIdentifiers
 
+enum ThemeWallpaperSlot: Hashable {
+    case normal, nos
+}
+
+struct ThemeWallpaperTarget: Identifiable, Hashable {
+    let theme: DashboardTheme
+    let slot: ThemeWallpaperSlot
+    var id: Self { self }
+}
+
 enum WallpaperError: LocalizedError {
     case unreadable
     var errorDescription: String? { "无法解码所选壁纸，请选择有效的图片或视频。" }
@@ -82,76 +92,97 @@ enum WallpaperRaster {
     }
 }
 
-/// Main-actor owned in the dashboard. Posters are cached; only the displayed theme owns a decoder.
+/// Main-actor owned in the dashboard. Keep the normal player's timeline while NOS temporarily replaces it.
 final class ThemeWallpaperStore {
     private struct Entry {
         let poster: UIImage
         let motion: URL?
     }
+    private struct Playback {
+        let theme: DashboardTheme
+        let onset: TimeInterval?
+        let player: MotionWallpaperPlayer
+    }
     private let directory: URL
-    private var entries: [DashboardTheme: Entry] = [:]
-    private var loaded: Set<DashboardTheme> = []
-    private var player: MotionWallpaperPlayer?
-    private var activeTheme: DashboardTheme?
+    private var entries: [ThemeWallpaperTarget: Entry] = [:]
+    private var loaded: Set<ThemeWallpaperTarget> = []
+    private var playback: [ThemeWallpaperSlot: Playback] = [:]
 
     init(directory: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("ThemeWallpapers", isDirectory: true)) { self.directory = directory }
 
-    private func package(_ theme: DashboardTheme) -> URL {
-        directory.appendingPathComponent(theme.rawValue + ".wall", isDirectory: true)
+    private func folder(for slot: ThemeWallpaperSlot) -> URL {
+        slot == .nos ? directory.appendingPathComponent("NOS", isDirectory: true) : directory
     }
-    private func legacy(_ theme: DashboardTheme) -> URL {
-        directory.appendingPathComponent(theme.rawValue + ".jpg")
+    private func package(_ target: ThemeWallpaperTarget) -> URL {
+        folder(for: target.slot).appendingPathComponent(target.theme.rawValue + ".wall", isDirectory: true)
     }
-    private func entry(for theme: DashboardTheme) -> Entry? {
-        if loaded.insert(theme).inserted {
-            let folder = package(theme)
+    private func legacy(_ target: ThemeWallpaperTarget) -> URL {
+        folder(for: target.slot).appendingPathComponent(target.theme.rawValue + ".jpg")
+    }
+    private func entry(for target: ThemeWallpaperTarget) -> Entry? {
+        if loaded.insert(target).inserted {
+            let folder = package(target)
             let packaged = FileManager.default.fileExists(atPath: folder.path)
-            let url = packaged ? folder.appendingPathComponent("poster.jpg") : legacy(theme)
+            let url = packaged ? folder.appendingPathComponent("poster.jpg") : legacy(target)
             if let image = UIImage(contentsOfFile: url.path) {
                 let motion = ["animated.gif", "video.mov"].map { folder.appendingPathComponent($0) }
                     .first { FileManager.default.fileExists(atPath: $0.path) }
-                entries[theme] = Entry(poster: image.preparingForDisplay() ?? image, motion: motion)
+                entries[target] = Entry(poster: image.preparingForDisplay() ?? image, motion: motion)
             }
         }
-        return entries[theme]
+        return entries[target]
     }
-    func image(for theme: DashboardTheme) -> UIImage? { entry(for: theme)?.poster }
-    func isAnimated(_ theme: DashboardTheme) -> Bool { entry(for: theme)?.motion != nil }
+    func image(for target: ThemeWallpaperTarget) -> UIImage? { entry(for: target)?.poster }
+    func isAnimated(_ target: ThemeWallpaperTarget) -> Bool { entry(for: target)?.motion != nil }
 
-    func frame(for theme: DashboardTheme, at uptime: TimeInterval) -> UIImage? {
-        if activeTheme != theme {
-            player = nil
-            activeTheme = theme
+    func frame(for theme: DashboardTheme, at uptime: TimeInterval,
+               nosReleaseStartedAt: TimeInterval? = nil) -> UIImage? {
+        if let onset = nosReleaseStartedAt, onset <= uptime,
+           let image = frame(for: ThemeWallpaperTarget(theme: theme, slot: .nos), at: uptime, onset: onset) {
+            return image
         }
-        guard let entry = entry(for: theme) else { return nil }
-        guard let url = entry.motion else { return entry.poster }
-        if player == nil { player = MotionWallpaperPlayer(url: url, poster: entry.poster, started: uptime) }
-        return player?.image(at: uptime) ?? entry.poster
+        playback[.nos] = nil
+        return frame(for: ThemeWallpaperTarget(theme: theme, slot: .normal), at: uptime, onset: nil)
     }
 
-    func save(_ item: WallpaperImport, for theme: DashboardTheme) throws {
+    private func frame(for target: ThemeWallpaperTarget, at uptime: TimeInterval,
+                       onset: TimeInterval?) -> UIImage? {
+        let entry = entry(for: target)
+        guard let entry, let url = entry.motion else {
+            playback[target.slot] = nil
+            return entry?.poster
+        }
+        if let active = playback[target.slot], active.theme == target.theme, active.onset == onset {
+            return active.player.image(at: uptime)
+        }
+        let player = MotionWallpaperPlayer(url: url, poster: entry.poster, started: onset ?? uptime)
+        playback[target.slot] = Playback(theme: target.theme, onset: onset, player: player)
+        return player.image(at: uptime)
+    }
+
+    func save(_ item: WallpaperImport, for target: ThemeWallpaperTarget) throws {
         let fs = FileManager.default
-        let target = package(theme)
-        try fs.createDirectory(at: directory, withIntermediateDirectories: true)
-        if fs.fileExists(atPath: target.path) {
-            _ = try fs.replaceItemAt(target, withItemAt: item.directory)
+        let destination = package(target)
+        try fs.createDirectory(at: folder(for: target.slot), withIntermediateDirectories: true)
+        if fs.fileExists(atPath: destination.path) {
+            _ = try fs.replaceItemAt(destination, withItemAt: item.directory)
         } else {
-            try fs.moveItem(at: item.directory, to: target)
+            try fs.moveItem(at: item.directory, to: destination)
         }
-        invalidate(theme)
-        try? fs.removeItem(at: legacy(theme))
+        invalidate(target)
+        try? fs.removeItem(at: legacy(target))
     }
-    func reset(_ theme: DashboardTheme) throws {
-        for url in [legacy(theme), package(theme)] {
+    func reset(_ target: ThemeWallpaperTarget) throws {
+        for url in [legacy(target), package(target)] {
             do { try FileManager.default.removeItem(at: url) } catch CocoaError.fileNoSuchFile { }
         }
-        invalidate(theme)
+        invalidate(target)
     }
-    private func invalidate(_ theme: DashboardTheme) {
-        entries.removeValue(forKey: theme)
-        loaded.remove(theme)
-        if activeTheme == theme { player = nil; activeTheme = nil }
+    private func invalidate(_ target: ThemeWallpaperTarget) {
+        entries.removeValue(forKey: target)
+        loaded.remove(target)
+        if playback[target.slot]?.theme == target.theme { playback[target.slot] = nil }
     }
 }
 

@@ -5,37 +5,34 @@ import SwiftUI
 
 struct WallpaperControl: View {
     @EnvironmentObject var controller: DashboardController
-    @ViewState private var pickerTheme: DashboardTheme?
+    @ViewState private var pickerTarget: ThemeWallpaperTarget?
 
     var body: some View {
-        let theme = controller.theme
-        let pending = controller.pendingWallpapers[theme] != nil
+        let normal = ThemeWallpaperTarget(theme: controller.theme, slot: .normal)
+        let nos = ThemeWallpaperTarget(theme: controller.theme, slot: .nos)
+        let normalPending = controller.pendingWallpapers[normal] != nil
+        let nosPending = controller.pendingWallpapers[nos] != nil
         HStack(spacing: 7) {
-            if pending {
+            if normalPending || nosPending {
                 ProgressView().accessibilityLabel("正在导入壁纸")
             }
-            if controller.hasWallpaper(for: theme) || pending {
-                Menu {
-                    Button("更换壁纸") { pickerTheme = theme }
-                    Button("恢复默认") { controller.resetWallpaper(for: theme) }
-                } label: {
-                    Label("更换壁纸", systemImage: "ellipsis.circle")
-                        .labelStyle(.titleAndIcon)
-                        .frame(minHeight: 44)
+            Menu {
+                Button("普通壁纸") { pickerTarget = normal }
+                Button("氮气壁纸") { pickerTarget = nos }
+                if controller.hasWallpaper(for: normal) || normalPending {
+                    Button("恢复默认壁纸") { controller.resetWallpaper(for: normal) }
                 }
-                .accessibilityValue(controller.hasMotionWallpaper(for: theme) ? "已设置动态壁纸" : "已设置自选壁纸")
-            } else {
-                Button {
-                    pickerTheme = theme
-                } label: {
-                    Text("更换壁纸").frame(minHeight: 44)
+                if controller.hasWallpaper(for: nos) || nosPending {
+                    Button("移除氮气壁纸") { controller.resetWallpaper(for: nos) }
                 }
+            } label: {
+                Text("更换壁纸").frame(minHeight: 44)
             }
         }
         .font(.subheadline)
-        .sheet(item: $pickerTheme) { target in
+        .sheet(item: $pickerTarget) { target in
             WallpaperPhotoPicker { provider in
-                pickerTheme = nil
+                pickerTarget = nil
                 if let provider { controller.importWallpaper(provider, for: target) }
             }
             .ignoresSafeArea()

@@ -121,17 +121,18 @@ public final class Regression {
         ride.authenticated = true;
         ride.reading(0xbd, 800, 1000);
         check(ride.readNos(hex("6401"), 1000) && ride.nosPercent(1000) == 100
-              && !ride.nosReleasing(1000), "first NOS value is not a release");
+              && ride.nosReleaseStart(1000) == -1, "first NOS value cannot select the release wallpaper");
         check(ride.readNos(hex("5001"), 1500) && ride.nosReleasing(1500)
               && ride.nosGlowIntensity(1500) == 0, "recent charge drop with fresh drive power starts release");
         Ride snapshot = ride.snapshot(1670, 80);
         check(snapshot.nosPercent(1670) == 80 && snapshot.nosReleasing(1670)
-              && snapshot.nosGlowIntensity(1670) > .99, "snapshot carries the release onset and glow");
+              && snapshot.nosReleaseStart(1670) == 1500
+              && snapshot.nosGlowIntensity(1670) > .99, "snapshot carries the release onset for wallpaper and glow");
         check(ride.readNos(hex("5001"), 1800) && ride.nosReleasing(1800), "unchanged charge preserves active release");
         ride.reading(0xbd, 900, 2050);
-        check(ride.readNos(hex("4001"), 2100) && ride.nosGlowIntensity(2720) > .99,
-              "another drop extends release without restarting the pulse");
-        check(!ride.nosReleasing(3300) && ride.nosGlowIntensity(3300) == 0
+        check(ride.readNos(hex("4001"), 2100) && ride.nosReleaseStart(2720) == 1500
+              && ride.nosGlowIntensity(2720) > .99, "another drop extends release without restarting its animation");
+        check(ride.nosReleaseStart(3300) == -1 && ride.nosGlowIntensity(3300) == 0
               && ride.nosPercent(4599) == 64 && ride.nosPercent(4600) == null, "power and NOS expire independently");
         ride.reading(0xbd, 300, 3650);
         check(ride.readNos(hex("3001"), 3700) && !ride.nosReleasing(3700), "drop over a long gap");
@@ -196,10 +197,11 @@ public final class Regression {
         Ride.AccelerationDisplayFilter display = new Ride.AccelerationDisplayFilter();
         check(Ride.demo(80000, 80, display, 0).nosPercent(80000) == 100, "demo starts full");
         Ride releasing = Ride.demo(83000, 80, display, 3000);
-        check(releasing.nosPercent(83000) == 79 && releasing.nosReleasing(83000) && releasing.power > 0,
+        check(releasing.nosPercent(83000) == 79 && releasing.nosReleaseStart(83000) == 82000 && releasing.power > 0,
               "demo release consumes charge under drive power");
         Ride refill = Ride.demo(84800, 80, display, 4800);
-        check(refill.nosPercent(84800) == 42 && !refill.nosReleasing(84800), "demo ends release before refill");
+        check(refill.nosPercent(84800) == 42 && refill.nosReleaseStart(84800) == -1,
+              "demo restores ordinary wallpaper before refill");
     }
     public static void main(String[] args)throws Exception{
         verifyHardBrakePriority();

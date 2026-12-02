@@ -500,6 +500,9 @@ final class Ride {
         return nosPercent(now) != null && nosReleaseStartedAt >= 0 && now >= nosReleaseStartedAt
             && now < nosReleaseUntil && (demo || hasPositiveNosPower(now));
     }
+    synchronized long nosReleaseStart(long now) {
+        return nosReleasing(now) ? nosReleaseStartedAt : -1;
+    }
     synchronized double nosGlowIntensity(long now) {
         if (!nosReleasing(now)) return 0;
         double phase = ((now - nosReleaseStartedAt) % 1020) / 1000.0;

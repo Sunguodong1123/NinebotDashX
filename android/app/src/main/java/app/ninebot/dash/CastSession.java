@@ -201,7 +201,7 @@ final class CastSession extends Thread {
                         String id=Dashboard.IDS[theme];
                         int generation=videoGeneration;
                         Ride frame=ride.snapshot(now,limit);
-                        dashboard.draw(encoder.canvas,frame,id,prefs.getString("wall."+id,""),now);
+                        dashboard.draw(encoder.canvas,frame,id,now);
                         encoder.frame(now,protocol,video);failures=0;
                         long renderedAt=SystemClock.elapsedRealtime();
                         if(online&&frame.authenticated&&videoEnabled&&generation==videoGeneration&&renderedAt>=nextSample){
