@@ -7,7 +7,7 @@
 | iOS | `theme-store-src/ios/` | `ios/NinebotDashX/NinebotThemes/store/v1/`、`store/v2/` 和 `store/v3/` |
 | Android | `theme-store-src/android/` | `android/app/src/main/assets/theme-store/v1/` 和 `theme-store/v2/` |
 
-两个系统分别读取 GitHub `main` 分支下自己的 `index.json`，并从同目录的 `objects/` 下载带 SHA-256 的主题包。只更新一个平台时，在相应的源码目录操作，再运行 `python3 tools/theme_store.py --platform ios` 或 `python3 tools/theme_store.py --platform android`。将源码和该平台生成的文件一同提交。工作流会校验生成结果。手动运行「Validate theme stores」也可从当前分支生成并下载两个平台的目录。
+两个系统分别读取 GitHub `main` 分支下自己的 `index.json`，并从同目录的 `objects/` 下载带 SHA-256 的主题包。只更新一个平台时，在相应的源码目录操作。本地可运行 `python3 tools/theme_store.py --platform ios` 或 `python3 tools/theme_store.py --platform android` 生成预览目录。将源码提交到 `main` 后，「Sync Dash theme stores」会生成、校验并发布目录。手动运行「Validate theme stores」可从当前分支生成并下载两个平台的候选目录。
 
 ## 主题包 v1
 
