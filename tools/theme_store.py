@@ -32,6 +32,13 @@ VALUE_KEYS = {
     "speed", "speedUnit", "power", "duration", "distance", "battery", "maxSpeed",
     "averageSpeed", "range", "voltage", "heading",
 }
+VECTOR_VALUE_KEYS = {"duration", "peak", "peakKm", "distance", "voltage", "loadLabel"}
+VECTOR_V3_VALUE_KEYS = {
+    "powerSign", "powerNumber", "powerUnit", "powerCaption", "batteryPercent", "range",
+    "frontPressure", "frontTemperature", "rearPressure", "rearTemperature",
+}
+VECTOR_PAINT_OPS = {"paintLinear", "paintRadial", "paintStroke"}
+VECTOR_BACKGROUND_OPS = {"rect", "path", "stroke", "circle", "line", "text"}
 NUMERIC_OPTIONS = {
     "size": (8, 160),
     "opacity": (0, 1),
@@ -164,8 +171,8 @@ def validate_bundle(data: object, field: str) -> dict:
     if not isinstance(data, dict):
         fail(field, "expected a theme object")
     schema = data.get("schema")
-    if type(schema) is not int or schema not in (1, 2):
-        fail(field + ".schema", "expected JSON integer 1 or 2")
+    if type(schema) is not int or schema not in (1, 2, 3):
+        fail(field + ".schema", "expected JSON integer 1, 2 or 3")
     identifier = data.get("id")
     if not isinstance(identifier, str) or not ID_PATTERN.fullmatch(identifier):
         fail(field + ".id", "expected 1…48 lowercase ASCII letters, digits or hyphens, beginning with a letter")
@@ -175,12 +182,16 @@ def validate_bundle(data: object, field: str) -> dict:
         "title": text(data.get("title"), field + ".title", 1, 40),
         "subtitle": text(data.get("subtitle"), field + ".subtitle", 0, 100),
     }
-    if schema == 2:
-        if set(data) != {*bundle, "attribution", "paths", "background", "layers", "navigation"}:
-            fail(field, "expected version 2 vector scene fields")
+    if schema >= 2:
+        required = {*bundle, "attribution", "paths", "background", "layers", "navigation"}
+        optional = {"navigationFrame"} if schema == 3 else set()
+        if not required <= set(data) <= (required | optional):
+            fail(field, f"expected version {schema} vector scene fields")
         bundle["attribution"] = validate_attribution(data["attribution"], field + ".attribution")
         validate_vector_scene(data, field)
         bundle.update({key: data[key] for key in ("paths", "background", "layers", "navigation")})
+        if "navigationFrame" in data:
+            bundle["navigationFrame"] = data["navigationFrame"]
         return bundle
     layers = data.get("layers")
     if not isinstance(layers, list) or not 1 <= len(layers) <= 64:
@@ -223,13 +234,24 @@ def validate_vector_scene(data: dict, field: str) -> None:
         fail(field, "maximum of 180 drawing commands")
     if type(data["navigation"]) is not bool:
         fail(field + ".navigation", "expected a boolean")
+    if "navigationFrame" in data:
+        nav_field = field + ".navigationFrame"
+        frame = data["navigationFrame"]
+        if not data["navigation"] or not isinstance(frame, list) or len(frame) != 4:
+            fail(nav_field, "expected [x, y, width, height] with navigation enabled")
+        x = number(frame[0], nav_field, 0, 848)
+        y = number(frame[1], nav_field, 48, 480)
+        width = number(frame[2], nav_field, 0, 848)
+        height = number(frame[3], nav_field, 0, 480)
+        if width == 0 or height == 0 or x + width > 848 or y + height > 480:
+            fail(nav_field, "expected a positive area below the status row and inside 848×480")
     path_cost = 0
     for group, commands in (("background", background), ("layers", layers)):
         for index, command in enumerate(commands):
             validate_vector_command(command, f"{field}.{group}[{index}]", len(paths),
-                                    background=group == "background")
+                                    background=group == "background", schema=data["schema"])
             opcode = command[0]
-            if opcode in {"path", "stroke"}:
+            if opcode in {"path", "stroke"} | VECTOR_PAINT_OPS:
                 path_cost += len(paths[command[1]])
             elif opcode == "portrait":
                 path_cost += sum(len(paths[ink[0]]) for ink in command[2])
@@ -241,18 +263,25 @@ def validate_vector_scene(data: dict, field: str) -> None:
         fail(field + ".layers", "expected a speed command")
 
 
-def validate_vector_command(command: object, field: str, path_count: int, *, background: bool) -> None:
+def validate_vector_command(command: object, field: str, path_count: int, *, background: bool, schema: int = 2) -> None:
     counts = {
         "rect": (3,), "path": (3, 4), "stroke": (4,), "circle": (5,), "line": (7, 8),
         "text": (8,), "value": (11,), "speed": (9,), "power": (6,), "portrait": (3,),
         "tires": (3,), "nosTrack": (7,), "nosArc": (8,),
     }
+    background_ops = VECTOR_BACKGROUND_OPS
+    value_keys = VECTOR_VALUE_KEYS
+    if schema == 3:
+        counts.update(value=(11, 12), paintLinear=(7,), paintRadial=(7,), paintStroke=(4,),
+                      nosBar=(7,), batteryBar=(4,))
+        background_ops = background_ops | VECTOR_PAINT_OPS
+        value_keys = value_keys | VECTOR_V3_VALUE_KEYS
     if not isinstance(command, list) or not command or not isinstance(command[0], str):
         fail(field, "expected a drawing command array")
     op, *args = command
     if len(command) not in counts.get(op, ()):
         fail(field, "invalid drawing opcode or argument count")
-    if background and op not in {"rect", "path", "stroke", "circle", "line", "text"}:
+    if background and op not in background_ops:
         fail(field, "live widgets belong in layers")
 
     def limit(value, minimum, maximum):
@@ -273,6 +302,27 @@ def validate_vector_command(command: object, field: str, path_count: int, *, bac
         for channel in value[:3]:
             limit(channel, 0, 255)
         limit(value[3], 0, 1)
+
+    def palette(value):
+        if not isinstance(value, list) or len(value) != 3:
+            fail(field, "expected normal, regenerative and NOS colors")
+        for state_color in value:
+            ink(state_color)
+
+    def gradient_stops(value):
+        if not isinstance(value, list) or not 2 <= len(value) <= 8:
+            fail(field, "expected 2…8 gradient stops")
+        previous = -1
+        for index, stop in enumerate(value):
+            if not isinstance(stop, list) or len(stop) != 2:
+                fail(field, "expected a gradient location and palette")
+            location = limit(stop[0], 0, 1)
+            if location <= previous or (index == 0 and location != 0):
+                fail(field, "gradient stops must increase strictly from 0 to 1")
+            palette(stop[1])
+            previous = location
+        if previous != 1:
+            fail(field, "gradient stops must increase strictly from 0 to 1")
 
     def box(value):
         if not isinstance(value, list) or len(value) != 4:
@@ -318,10 +368,12 @@ def validate_vector_command(command: object, field: str, path_count: int, *, bac
             if label and not label.isprintable():
                 fail(field, "expected printable text")
         else:
-            choice(args[0], field, {"duration", "peak", "peakKm", "distance", "voltage", "loadLabel"})
+            choice(args[0], field, value_keys)
             limit(args[7], 0, 4096)
             limit(args[8], 0.001, 4)
             limit(args[9], 0, 4)
+            if len(args) == 11:
+                limit(args[10], -480, 480)
         coords(args[1:3])
         positive(args[3], 256)
         ink(args[4])
@@ -360,6 +412,31 @@ def validate_vector_command(command: object, field: str, path_count: int, *, bac
         positive(args[2], 4096)
         for angle in args[3:5]:
             limit(angle, -720, 720)
+    elif op == "nosBar":
+        box(args[0])
+        coords(args[1:3])
+        positive(args[3], 256)
+        ink(args[4])
+        ink(args[5])
+    elif op == "batteryBar":
+        box(args[0])
+        ink(args[1])
+        ink(args[2])
+    elif op == "paintStroke":
+        path_index(args[0])
+        positive(args[1], 256)
+        palette(args[2])
+    elif op in {"paintLinear", "paintRadial"}:
+        path_index(args[0])
+        coords(args[1:3])
+        if op == "paintLinear":
+            coords(args[3:5])
+            if args[1:3] == args[3:5]:
+                fail(field, "linear gradient endpoints must differ")
+        else:
+            for radius in args[3:5]:
+                positive(radius, 4096)
+        gradient_stops(args[5])
 
 
 def encode(data: object, field: str, *, maximum: int = MAX_BYTES) -> bytes:
@@ -369,7 +446,7 @@ def encode(data: object, field: str, *, maximum: int = MAX_BYTES) -> bytes:
     return result
 
 
-def read_sources(directory: Path, platform: str, *, vector=False) -> tuple[list[dict], dict[str, bytes]]:
+def read_sources(directory: Path, platform: str, *, schema: int = 1) -> tuple[list[dict], dict[str, bytes]]:
     if directory.is_symlink() or not directory.is_dir():
         fail(str(directory), "expected a theme source directory")
     paths = sorted(directory.glob("*.json"))
@@ -380,10 +457,10 @@ def read_sources(directory: Path, platform: str, *, vector=False) -> tuple[list[
     ids = set()
     for path in paths:
         field = str(path)
-        maximum = MAX_VECTOR_BYTES if vector else MAX_BYTES
+        maximum = MAX_VECTOR_BYTES if schema > 1 else MAX_BYTES
         data = read_json(path, maximum=maximum)
         bundle = validate_bundle(data, field)
-        if bundle["schema"] != (2 if vector else 1):
+        if bundle["schema"] != schema:
             fail(field, "theme schema does not match its source directory")
         identifier = bundle["id"]
         if path.stem != identifier:
@@ -399,12 +476,12 @@ def read_sources(directory: Path, platform: str, *, vector=False) -> tuple[list[
             "platforms": [platform],
             "sha256": digest,
         })
-        if vector:
-            entries[-1]["schema"] = 2
+        if schema > 1:
+            entries[-1]["schema"] = schema
     return entries, bundles
 
 
-def validate_history(directory: Path, current_names: set[str], *, vector=False) -> None:
+def validate_history(directory: Path, current_names: set[str], *, schema: int = 1) -> None:
     if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
         fail(str(directory), "expected a theme object directory")
     for path in sorted(directory.glob("*.json")):
@@ -414,9 +491,9 @@ def validate_history(directory: Path, current_names: set[str], *, vector=False) 
             continue
         # Clients with a cached older index can still request its immutable objects.
         previous = validate_bundle(read_json(path, digest=path.stem,
-                                           maximum=MAX_VECTOR_BYTES if vector else MAX_BYTES), str(path))
-        if not vector and previous["schema"] != 1:
-            fail(str(path), "expected a version 1 object")
+                                           maximum=MAX_VECTOR_BYTES if schema > 1 else MAX_BYTES), str(path))
+        if previous["schema"] > schema:
+            fail(str(path), "historical object requires a newer catalog version")
 
 
 def same_bytes(path: Path, expected: bytes) -> bool:
@@ -443,16 +520,26 @@ def generate(stores: list[tuple[str, Path, Path]], *, check: bool = False) -> in
     for platform, sources, directory in stores:
         entries, bundles = read_sources(sources, platform)
         editions = [(directory, 1, entries, bundles)]
-        vector_sources = sources / "vector"
-        if vector_sources.exists() or vector_sources.is_symlink():
-            vector_entries, vector_bundles = read_sources(vector_sources, platform, vector=True)
-            combined = entries + vector_entries
-            if len(combined) > MAX_THEMES or len({entry["id"] for entry in combined}) != len(combined):
+        for version, folder in ((2, "vector"), (3, "vector-v3")):
+            vector_sources = sources / folder
+            if not (vector_sources.exists() or vector_sources.is_symlink()):
+                continue
+            if version == 3 and platform != "ios":
+                fail(str(vector_sources), "version 3 themes require the iOS catalog")
+            vector_entries, vector_bundles = read_sources(vector_sources, platform, schema=version)
+            if version == 3:
+                entries_by_id = {entry["id"]: entry for entry in entries}
+                entries_by_id.update((entry["id"], entry) for entry in vector_entries)
+                entries = list(entries_by_id.values())
+            else:
+                entries = entries + vector_entries
+            bundles = {**bundles, **vector_bundles}
+            if len(entries) > MAX_THEMES or len({entry["id"] for entry in entries}) != len(entries):
                 fail(str(sources), "combined catalog exceeds the theme limit or has duplicate IDs")
-            editions.append((directory.with_name("v2"), 2, combined, {**bundles, **vector_bundles}))
+            editions.append((directory.with_name(f"v{version}"), version, entries, bundles))
         for store, schema, catalog, objects_to_write in editions:
             objects = store / "objects"
-            validate_history(objects, set(objects_to_write), vector=schema == 2)
+            validate_history(objects, set(objects_to_write), schema=schema)
             index = store / "index.json"
             # Write the catalog after the objects it names have been installed.
             outputs = [(objects / name, data) for name, data in objects_to_write.items()]

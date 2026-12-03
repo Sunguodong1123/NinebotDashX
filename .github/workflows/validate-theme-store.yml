@@ -35,7 +35,7 @@ jobs:
       - name: Regenerate platform catalogs for download
         if: github.event_name == 'workflow_dispatch'
         run: python3 tools/theme_store.py
-      - name: Verify both published catalogs
+      - name: Verify published catalogs
         run: python3 tools/theme_store.py --check
       - name: Upload iOS catalog
         if: github.event_name == 'workflow_dispatch'
@@ -44,8 +44,8 @@ jobs:
           name: dashx-theme-store-ios
           if-no-files-found: error
           path: |
-            ios/NinebotDashX/NinebotThemes/store/v1/index.json
-            ios/NinebotDashX/NinebotThemes/store/v1/objects/*.json
+            ios/NinebotDashX/NinebotThemes/store/v*/index.json
+            ios/NinebotDashX/NinebotThemes/store/v*/objects/*.json
       - name: Upload Android catalog
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
@@ -53,5 +53,5 @@ jobs:
           name: dashx-theme-store-android
           if-no-files-found: error
           path: |
-            android/app/src/main/assets/theme-store/v1/index.json
-            android/app/src/main/assets/theme-store/v1/objects/*.json
+            android/app/src/main/assets/theme-store/v*/index.json
+            android/app/src/main/assets/theme-store/v*/objects/*.json

@@ -4,7 +4,7 @@
 
 | 系统 | 编辑主题数据 | App 读取的发布目录 |
 | --- | --- | --- |
-| iOS | `theme-store-src/ios/` | `ios/NinebotDashX/NinebotThemes/store/v1/` 和 `store/v2/` |
+| iOS | `theme-store-src/ios/` | `ios/NinebotDashX/NinebotThemes/store/v1/`、`store/v2/` 和 `store/v3/` |
 | Android | `theme-store-src/android/` | `android/app/src/main/assets/theme-store/v1/` 和 `theme-store/v2/` |
 
 两个系统分别读取 GitHub `main` 分支下自己的 `index.json`，并从同目录的 `objects/` 下载带 SHA-256 的主题包。只更新一个平台时，在相应的源码目录操作，再运行 `python3 tools/theme_store.py --platform ios` 或 `python3 tools/theme_store.py --platform android`。将源码和该平台生成的文件一同提交。工作流会校验生成结果。手动运行「Validate theme stores」也可从当前分支生成并下载两个平台的目录。
@@ -32,9 +32,13 @@
 
 v2 包以 `paths` 存储原画和速度数字，支持移动、直线、二次曲线和闭合轮廓。`background` 在未使用壁纸时绘制，`layers` 保存原画、读数和联动组件的顺序。导航换位、功率刻度、W/W% 和 G 切换随实时数据更新。胎压胎温、氮气余量与红光、壁纸和导航由宿主 App 提供。生成器限制包体、路径和指令数量，下载后客户端会校验 SHA-256 并解析这些绘制数据。
 
+## iOS 主题包 v3
+
+iOS Build 91 使用 `v3/index.json`，该目录收录各版本可用的主题。v3 源数据放在 `theme-store-src/ios/vector-v3/`。可单独放置功率符号、数字与单位，设置上下分列的胎压胎温、NOS 发光余量条和导航区域。渐变与描边可分别配置常态、回收和氮气释放的颜色，氮气闪烁使用 App 的强度设置。
+
 ## GitHub 自动同步
 
-「Sync Dash theme stores」每天北京时间 04:17 检查 `zyfzsi/NinebotDash` 最新的 `v主.次.修订` 稳定标签。也支持手动指定标签和试跑。它识别有主题声明的新 Swift 文件，并读取相邻的 `主题名.ios.dashx.json` 或 `主题名.android.dashx.json`。两个系统可各自提供布局，也可各自采用兼容的 `主题名.dashx.json`。转换验证通过后会分别写入对应主题商店并更新目录。已在 App 或商店里的主题保持原样。
+「Sync Dash theme stores」每天北京时间 04:17 检查 `zyfzsi/NinebotDash` 最新的 `v主.次.修订` 稳定标签。也支持手动指定标签和试跑。它识别有主题声明的新 Swift 文件，并读取相邻的 `主题名.ios.dashx.json` 或 `主题名.android.dashx.json`。两个系统可各自提供布局，也可各自采用兼容的 `主题名.dashx.json`。转换验证通过后会分别写入对应主题商店并更新目录。App 内置主题继续从应用加载。
 
 布局文件需要 `schema: 1`、`background` 和 `layers`，由上游主题声明提供 ID、名称及署名。`value` 的 `clock` 或 `time` 会接入行驶时长，`motorPower` 或 `longitudinalG` 会接入 DashX 的 W/W% 与 GPS 纵向 G。布局可在 `anchors` 里给缺少的 `duration`、`power`、`distance`、`battery`、`tires`、`nos` 或 `navigation` 指定显示区域，格式和相应图层一致，省略 `kind` 与 `key`。转换保留其余绘制层和位置。
 
@@ -42,4 +46,6 @@ v2 包以 `paths` 存储原画和速度数字，支持移动、直线、二次�
 
 新上游主题也可提供 `主题名.dashx-v2.json`，或单独提供 `.ios.dashx-v2.json` 和 `.android.dashx-v2.json`。工作流读取 `schema: 2`、`paths`、`background`、`layers`、`navigation`，从主题声明补齐署名和名称。自动上架要求图层中提供车速、功率、胎压、氮气、骑行时长、里程及导航入口。
 
-报告中的 `needs_adaptation` 表示上游绘制需要新增或更新转换规则。符合 v2 指令范围的新主题完成规则和生成校验后，可以直接进入商店供现有 v2 客户端下载。
+iOS 上游布局可提供 `主题名.ios.dashx-v3.json` 或 `主题名.dashx-v3.json`。工作流从同一次同步生成 iOS v3 目录，优先显示同一主题的 v3 包。较早的 iOS 和 Android 客户端仍可从各自目录获取相应的 v2 或 v1 包。对于仓库中的自制 v3 主题，工作流也会从 `theme-store-src/ios/vector-v3/` 生成目录和可下载文件。
+
+报告中的 `needs_adaptation` 表示上游绘制需要新增或更新转换规则。新主题通过相应版本的转换和生成校验后，支持该版本的 App 刷新商店即可下载。

@@ -90,6 +90,18 @@ jobs:
       - name: Verify iOS and Android catalogs
         run: python3 tools/theme_store.py --check
 
+      - name: Upload candidate catalogs for a dry run
+        if: github.event_name == 'workflow_dispatch' && inputs.dry_run
+        uses: actions/upload-artifact@v4
+        with:
+          name: dashx-candidate-catalogs
+          if-no-files-found: error
+          path: |
+            ios/NinebotDashX/NinebotThemes/store/v*/index.json
+            ios/NinebotDashX/NinebotThemes/store/v*/objects/*.json
+            android/app/src/main/assets/theme-store/v*/index.json
+            android/app/src/main/assets/theme-store/v*/objects/*.json
+
       - name: Upload theme sync report
         if: ${{ !cancelled() && (steps.convert.outcome == 'success' || steps.convert.outcome == 'failure') }}
         uses: actions/upload-artifact@v4
@@ -149,10 +161,24 @@ jobs:
           from pathlib import Path
 
           report = json.loads(Path(sys.argv[1]).read_text())
+          catalogs = {
+              "iOS": Path("ios/NinebotDashX/NinebotThemes/store"),
+              "Android": Path("android/app/src/main/assets/theme-store"),
+          }
+          for platform, directory in catalogs.items():
+              counts = []
+              for index in sorted(directory.glob("v*/index.json")):
+                  count = len(json.loads(index.read_text())["themes"])
+                  counts.append(f"{index.parent.name}（{count} 套）")
+              if counts:
+                  print(f"{platform} 目录 · " + "、".join(counts))
           for key, label in (("added", "已新增"), ("updated", "已更新"), ("needs_adaptation", "待适配")):
               entries = report[key]
               if entries:
-                  names = ", ".join(sorted({row["id"] for row in entries}))
+                  names = ", ".join(sorted({
+                      row["id"] + (f"（v{row['schema']}）" if "schema" in row else "")
+                      for row in entries
+                  }))
                   print(f"{label} {len(entries)} 个平台条目 · {names}")
           print()
           PY

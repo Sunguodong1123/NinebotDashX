@@ -50,6 +50,26 @@ def vector_bundle(identifier="orbit"):
     }
 
 
+def vector_v3_bundle(identifier="bluecockpit"):
+    theme = vector_bundle(identifier)
+    blue, green, red = [0, 75, 160, 1], [0, 110, 45, 1], [180, 0, 10, 1]
+    palette = [blue, green, red]
+    stops = [[0, palette], [1, palette]]
+    theme["schema"] = 3
+    theme["navigationFrame"] = [12, 94, 205, 200]
+    theme["background"].extend([
+        ["paintLinear", 0, 0, 48, 0, 460, stops],
+        ["paintRadial", 0, 424, 270, 300, 100, stops],
+        ["paintStroke", 0, 2.4, palette],
+    ])
+    theme["layers"].extend([
+        ["value", "powerNumber", 155, 212, 72, [255, 255, 255, 1], "center", 0, 145, 0.6, 0, 132],
+        ["nosBar", [123, 73, 119, 8], 84, 77, 15, blue, red],
+        ["batteryBar", [348, 452, 151, 8], [255, 255, 255, 1], [255, 255, 255, 0.25]],
+    ])
+    return theme
+
+
 class ThemeStoreTests(unittest.TestCase):
     def setUp(self):
         self.tmp = TemporaryDirectory()
@@ -114,6 +134,93 @@ class ThemeStoreTests(unittest.TestCase):
         repeated = {**valid, "paths": [[["M", 0, 0]] + [["L", 3, 4]] * 15_000]}
         with self.assertRaisesRegex(ValueError, "per frame"):
             store.validate_bundle(repeated, "fixture")
+
+    def test_version_three_requires_ios_catalog_and_preserves_both_old_editions(self):
+        stores = [(p, src, out / "v1") for p, src, out in self.stores]
+        self.write_source(0, bundle())
+        _, sources, v1 = stores[0]
+        vectors = sources / "vector"
+        vectors.mkdir()
+        (vectors / "orbit.json").write_bytes(store.encode(vector_bundle(), "fixture"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            store.generate(stores)
+            v2 = v1.with_name("v2")
+            old_catalogs = [(path / "index.json").read_bytes() for path in (v1, v2)]
+            v3_sources = sources / "vector-v3"
+            v3_sources.mkdir()
+            (v3_sources / "bluecockpit.json").write_bytes(store.encode(vector_v3_bundle(), "fixture"))
+            self.assertEqual(store.generate(stores), 0)
+            self.assertEqual(store.generate(stores, check=True), 0)
+        self.assertEqual([(path / "index.json").read_bytes() for path in (v1, v2)], old_catalogs)
+        self.assertFalse(stores[1][2].with_name("v3").exists())
+        v3 = v1.with_name("v3")
+        index = json.loads((v3 / "index.json").read_bytes())
+        self.assertEqual(index["schema"], 3)
+        self.assertEqual([entry.get("schema", 1) for entry in index["themes"]], [1, 2, 3])
+        for entry in index["themes"]:
+            data = (v3 / "objects" / (entry["sha256"] + ".json")).read_bytes()
+            self.assertEqual(sha256(data).hexdigest(), entry["sha256"])
+        (stores[1][1] / "vector-v3").mkdir()
+        with self.assertRaisesRegex(ValueError, "require the iOS catalog"):
+            store.generate(stores)
+
+    def test_version_three_prefers_same_id_upgrades_and_retains_legacy_objects(self):
+        stores = [(p, src, out / "v1") for p, src, out in self.stores]
+        self.write_source(0, bundle())
+        _, sources, v1 = stores[0]
+        v2 = v1.with_name("v2")
+        v3 = v1.with_name("v3")
+        vectors = sources / "vector"
+        vectors.mkdir()
+        (vectors / "orbit.json").write_bytes(store.encode(vector_bundle(), "fixture"))
+        v3_sources = sources / "vector-v3"
+        v3_sources.mkdir()
+        (v3_sources / "bluecockpit.json").write_bytes(store.encode(vector_v3_bundle(), "fixture"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(store.generate(stores), 0)
+        old_files = {path: path.read_bytes() for directory in (v1, v2) for path in directory.rglob("*.json")}
+        cached_themes = json.loads((v3 / "index.json").read_bytes())["themes"]
+
+        for identifier in ("night", "orbit"):
+            source = v3_sources / f"{identifier}.json"
+            source.write_bytes(store.encode(vector_v3_bundle(identifier), "fixture"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(store.generate(stores), 0)
+            self.assertEqual(store.generate(stores, check=True), 0)
+
+        self.assertEqual(
+            {path: path.read_bytes() for directory in (v1, v2) for path in directory.rglob("*.json")},
+            old_files,
+        )
+        themes = json.loads((v3 / "index.json").read_bytes())["themes"]
+        self.assertEqual([(entry["id"], entry["schema"]) for entry in themes],
+                         [("night", 3), ("orbit", 3), ("bluecockpit", 3)])
+        for entry in cached_themes + themes:
+            digest = entry["sha256"]
+            data = (v3 / "objects" / f"{digest}.json").read_bytes()
+            self.assertEqual(sha256(data).hexdigest(), digest)
+
+        (vectors / "night.json").write_bytes(store.encode(vector_bundle("night"), "fixture"))
+        with self.assertRaisesRegex(ValueError, "duplicate IDs"):
+            store.generate(stores)
+
+    def test_version_three_validates_navigation_paint_and_layer_placements(self):
+        valid = vector_v3_bundle()
+        self.assertEqual(store.validate_bundle(valid, "fixture"), valid)
+        for field, value in [
+            ("navigationFrame", [12, 47, 205, 200]),
+            ("navigationFrame", [743, 94, 205, 200]),
+            ("navigation", False),
+            ("schema", 2),
+            ("background", [["paintLinear", 0, 0, 48, 0, 48, valid["background"][1][-1]]]),
+            ("background", [["paintRadial", 0, 424, 270, 0, 100, valid["background"][2][-1]]]),
+            ("background", [["paintLinear", 0, 0, 48, 0, 460, [[0, valid["background"][3][-1]], [0, valid["background"][3][-1]]]]]),
+            ("background", [valid["layers"][-1]]),
+            ("layers", valid["layers"] + [[*valid["layers"][2][:-1], 481]]),
+        ]:
+            with self.subTest(field=field, value=value):
+                with self.assertRaises(ValueError):
+                    store.validate_bundle({**valid, field: value}, "fixture")
 
     def test_canonical_objects_belong_to_separate_platform_catalogs(self):
         source_bundle = bundle()

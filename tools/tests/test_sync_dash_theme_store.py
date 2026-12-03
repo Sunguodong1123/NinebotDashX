@@ -29,7 +29,7 @@ class ThemeSyncTests(unittest.TestCase):
         for platform in ("ios", "android"):
             sources = root / f"{platform}-sources"
             sources.mkdir()
-            self.stores.append((platform, sources, root / f"{platform}-store"))
+            self.stores.append((platform, sources, root / f"{platform}-store" / "v1"))
 
     def swift(self, title, filename, identifier):
         path = self.sources / f"{filename}.swift"
@@ -66,6 +66,48 @@ public func drawTheme() {{}}
             },
         }), encoding="utf-8")
 
+    def vector_layout(self, filename, *, schema=2, frame=None, without=()):
+        tint = [235, 240, 248, 1]
+
+        def value(key):
+            return ["value", key, 472, 361, 30, tint, "left", 0, 0, 1, 0]
+
+        widgets = [
+            ["power", 650, 286, 36, tint, 0],
+            ["tires", [154, 396, 280, 24], tint],
+            ["nosTrack", 644, 453, 788, 453, 716, 445],
+        ]
+        if schema == 3:
+            widgets = [value(key) for key in (
+                "powerSign", "powerNumber", "powerUnit",
+                "frontPressure", "frontTemperature", "rearPressure", "rearTemperature",
+            ) if key not in without]
+            widgets.append(["nosBar", [644, 450, 144, 8], 716, 445, 15, tint, tint])
+        scene = {
+            "schema": schema, "paths": [[["M", 0, 0], ["L", 100, 100], ["Z"]]],
+            "background": [], "navigation": True,
+            "layers": [
+                ["speed", [248, 80, 352, 180], tint, [0] * 10, 91, 113, 1.06, 7, 7],
+                *widgets, value("duration"), value("distance"),
+            ],
+        }
+        if frame is not None:
+            scene["navigationFrame"] = frame
+        filename.write_text(json.dumps(scene), encoding="utf-8")
+        return scene
+
+    def catalog(self, platform, version):
+        directory = next(store for runtime, _, store in self.stores if runtime == platform)
+        return directory.with_name(f"v{version}")
+
+    def stored_bundle(self, platform, version, identifier):
+        catalog = self.catalog(platform, version)
+        entries = json.loads((catalog / "index.json").read_bytes())["themes"]
+        entry = next(item for item in entries if item["id"] == identifier)
+        data = (catalog / "objects" / f'{entry["sha256"]}.json').read_bytes()
+        self.assertEqual(sha256(data).hexdigest(), entry["sha256"])
+        return json.loads(data)
+
     def git(self, *args):
         return subprocess.check_output(["git", "-C", str(self.upstream), *args], text=True).strip()
 
@@ -77,9 +119,9 @@ public func drawTheme() {{}}
         self.git("tag", "v9.0.0")
         return self.git("rev-parse", "HEAD")
 
-    def run_sync(self):
+    def run_sync(self, modified="2026-12-02"):
         with contextlib.redirect_stdout(io.StringIO()):
-            return sync(self.upstream, "v9.0.0", self.stores, self.approved, "2026-12-02")
+            return sync(self.upstream, "v9.0.0", self.stores, self.approved, modified)
 
     def test_maps_readings_and_keeps_platform_catalogs_separate(self):
         theme = self.swift("复古", "RetroTheme", "retro")
@@ -119,31 +161,107 @@ public func drawTheme() {{}}
         self.layout(theme.with_suffix(".ios.dashx.json"), "invalid-color")
         self.tag()
         self.assertEqual(len(self.run_sync()["needs_adaptation"]), 2)
-        self.assertFalse(any(d.exists() for _, _, d in self.stores))
+        for _, sources, directory in self.stores:
+            self.assertEqual(list(sources.iterdir()), [])
+            self.assertEqual(json.loads((directory / "index.json").read_bytes())["themes"], [])
         (self.approved / "NOTICE").write_text("Changed", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "NOTICE differs"):
             self.run_sync()
 
     def test_new_vector_sidecar_exports_without_an_app_specific_renderer(self):
         theme = self.swift("云端赛道", "CloudRaceTheme", "cloud-race")
-        tint = [235, 240, 248, 1]
-        theme.with_suffix(".ios.dashx-v2.json").write_text(json.dumps({
-            "schema": 2, "paths": [[["M", 0, 0], ["L", 100, 100], ["Z"]]],
-            "background": [], "navigation": True,
-            "layers": [
-                ["speed", [248, 80, 352, 180], tint, [0] * 10, 91, 113, 1.06, 7, 7],
-                ["power", 650, 286, 36, tint, 0],
-                ["tires", [154, 396, 280, 24], tint],
-                ["nosTrack", 644, 453, 788, 453, 716, 445],
-                ["value", "duration", 472, 361, 30, tint, "left", 0, 0, 1, 0],
-                ["value", "distance", 472, 408, 30, tint, "left", 0, 0, 1, 0],
-            ],
-        }), encoding="utf-8")
-        self.stores = [(p, sources, directory / "v1") for p, sources, directory in self.stores]
+        self.vector_layout(theme.with_suffix(".ios.dashx-v2.json"))
         self.tag()
         report = self.run_sync()
         self.assertEqual([(entry["platform"], entry["schema"]) for entry in report["added"]], [("ios", 2)])
-        ios = self.stores[0][2].with_name("v2")
-        index = json.loads((ios / "index.json").read_bytes())
-        self.assertEqual(index["themes"][0]["id"], "cloud-race")
-        self.assertFalse(self.stores[1][2].with_name("v2").exists())
+        self.assertEqual(self.stored_bundle("ios", 2, "cloud-race")["schema"], 2)
+        self.assertFalse(self.catalog("android", 2).exists())
+
+    def test_ios_v3_sidecar_overrides_ios_catalog_and_keeps_legacy_fallbacks(self):
+        theme = self.swift("双端", "DualTheme", "dual")
+        self.vector_layout(theme.with_suffix(".dashx-v2.json"))
+        self.vector_layout(theme.with_suffix(".dashx-v3.json"), schema=3, frame=[12, 66, 100, 100])
+        ios_frame = [36, 72, 100, 100]
+        self.vector_layout(theme.with_suffix(".ios.dashx-v3.json"), schema=3, frame=ios_frame)
+        other = self.swift("旧版回退", "LegacyTheme", "legacy")
+        self.layout(other.with_suffix(".dashx.json"), "#080D12")
+        self.vector_layout(other.with_suffix(".dashx-v3.json"), schema=3)
+        self.tag()
+
+        report = self.run_sync()
+        added = {(row["platform"], row["id"], row["schema"]) for row in report["added"]}
+        self.assertEqual(added, {
+            ("ios", "dual", 3), ("ios", "dual", 2), ("android", "dual", 2),
+            ("ios", "legacy", 3), ("ios", "legacy", 1), ("android", "legacy", 1),
+        })
+        self.assertEqual(report["needs_adaptation"], [])
+        self.assertEqual(self.stored_bundle("ios", 3, "dual")["navigationFrame"], ios_frame)
+        self.assertEqual(self.stored_bundle("ios", 3, "legacy")["schema"], 3)
+        self.assertEqual(self.stored_bundle("ios", 1, "legacy")["schema"], 1)
+        self.assertEqual(self.stored_bundle("ios", 2, "dual")["schema"], 2)
+        self.assertEqual(self.stored_bundle("android", 2, "dual")["schema"], 2)
+        self.assertFalse(self.catalog("android", 3).exists())
+
+        repeated = self.run_sync(modified="2026-12-03")
+        self.assertEqual(repeated["added"], [])
+        self.assertEqual(repeated["updated"], [])
+        self.assertEqual(len(repeated["existing"]), len(added))
+
+    def test_ios_v3_only_is_supported_without_android_v3_ingestion(self):
+        theme = self.swift("仅 iOS", "IOSTheme", "ios-only")
+        for suffix in (".dashx-v3.json", ".android.dashx-v3.json"):
+            filename = theme.with_suffix(suffix)
+            # v3 also accepts the existing vector widgets.
+            scene = self.vector_layout(filename)
+            scene["schema"] = 3
+            filename.write_text(json.dumps(scene), encoding="utf-8")
+        self.tag()
+
+        report = self.run_sync()
+        self.assertEqual([(row["platform"], row["schema"]) for row in report["added"]], [("ios", 3)])
+        self.assertEqual([(row["platform"], row["id"]) for row in report["needs_adaptation"]],
+                         [("android", "ios-only")])
+        self.assertEqual(self.stored_bundle("ios", 3, "ios-only")["schema"], 3)
+        self.assertFalse(self.catalog("android", 3).exists())
+
+    def test_invalid_v3_reports_schema_and_allows_v2_sync(self):
+        theme = self.swift("部分兼容", "InvalidV3Theme", "partial")
+        self.vector_layout(theme.with_suffix(".dashx-v2.json"))
+        self.vector_layout(theme.with_suffix(".ios.dashx-v3.json"), schema=3, without=("powerUnit",))
+        self.tag()
+
+        report = self.run_sync()
+        self.assertEqual([(row["platform"], row["schema"]) for row in report["added"]],
+                         [("ios", 2), ("android", 2)])
+        issue, = report["needs_adaptation"]
+        self.assertEqual((issue["platform"], issue["schema"]), ("ios", 3))
+        self.assertIn("needs live power", issue["reason"])
+        self.assertFalse(self.catalog("ios", 3).exists())
+
+    def test_generates_local_v3_on_a_sync_without_new_source_bundles(self):
+        theme = self.swift("已在本地", "LocalTheme", "local-theme")
+        self.tag()
+        _, ios_sources, _ = self.stores[0]
+        target = ios_sources / "vector-v3" / "local-theme.json"
+        target.parent.mkdir()
+        scene = self.vector_layout(target, schema=3)
+        scene.update({
+            "id": "local-theme", "title": "本地版本", "subtitle": "",
+            "attribution": {
+                "author": "Local author", "authorUrl": "https://github.com/example",
+                "sourceUrl": "https://github.com/example/local", "modified": "2026-12-01",
+            },
+        })
+        target.write_text(json.dumps(scene), encoding="utf-8")
+        original = target.read_bytes()
+        self.assertFalse(self.catalog("ios", 3).exists())
+
+        report = self.run_sync()
+        self.assertEqual(report["added"], [])
+        self.assertEqual(report["updated"], [])
+        entry, = report["existing"]
+        self.assertEqual((entry["id"], entry["platform"], entry["schema"]), ("local-theme", "ios", 3))
+        issue, = report["needs_adaptation"]
+        self.assertEqual((issue["platform"], issue["source"]), ("android", theme.relative_to(self.upstream).as_posix()))
+        self.assertEqual(target.read_bytes(), original)
+        self.assertEqual(self.stored_bundle("ios", 3, "local-theme")["title"], "本地版本")

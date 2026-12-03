@@ -61,10 +61,10 @@ def pinned_revision(upstream: Path, tag: str) -> str:
     return revision
 
 
-def portable_layout(upstream: Path, theme: UpstreamTheme, platform: str, *, vector=False) -> Path | None:
+def portable_layout(upstream: Path, theme: UpstreamTheme, platform: str, *, schema: int = 1) -> Path | None:
     swift = upstream / theme.relative_path
     # A platform-specific layout takes precedence over a compatible portable layout.
-    extension = "dashx-v2.json" if vector else "dashx.json"
+    extension = "dashx.json" if schema == 1 else f"dashx-v{schema}.json"
     for suffix in (f".{platform}.{extension}", f".{extension}"):
         layout = swift.with_suffix(suffix)
         if layout.exists() or layout.is_symlink():
@@ -124,21 +124,32 @@ def convert(layout: Path, theme: UpstreamTheme, revision: str, modified: str) ->
     }, str(layout))
 
 
-def convert_vector(layout: Path, theme: UpstreamTheme, revision: str, modified: str) -> dict:
+def convert_vector(layout: Path, theme: UpstreamTheme, revision: str, modified: str,
+                   *, schema: int = 2) -> dict:
     raw = read_json(layout, maximum=MAX_VECTOR_BYTES)
-    if not isinstance(raw, dict) or type(raw.get("schema")) is not int or raw["schema"] != 2:
-        raise ValueError("vector layout must declare schema 2")
+    if not isinstance(raw, dict) or type(raw.get("schema")) is not int or raw["schema"] != schema:
+        raise ValueError(f"vector layout must declare schema {schema}")
+    scene = {field: raw.get(field) for field in ("paths", "background", "layers", "navigation")}
+    if schema == 3 and "navigationFrame" in raw:
+        scene["navigationFrame"] = raw["navigationFrame"]
     bundle = validate_bundle({
-        "schema": 2, "id": theme.id, "title": theme.name, "subtitle": theme.subtitle,
+        "schema": schema, "id": theme.id, "title": theme.name, "subtitle": theme.subtitle,
         "attribution": {"author": theme.author, "authorUrl": theme.author_url,
                         "sourceUrl": f"{UPSTREAM_URL}/blob/{revision}/{quote(theme.relative_path, safe='/')}",
                         "modified": modified},
-        **{field: raw.get(field) for field in ("paths", "background", "layers", "navigation")},
+        **scene,
     }, str(layout))
     ops = {op[0] for op in bundle["layers"]}
     values = {op[1] for op in bundle["layers"] if op[0] == "value"}
-    if not ({"power", "tires"} <= ops and {"nosTrack", "nosArc"} & ops
-            and {"duration", "distance"} <= values and bundle["navigation"]):
+    has_power = "power" in ops
+    has_tires = "tires" in ops
+    has_nos = bool({"nosTrack", "nosArc"} & ops)
+    if schema == 3:
+        has_power |= "powerNumber" in values and bool({"powerUnit", "powerCaption"} & values)
+        has_tires |= {"frontPressure", "frontTemperature", "rearPressure", "rearTemperature"} <= values
+        has_nos |= "nosBar" in ops
+    if not (has_power and has_tires and has_nos and {"duration", "distance"} <= values
+            and bundle["navigation"]):
         raise ValueError("vector layout needs live power, tires, NOS, duration, distance and navigation")
     return bundle
 
@@ -153,6 +164,29 @@ def sync(upstream: Path, tag: str, stores: list[tuple[str, Path, Path]], approve
         "updated": [], "existing": [], "needs_adaptation": [], "issues": [asdict(issue) for issue in issues],
     }
     pending = []
+
+    def stage_vector(target: Path, bundle: dict, status: dict) -> None:
+        label = str(target)
+        content = encode(bundle, label, maximum=MAX_VECTOR_BYTES)
+        record = {**status, "schema": bundle["schema"]}
+        unchanged = same_bytes(target, content)
+        exists = target.exists()
+        if exists and not unchanged:
+            try:
+                previous = validate_bundle(read_json(target, maximum=MAX_VECTOR_BYTES), label)
+            except (OSError, ValueError, RecursionError):
+                pass
+            else:
+                if previous["schema"] == bundle["schema"]:
+                    # A later run's date alone does not change a package from the same revision.
+                    previous["attribution"]["modified"] = bundle["attribution"]["modified"]
+                    unchanged = previous == bundle
+        if unchanged:
+            report["existing"].append(record)
+        else:
+            pending.append((target, content))
+            report["updated" if exists else "added"].append(record)
+
     for theme in themes:
         if theme.id in BUILT_IN:
             continue
@@ -164,51 +198,61 @@ def sync(upstream: Path, tag: str, stores: list[tuple[str, Path, Path]], approve
             vector_problem = str(error)
         for platform, sources, _ in stores:
             status = {"id": theme.id, "platform": platform, "source": theme.relative_path}
+            has_v3 = False
+            if platform == "ios":
+                v3_target = sources / "vector-v3" / f"{theme.id}.json"
+                has_v3 = v3_target.exists() or v3_target.is_symlink()
+                v3_layout = portable_layout(upstream, theme, platform, schema=3)
+                if v3_layout is not None:
+                    try:
+                        bundle = convert_vector(v3_layout, theme, revision, modified, schema=3)
+                        stage_vector(v3_target, bundle, status)
+                        has_v3 = True
+                    except (OSError, ValueError, RecursionError) as error:
+                        report["needs_adaptation"].append({**status, "schema": 3, "reason": str(error)})
+                elif has_v3:
+                    report["existing"].append({**status, "schema": 3})
+
             target = sources / f"{theme.id}.json"
             if target.exists() or target.is_symlink():
-                report["existing"].append(status)
+                report["existing"].append({**status, "schema": 1})
                 continue
             platform_vector = vector
-            vector_layout = portable_layout(upstream, theme, platform, vector=True)
+            vector_layout = portable_layout(upstream, theme, platform, schema=2)
             if vector_layout is not None:
                 try:
                     platform_vector = convert_vector(vector_layout, theme, revision, modified)
                 except (OSError, ValueError, RecursionError) as error:
-                    report["needs_adaptation"].append({**status, "reason": str(error)})
+                    report["needs_adaptation"].append({**status, "schema": 2, "reason": str(error)})
                     continue
             if platform_vector is not None:
-                target = sources / "vector" / f"{theme.id}.json"
                 bundle = validate_bundle(platform_vector, theme.relative_path)
-                content = encode(bundle, str(target), maximum=MAX_VECTOR_BYTES)
-                existed = target.exists()
-                record = {**status, "schema": 2}
-                if same_bytes(target, content):
-                    report["existing"].append(record)
-                else:
-                    pending.append((target, content))
-                    report["updated" if existed else "added"].append(record)
+                stage_vector(sources / "vector" / f"{theme.id}.json", bundle, status)
                 continue
             if vector_problem is not None:
-                report["needs_adaptation"].append({**status, "reason": vector_problem})
+                if not has_v3:
+                    report["needs_adaptation"].append({**status, "reason": vector_problem})
                 continue
             layout = portable_layout(upstream, theme, platform)
             if layout is None:
-                report["needs_adaptation"].append({**status, "reason": "layout requires Swift renderer adaptation"})
+                if not has_v3:
+                    report["needs_adaptation"].append({
+                        **status, "reason": "layout requires Swift renderer adaptation",
+                    })
                 continue
             try:
                 bundle = convert(layout, theme, revision, modified)
                 content = encode(bundle, str(target))
             except (OSError, ValueError, RecursionError) as error:
-                report["needs_adaptation"].append({**status, "reason": str(error)})
+                report["needs_adaptation"].append({**status, "schema": 1, "reason": str(error)})
                 continue
             pending.append((target, content))
-            report["added"].append(status)
+            report["added"].append({**status, "schema": 1})
 
     for target, content in pending:
         target.parent.mkdir(parents=True, exist_ok=True)
         write_atomically(target, content)
-    if pending:
-        generate(stores)
+    generate(stores)
     return report
 
 
