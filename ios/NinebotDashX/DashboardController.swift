@@ -396,7 +396,7 @@ final class DashboardController: ObservableObject {
         }
         guard warpPreviewTimer == nil else { return }
         // Animate from the latest telemetry snapshot without polling Bluetooth at preview cadence.
-        let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 1.0 / 20.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.requestFrame(preview: true, video: false, at: ProcessInfo.processInfo.systemUptime)
             }

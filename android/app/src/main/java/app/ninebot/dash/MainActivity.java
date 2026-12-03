@@ -724,7 +724,7 @@ public final class MainActivity extends Activity {
         autoProjectionWorker.shutdown();
         preview.worker.shutdown();if(picker!=null)picker.dismiss();super.onDestroy();}
     final class Preview extends View {
-        private static final int WARP_PREVIEW_FPS = 30;
+        private static final int WARP_PREVIEW_FPS = 20;
         final java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();
         final Dashboard dash=new Dashboard(MainActivity.this);
         final Paint paint=new Paint(Paint.FILTER_BITMAP_FLAG);
