@@ -50,7 +50,7 @@ def vector_bundle(identifier="orbit"):
     }
 
 
-def vector_v3_bundle(identifier="bluecockpit"):
+def vector_v3_bundle(identifier="night-drive"):
     theme = vector_bundle(identifier)
     blue, green, red = [0, 75, 160, 1], [0, 110, 45, 1], [180, 0, 10, 1]
     palette = [blue, green, red]
@@ -153,8 +153,8 @@ class ThemeStoreTests(unittest.TestCase):
             for platform, sources, _ in stores:
                 v3_sources = sources / "vector-v3"
                 v3_sources.mkdir()
-                data = {**vector_v3_bundle(), "title": f"{platform} 蓝光座舱"}
-                (v3_sources / "bluecockpit.json").write_bytes(store.encode(data, "fixture"))
+                data = {**vector_v3_bundle(), "title": f"{platform} v3 测试主题"}
+                (v3_sources / "night-drive.json").write_bytes(store.encode(data, "fixture"))
                 self.assertEqual(store.generate(stores), 0)
                 if platform == "ios":
                     self.assertFalse(stores[1][2].with_name("v3").exists())
@@ -170,7 +170,7 @@ class ThemeStoreTests(unittest.TestCase):
             index = json.loads((v3 / "index.json").read_bytes())
             self.assertEqual(index["schema"], 3)
             self.assertEqual([entry.get("schema", 1) for entry in index["themes"]], [1, 2, 3])
-            self.assertEqual(index["themes"][-1]["title"], f"{platform} 蓝光座舱")
+            self.assertEqual(index["themes"][-1]["title"], f"{platform} v3 测试主题")
             for entry in index["themes"]:
                 self.assertEqual(entry["platforms"], [platform])
                 data = (v3 / "objects" / (entry["sha256"] + ".json")).read_bytes()
@@ -187,7 +187,7 @@ class ThemeStoreTests(unittest.TestCase):
         (vectors / "orbit.json").write_bytes(store.encode(vector_bundle(), "fixture"))
         v3_sources = sources / "vector-v3"
         v3_sources.mkdir()
-        (v3_sources / "bluecockpit.json").write_bytes(store.encode(vector_v3_bundle(), "fixture"))
+        (v3_sources / "night-drive.json").write_bytes(store.encode(vector_v3_bundle(), "fixture"))
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(store.generate(stores), 0)
         old_files = {path: path.read_bytes() for directory in (v1, v2) for path in directory.rglob("*.json")}
@@ -206,7 +206,7 @@ class ThemeStoreTests(unittest.TestCase):
         )
         themes = json.loads((v3 / "index.json").read_bytes())["themes"]
         self.assertEqual([(entry["id"], entry["schema"]) for entry in themes],
-                         [("night", 3), ("orbit", 3), ("bluecockpit", 3)])
+                         [("night", 3), ("orbit", 3), ("night-drive", 3)])
         for entry in cached_themes + themes:
             digest = entry["sha256"]
             data = (v3 / "objects" / f"{digest}.json").read_bytes()
