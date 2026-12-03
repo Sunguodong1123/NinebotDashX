@@ -147,8 +147,10 @@ public final class MainActivity extends Activity {
             syncPreviewBatteries();
             updateBatterySummary(now);
         }
-        preview.requestFrame();
         String theme = Dashboard.selectedId(MainActivity.this, prefs);
+        boolean warpTunnel = Dashboard.WARP_TUNNEL.equals(theme);
+        preview.setWarpAnimation(warpTunnel);
+        if (!warpTunnel) preview.requestFrame();
         ThemeStore.Installed storeTheme = Dashboard.selectedStoreTheme(MainActivity.this, prefs);
         String nativeRenderer = storeTheme == null ? null : storeTheme.getNativeRendererId();
         boolean animatedTheme = storeTheme != null && nativeRenderer == null
@@ -157,7 +159,7 @@ public final class MainActivity extends Activity {
         boolean animatedPreview=demo.isChecked()||RideService.active
             || animatedTheme
             || MotionWallpaper.ORDINARY.isAnimating(prefs.getString(WallpaperMedia.preferenceKey(theme, false), ""));
-        ui.postDelayed(this,animatedPreview?66:125);
+        ui.postDelayed(this,!warpTunnel && animatedPreview?66:125);
     }};
     int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
     TextView label(String value,int size){TextView v=new TextView(this);v.setText(value);v.setTextSize(size);v.setTextColor(0xffe5eff8);v.setPadding(0,dp(12),0,dp(5));root.addView(v);return v;}
@@ -712,7 +714,7 @@ public final class MainActivity extends Activity {
     }
     void toast(String text){Toast.makeText(this,text,Toast.LENGTH_LONG).show();}
     protected void onResume(){super.onResume();visible=true;nextBatteryRefresh=0;RideNavigation nav=RideNavigation.get(this);cruisePage.active=nav.enabled();updateBanner.check();wantsNavigationGPS|=nav.destination!=null || Dashboard.selectedUsesMap(this, prefs);startNavigationGPS();ui.post(tick);ui.post(autoProjectionProbe);}
-    protected void onPause(){super.onPause();visible=false;closePreviewBatteries();cruisePage.active=false;RideNavigation.get(this).compass.disable(this);RideService.SpeedMotion.get(this).disable(this);getSystemService(LocationManager.class).removeUpdates(navigationGPS);ui.removeCallbacks(tick);ui.removeCallbacks(autoProjectionProbe);autoProjectionGeneration++;}
+    protected void onPause(){super.onPause();visible=false;preview.setWarpAnimation(false);closePreviewBatteries();cruisePage.active=false;RideNavigation.get(this).compass.disable(this);RideService.SpeedMotion.get(this).disable(this);getSystemService(LocationManager.class).removeUpdates(navigationGPS);ui.removeCallbacks(tick);ui.removeCallbacks(autoProjectionProbe);autoProjectionGeneration++;}
     protected void onDestroy(){
         if (RideNavigation.get(this).webPage == cruisePage) RideNavigation.get(this).webPage = null;
         cruisePage.reset();
@@ -722,6 +724,7 @@ public final class MainActivity extends Activity {
         autoProjectionWorker.shutdown();
         preview.worker.shutdown();if(picker!=null)picker.dismiss();super.onDestroy();}
     final class Preview extends View {
+        private static final int WARP_PREVIEW_FPS = 30;
         final java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();
         final Dashboard dash=new Dashboard(MainActivity.this);
         final Paint paint=new Paint(Paint.FILTER_BITMAP_FLAG);
@@ -729,6 +732,20 @@ public final class MainActivity extends Activity {
         Bitmap front, spare;
         boolean busy;
         String error;
+        private boolean warpAnimation;
+        private long nextWarpFrameAt;
+        private final Runnable warpFrame = new Runnable() {
+            @Override public void run() {
+                if (!visible || !warpAnimation) return;
+                requestFrame();
+                int rate = RideService.active ? CastSession.configuredFrameRate(prefs) : WARP_PREVIEW_FPS;
+                long interval = (1000L + rate / 2) / rate;
+                long now = SystemClock.uptimeMillis();
+                nextWarpFrameAt += interval;
+                if (nextWarpFrameAt <= now) nextWarpFrameAt = now + interval;
+                ui.postAtTime(this, nextWarpFrameAt);
+            }
+        };
         Preview(){
             super(MainActivity.this);
             // Composite a cached frame. Drawing into a software layer also isolates the
@@ -736,17 +753,33 @@ public final class MainActivity extends Activity {
             setLayerType(View.LAYER_TYPE_SOFTWARE,null);
         }
         protected void onMeasure(int width,int height){int w=MeasureSpec.getSize(width);setMeasuredDimension(w,Math.max(1,w*480/848));}
+        void setWarpAnimation(boolean enabled) {
+            if (warpAnimation == enabled) return;
+            warpAnimation = enabled;
+            if (enabled) {
+                nextWarpFrameAt = SystemClock.uptimeMillis();
+                ui.post(warpFrame);
+            } else {
+                ui.removeCallbacks(warpFrame);
+            }
+        }
         void requestFrame(){
             if(busy || !isShown() || !getLocalVisibleRect(visibleArea))return;
             long now=SystemClock.elapsedRealtime();
             int limit=prefs.getInt("scale",80);String id=Dashboard.selectedId(MainActivity.this, prefs);
             Ride ride=demo.isChecked()?Ride.demo(now,limit,demoAcceleration,Math.max(0,now-demoStartedAt))
                 :RideService.ride.previewSnapshot(now,limit,!RideService.active&&!RideService.pairing);
+            boolean mirrorsWarp = Dashboard.WARP_TUNNEL.equals(id) && RideService.active && !ride.demo;
             Bitmap next=spare;spare=null;busy=true;
             worker.execute(()->{
                 Bitmap frame=next!=null?next:Bitmap.createBitmap(848,480,Bitmap.Config.ARGB_8888);
                 String problem=null;
-                try{dash.draw(new Canvas(frame),frame,ride,id,now);}
+                try{
+                    Canvas target = new Canvas(frame);
+                    if (!mirrorsWarp || !RideService.copyWarpProjection(target)) {
+                        dash.draw(target,frame,ride,id,now);
+                    }
+                }
                 catch(Exception e){problem=e.getMessage()==null?"资源加载失败":e.getMessage();}
                 String result=problem;
                 ui.post(()->{
@@ -761,7 +794,7 @@ public final class MainActivity extends Activity {
                         }
                         spare=front;front=frame;
                     }else spare=frame;
-                    error=result;invalidate();
+                    error=result;postInvalidateOnAnimation();
                 });
             });
         }

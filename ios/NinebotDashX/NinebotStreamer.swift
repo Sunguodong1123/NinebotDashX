@@ -66,7 +66,6 @@ final class NinebotStreamer {
     private var heartbeatCounter: UInt32 = 0
     private var heartbeatSentAt: [UInt32: TimeInterval] = [:]
     private var running = false
-    private var lastFrameAt: TimeInterval = 0
     private var frameCountWindow: [TimeInterval] = []
     private var firstHeartbeatLogged = false
     private var firstReplyLogged = false
@@ -117,7 +116,6 @@ final class NinebotStreamer {
         lastReplyUptime = nil
         heartbeatSentAt.removeAll(keepingCapacity: true)
         frameCountWindow.removeAll(keepingCapacity: true)
-        lastFrameAt = 0
         do {
             let control = try NinebotUDPSocket(localIP: "0.0.0.0", localPort: NinebotH264Packetizer.controlPort,
                                                remoteIP: config.dashboardIP, remotePort: NinebotH264Packetizer.controlPort)
@@ -230,8 +228,8 @@ final class NinebotStreamer {
         }
         guard let frame, videoSocket != nil, !temporaryVideoPort || state == .streaming else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastFrameAt >= 0.92 / Double(config.fps) else { return }
-        lastFrameAt = now
+        // The renderer paces capture. Variable draw times can bring two on-time frames
+        // close together here. Keep the newest input while the encoder is occupied.
         pendingBuffer = frame.buffer
         pendingTimestampMs = frame.timestamp
         pendingKeyframe = pendingKeyframe || frame.forceKeyframe

@@ -16,6 +16,7 @@ final class Dashboard {
     static final String[] IDS = GeneratedDashboardThemeRegistry.ids;
     static final String[] NAMES = GeneratedDashboardThemeRegistry.names;
     static final String[] SUBTITLES = GeneratedDashboardThemeRegistry.subtitles;
+    static final String WARP_TUNNEL = "warpTunnel";
     static final int[] LIMITS={25,40,60,80,100,120};
     static final String NOS_EFFECT_STRENGTH_KEY = "nosEffectStrength";
     static final int NOS_EFFECT_PERCENT_STEP = 10;

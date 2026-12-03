@@ -120,6 +120,11 @@ for pass in 1...2 {
     waitFor { streamer.state == .streaming && confirmedSessions.last == id }
     streamer.submitFrame(pixels, timestampMs: Int64(pass * 1000))
     waitFor { NinebotUDPSocket.lock.withLock { NinebotUDPSocket.firstFrames == pass } }
+    if pass == 1 {
+        // A slow render followed by a fast render delivers two correctly paced frames close together.
+        streamer.submitFrame(pixels, timestampMs: 1067)
+        waitFor { NinebotUDPSocket.lock.withLock { H264Encoder.timestamps.suffix(2) == [1000, 1067] } }
+    }
     streamer.stop()
     waitFor { streamer.state == .idle && NinebotUDPSocket.lock.withLock { NinebotUDPSocket.byes == pass && NinebotUDPSocket.sockets == 0 } }
 }

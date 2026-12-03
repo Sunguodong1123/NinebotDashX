@@ -19,11 +19,16 @@ final class DashboardController: ObservableObject {
     // MARK: published UI state
     private(set) var snapshot = TelemetrySnapshot()
     let preview = DashboardPreviewState()
-    var previewOnScreen = false
-    var previewCovered = false
+    var previewOnScreen = false {
+        didSet { updateWarpPreviewTimer() }
+    }
+    var previewCovered = false {
+        didSet { updateWarpPreviewTimer() }
+    }
     private var styles: [String: ThemeStyle] = [:]
     private let drawing = DispatchQueue(label: "dash.dashboard.draw", qos: .userInitiated)
-    private var drawingFrame = false
+    private let frameSlot = DispatchSemaphore(value: 1)
+    private let animationClockOrigin = Date(timeIntervalSinceNow: -ProcessInfo.processInfo.systemUptime)
     private var previewEpoch = 0
     let rideNavigation = RideNavigation()
     @Published private(set) var localCarPlayStatus = ""
@@ -83,6 +88,7 @@ final class DashboardController: ObservableObject {
 
     private func didSelectTheme() {
         rideNavigation.ridingCruiseMapVisible = rideNavigation.enabled && displaysCruiseMap && !demoMode
+        updateWarpPreviewTimer()
         renderPreviewNow()
     }
 
@@ -221,6 +227,7 @@ final class DashboardController: ObservableObject {
     private var lastPreviewAt: TimeInterval = 0
     private var lastStatusSampleAt: TimeInterval = -.infinity
     private var renderTimer: Timer?
+    private var warpPreviewTimer: Timer?
     private var trip = TripStats(heartbeatTimeout: NinebotStreamer.heartbeatTimeout)
     private var cancellables = Set<AnyCancellable>()
     private var lastSpeedUpdateAt: TimeInterval = 0
@@ -283,10 +290,14 @@ final class DashboardController: ObservableObject {
         center.publisher(for: UIApplication.didEnterBackgroundNotification)
             .sink { [weak self] _ in
                 self?.streamer.setBackgrounded(true)
+                self?.updateWarpPreviewTimer()
             }
             .store(in: &cancellables)
         center.publisher(for: UIApplication.didBecomeActiveNotification)
-            .sink { [weak self] _ in self?.streamer.setBackgrounded(false) }
+            .sink { [weak self] _ in
+                self?.streamer.setBackgrounded(false)
+                self?.updateWarpPreviewTimer()
+            }
             .store(in: &cancellables)
         UIDevice.current.isBatteryMonitoringEnabled = true
         fusion.onHeading = { [weak self] degrees in self?.rideNavigation.updateCompass(degrees) }
@@ -364,14 +375,40 @@ final class DashboardController: ObservableObject {
         renderTimer?.invalidate()
         let fps = streaming ? fpsSelection : 15
         let timer = Timer(timeInterval: 1.0 / Double(fps), repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.tick() }
+            MainActor.assumeIsolated { self?.tick() }
         }
         renderTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+        updateWarpPreviewTimer()
+    }
+
+    private var isWarpTheme: Bool { theme == .warpTunnel && downloadedThemeID == nil }
+
+    private var canPreview: Bool {
+        previewOnScreen && !previewCovered && UIApplication.shared.applicationState != .background
+    }
+
+    private func updateWarpPreviewTimer() {
+        guard renderTimer != nil, isWarpTheme, canPreview, !streaming else {
+            warpPreviewTimer?.invalidate()
+            warpPreviewTimer = nil
+            return
+        }
+        guard warpPreviewTimer == nil else { return }
+        // Animate from the latest telemetry snapshot without polling Bluetooth at preview cadence.
+        let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.requestFrame(preview: true, video: false, at: ProcessInfo.processInfo.systemUptime)
+            }
+        }
+        timer.tolerance = 0.002
+        warpPreviewTimer = timer
         RunLoop.main.add(timer, forMode: .common)
     }
 
     func stop() {
         renderTimer?.invalidate(); renderTimer = nil
+        updateWarpPreviewTimer()
         fusion.stop()
         stopLocalCarPlay()
         stopStreaming()
@@ -762,14 +799,13 @@ final class DashboardController: ObservableObject {
 
         watchVehicleNavigation()
 
-        let foreground = UIApplication.shared.applicationState != .background
         let animatedPreview = (selectedDownloadedTheme?.isAnimated ?? theme.isContinuousDynamic) || s.isSimulated || s.stockVehicle.nosReleaseStartedAt != nil || s.speedKph > 0.5
             || abs(s.vehiclePowerWatts ?? 0) > 15
         let previewInterval = (animatedPreview || localCarPlayActive || animatingDial) ? 0.061 : 0.19
         let normalWallpaper = wallpaperTarget(for: .normal)
-        let wantsPreview = foreground && previewOnScreen && !previewCovered &&
-            (wallpapers.isAnimated(normalWallpaper) || resourceGIF != nil || uptime - lastPreviewAt >= previewInterval)
         let sendVideo = streaming && !waitingForPower && (streamer.state == .streaming || streamer.state == .waitingReply)
+        let wantsPreview = canPreview && (isWarpTheme ? warpPreviewTimer == nil :
+            (wallpapers.isAnimated(normalWallpaper) || resourceGIF != nil || uptime - lastPreviewAt >= previewInterval))
         requestFrame(preview: wantsPreview, video: sendVideo, at: uptime)
     }
 
@@ -803,10 +839,9 @@ final class DashboardController: ObservableObject {
         !streaming && !demoMode && !snapshot.stockVehicle.tires.hasSamples
     }
 
-    // Keep one job in flight. The UI publishes completed images only to the preview card.
+    // The render queue releases the slot without waiting for SwiftUI to publish the preview.
     private func requestFrame(preview wantsPreview: Bool, video: Bool, at uptime: TimeInterval) {
-        guard (wantsPreview || video), !drawingFrame else { return }
-        drawingFrame = true
+        guard wantsPreview || video, frameSlot.wait(timeout: .now()) == .success else { return }
         if wantsPreview { lastPreviewAt = uptime }
         var frame = snapshot
         frame.powerPercentReference = powerPercentReference
@@ -814,6 +849,10 @@ final class DashboardController: ObservableObject {
         frame.nosEffectStrength = nosEffectStrength
         let theme = self.theme, downloaded = selectedDownloadedTheme
         let nosStart = frame.stockVehicle.nosReleaseStartedAt
+        if isWarpTheme {
+            frame.timestamp = animationClockOrigin.addingTimeInterval(uptime)
+            frame.nosGlowIntensity = NOSGlowPulse.intensity(at: uptime, since: nosStart)
+        }
         if nosEffectStrength > 0, let phase = NOSGlowPulse.phase(at: uptime, since: nosStart),
            wallpapers.image(for: wallpaperTarget(for: .nos)) == nil {
             frame.centerNOSPhase = phase
@@ -845,7 +884,8 @@ final class DashboardController: ObservableObject {
         guidance.travelHeading = s.isSimulated && !rideNavigation.car ? s.headingDegrees : rideNavigation.travelHeading
         let renderer = self.renderer
         let samplesStatus = video && s.bleConnected && streamer.state == .streaming && uptime - lastStatusSampleAt >= 1
-        drawing.async { [weak self, guidance] in
+        drawing.async { [weak self, guidance, frameSlot] in
+            defer { frameSlot.signal() }
             autoreleasepool {
                 var buffer: CVPixelBuffer?
                 var image: UIImage?
@@ -866,7 +906,6 @@ final class DashboardController: ObservableObject {
                 let completed = (buffer, image, statusLuminance)
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
-                    self.drawingFrame = false
                     guard self.theme == theme, self.previewEpoch == epoch else { return }
                     if let buffer = completed.0, self.streaming, !self.waitingForPower, self.udpSession == session {
                         self.streamer.submitFrame(buffer, timestampMs: Int64(uptime * 1000))

@@ -5,6 +5,7 @@ import android.app.*;
 import android.bluetooth.*;
 import android.content.*;
 import android.content.pm.*;
+import android.graphics.Canvas;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
@@ -26,6 +27,7 @@ public final class RideService extends Service {
     static volatile boolean active,pairing;
     static volatile String status="未开始投屏";
     static volatile P2pLink.GroupConflict p2pConflict;
+    private static volatile CastSession projectionPreview;
     private final Handler main=new Handler(Looper.getMainLooper());
     private VehicleLink vehicle;private CastSession cast;
     private AuxBatteryLink batteries;
@@ -223,13 +225,19 @@ public final class RideService extends Service {
                 public void lost(){post(()->{if(!retry)fail("仪表心跳中断");else show("等待仪表心跳恢复");});}
                 public void returned(){post(()->{if(retry&&vehicle!=null)vehicle.wake();});}
                 public void p2pConflict(P2pLink.GroupConflict conflict){post(()->p2pConflict=conflict);}
-            },automaticPeer);cast.start();
+            },automaticPeer);
+            projectionPreview = cast;
+            cast.start();
         }catch(Exception e){fail(e.getMessage());}
+    }
+    static boolean copyWarpProjection(Canvas destination) {
+        CastSession source = projectionPreview;
+        return source != null && source.copyWarpPreview(destination);
     }
     private void fail(String why){halt();status=why==null?"连接失败":why;stopSelf();}
     private void halt(){
         epoch++;wants=false;p2pConflict=null;main.removeCallbacksAndMessages(null);
-        if(cast!=null){cast.finish();cast=null;}disconnectVehicle();
+        if(cast!=null){projectionPreview=null;cast.finish();cast=null;}disconnectVehicle();
         if (batteries != null) { batteries.close(); batteries = null; }
         RideNavigation.get(this).compass.disable(this);
         SpeedMotion.get(this).disable(this);

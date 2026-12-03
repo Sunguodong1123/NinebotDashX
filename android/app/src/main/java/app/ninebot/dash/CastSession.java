@@ -14,6 +14,7 @@ import java.util.*;
 final class CastSession extends Thread {
     static final String FRAME_RATE_KEY = "projection.fps";
     static final int[] FRAME_RATES = {12, 15, 20, 25, 30};
+    private static final long WARP_PREVIEW_LIFETIME_MS = 250;
 
     static int configuredFrameRate(SharedPreferences prefs) {
         int rate = prefs.getInt(FRAME_RATE_KEY, 15);
@@ -37,6 +38,12 @@ final class CastSession extends Thread {
     private volatile boolean running=true,videoEnabled;
     private volatile int videoGeneration;
     private volatile StatusSample statusSample;
+    private final Object warpPreviewLock = new Object();
+    private volatile long warpPreviewRequestedThrough = -1;
+    private Bitmap warpPreview;
+    private Canvas warpPreviewCanvas;
+    private long warpPreviewAt = -1;
+    private int warpPreviewGeneration = -1;
     private final InetAddress peer;
     private volatile String automaticPeer;
     private final java.util.concurrent.atomic.AtomicReference<String> approvedGroup = new java.util.concurrent.atomic.AtomicReference<>();
@@ -110,6 +117,30 @@ final class CastSession extends Thread {
     StatusSample statusSample(){
         StatusSample sample=statusSample;
         return running&&videoEnabled&&sample!=null&&sample.generation==videoGeneration?sample:null;
+    }
+    boolean copyWarpPreview(Canvas destination) {
+        long now = SystemClock.elapsedRealtime();
+        warpPreviewRequestedThrough = now + WARP_PREVIEW_LIFETIME_MS;
+        synchronized (warpPreviewLock) {
+            if (!running || !videoEnabled || warpPreviewGeneration != videoGeneration
+                || now - warpPreviewAt >= WARP_PREVIEW_LIFETIME_MS) return false;
+            destination.drawBitmap(warpPreview, 0f, 0f, null);
+            return true;
+        }
+    }
+
+    private void publishWarpPreview(Bitmap frame, int generation) {
+        long now = SystemClock.elapsedRealtime();
+        if (now > warpPreviewRequestedThrough || !videoEnabled || generation != videoGeneration) return;
+        synchronized (warpPreviewLock) {
+            if (warpPreview == null) {
+                warpPreview = Bitmap.createBitmap(frame.getWidth(), frame.getHeight(), Bitmap.Config.ARGB_8888);
+                warpPreviewCanvas = new Canvas(warpPreview);
+            }
+            warpPreviewCanvas.drawBitmap(frame, 0f, 0f, null);
+            warpPreviewAt = now;
+            warpPreviewGeneration = generation;
+        }
     }
     private Route route(P2pLink p2p)throws IOException,InterruptedException{
         String selection = prefs.getString("p2pPeer", "");
@@ -202,6 +233,7 @@ final class CastSession extends Thread {
                         int generation=videoGeneration;
                         Ride frame=ride.snapshot(now,limit);
                         dashboard.draw(encoder.canvas,encoder.pixels,frame,id,now);
+                        if (online && Dashboard.WARP_TUNNEL.equals(id)) publishWarpPreview(encoder.pixels, generation);
                         encoder.frame(now,protocol,video);failures=0;
                         long renderedAt=SystemClock.elapsedRealtime();
                         if(online&&frame.authenticated&&videoEnabled&&generation==videoGeneration&&renderedAt>=nextSample){
