@@ -33,11 +33,12 @@ internal class StoreThemeRenderer {
         surface: AndroidDashCanvas,
         frame: TelemetrySnapshot,
         power: PowerFXState,
-        reactive: ReactiveThemeState
+        reactive: ReactiveThemeState,
+        hasNOSWallpaper: Boolean
     ) {
         val ctx = beginReactiveThemeFrame(themeId, canvas, reactive, power, frame)
         theme.vector?.let {
-            VectorStoreThemeRenderer.draw(canvas, it, ctx)
+            VectorStoreThemeRenderer.draw(canvas, it, ctx, hasNOSWallpaper)
             return
         }
         canvas.fillRect(FRAME, theme.background)

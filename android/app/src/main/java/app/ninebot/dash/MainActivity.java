@@ -270,6 +270,7 @@ public final class MainActivity extends Activity {
         addLivePowerSettings();
         button("为当前主题选择照片或视频", v -> chooseWallpaper(false));
         button("恢复当前主题默认壁纸", v -> clearWallpaper(false));
+        addNOSEffectSetting();
         button("选择当前主题的氮气释放壁纸", v -> chooseWallpaper(true));
         button("清除当前主题的氮气释放壁纸", v -> clearWallpaper(true));
         option("精准续航通道（按车型支持）","precise",false).setOnCheckedChangeListener((b,on)->{prefs.edit().putBoolean("precise",on).apply();synchronized(RideService.ride){RideService.ride.rangeAt=-1;}});
@@ -407,6 +408,31 @@ public final class MainActivity extends Activity {
         percentage.setOnCheckedChangeListener((view, enabled) -> {
             prefs.edit().putBoolean(LivePowerDisplay.ENABLED_KEY, enabled).apply();
             preview.requestFrame();
+        });
+    }
+
+    private void addNOSEffectSetting() {
+        int initial = Dashboard.nosEffectPercent(prefs);
+        TextView title = label("氮气动效强度 " + initial + "%", 16);
+        SeekBar slider = new SeekBar(this);
+        slider.setId(View.generateViewId());
+        title.setLabelFor(slider.getId());
+        slider.setMax(Dashboard.MAX_NOS_EFFECT_PERCENT / Dashboard.NOS_EFFECT_PERCENT_STEP);
+        slider.setProgress(initial / Dashboard.NOS_EFFECT_PERCENT_STEP);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) slider.setStateDescription(initial + "%");
+        root.addView(slider);
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                int percent = progress * Dashboard.NOS_EFFECT_PERCENT_STEP;
+                prefs.edit().putInt(Dashboard.NOS_EFFECT_STRENGTH_KEY, percent).apply();
+                title.setText("氮气动效强度 " + percent + "%");
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) slider.setStateDescription(percent + "%");
+                preview.requestFrame();
+            }
+
+            @Override public void onStartTrackingTouch(SeekBar bar) {}
+            @Override public void onStopTrackingTouch(SeekBar bar) {}
         });
     }
 

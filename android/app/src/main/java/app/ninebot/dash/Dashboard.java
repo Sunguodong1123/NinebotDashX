@@ -17,6 +17,15 @@ final class Dashboard {
     static final String[] NAMES = GeneratedDashboardThemeRegistry.names;
     static final String[] SUBTITLES = GeneratedDashboardThemeRegistry.subtitles;
     static final int[] LIMITS={25,40,60,80,100,120};
+    static final String NOS_EFFECT_STRENGTH_KEY = "nosEffectStrength";
+    static final int NOS_EFFECT_PERCENT_STEP = 10;
+    static final int MAX_NOS_EFFECT_PERCENT = 200;
+
+    static int nosEffectPercent(SharedPreferences prefs) {
+        int percent = Math.max(0, Math.min(MAX_NOS_EFFECT_PERCENT, prefs.getInt(NOS_EFFECT_STRENGTH_KEY, 100)));
+        return Math.round((float) percent / NOS_EFFECT_PERCENT_STEP) * NOS_EFFECT_PERCENT_STEP;
+    }
+
     static int builtInIndex(SharedPreferences prefs) {
         int index = prefs.getInt("theme", 3);
         return index >= 0 && index < IDS.length ? index : 3;
@@ -143,10 +152,13 @@ final class Dashboard {
         }
         String nativeRenderer = installed == null ? null : installed.getNativeRendererId();
         ThemeStore.Theme storeTheme = installed != null && nativeRenderer == null ? installed.getTheme() : null;
+        boolean reservesStatusRow = storeTheme != null && storeTheme.getVector() != null
+            && storeTheme.getVector().getSchema() == 3;
         LivePowerDisplay powerDisplay=LivePowerDisplay.fromPreferences(prefs);
         ThemeResources.Style style=ThemeResources.current(context).themes.get(theme);
         if(style==null)style=ThemeResources.DEFAULT;
         long nosReleaseStart = r.nosReleaseStart(now);
+        double nosStrength = nosEffectPercent(prefs) / 100.0;
         boolean hasNOSWallpaper = selectWallpaper(theme, style, now, nosReleaseStart);
         boolean wallpaperVisible = hasWallpaper();
         AdaptiveTextContrast adaptiveText = wallpaperVisible ? new AdaptiveTextContrast(frame) : null;
@@ -155,7 +167,7 @@ final class Dashboard {
             prepare(theme,r.limit);
             canvas.drawBitmap(backdrop,0,0,null);
             drawWallpaper(canvas);
-            nos.drawBackdrop(canvas,now,nosReleaseStart,r.nosGlowIntensity(now),false,hasNOSWallpaper);
+            nos.drawBackdrop(canvas, now, nosReleaseStart, r.nosGlowIntensity(now), nosStrength, false, hasNOSWallpaper);
             drawFireflyLayers(canvas,r,now);
             for(Slot slot:slots)drawSlot(canvas,r,style,slot,powerDisplay,adaptiveText);
             nos.drawFireflyArc(canvas,r.nosPercent(now),r.nosReleasing(now));
@@ -174,9 +186,9 @@ final class Dashboard {
             int phoneBattery=navHUD.phonePercent(nav);
             String renderer = nativeRenderer == null ? theme : nativeRenderer;
             syncedThemes.draw(canvas,r,renderer,style,now,navigationActive,phoneBattery,powerDisplay,nos,
-                wallpaperVisible,hasNOSWallpaper,adaptiveText,()->drawWallpaper(canvas),
+                nosStrength,wallpaperVisible,hasNOSWallpaper,adaptiveText,()->drawWallpaper(canvas),
                 viewport->navHUD.drawMapPanel(canvas,r,nav,viewport), storeTheme);
-            if(wallpaperVisible){
+            if(wallpaperVisible && !reservesStatusRow){
                 // The OEM status row uses the wallpaper's own brightness.
                 canvas.save();
                 canvas.clipRect(0,0,848,48);
@@ -184,8 +196,8 @@ final class Dashboard {
                 canvas.restore();
             }
         }
-        if (nosReleaseStart >= 0 && !hasNOSWallpaper) {
-            nos.drawCenterWaveKeepouts(canvas, now, nosReleaseStart, theme.equals("daylight"));
+        if (!reservesStatusRow && nosReleaseStart >= 0 && !hasNOSWallpaper) {
+            nos.drawCenterWaveKeepouts(canvas, now, nosReleaseStart, nosStrength, theme.equals("daylight"));
         }
         p.setStyle(Paint.Style.FILL);p.setTextSkewX(0);
     }

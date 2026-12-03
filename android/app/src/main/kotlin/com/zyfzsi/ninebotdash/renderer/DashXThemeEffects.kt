@@ -31,7 +31,7 @@ internal fun drawCockpitNOS(
     val percent = iClamp(ctx.s.nosPercent ?: return, 0, 100)
     val m = ctx.metrics
     val releasing = ctx.s.nosReleasing
-    val glow = if (releasing) dClamp(ctx.s.nosGlowIntensity, 0.0, 1.0) else 0.0
+    val glow = if (releasing) dClamp(ctx.s.nosGlowIntensity, 0.0, 2.0) else 0.0
     val accent = if (releasing) rgba(255.0, 145.0, 155.0) else rgba(202.0, 165.0, 255.0)
     val radius = outerR + mPx(m, 9.0)
     val clipped = navigationRect != null && glow > 0.0
@@ -71,7 +71,7 @@ internal fun drawCockpitNOSOnDial(canvas: DashCanvas, cx: Double, cy: Double, ra
 }
 
 internal fun drawCockpitNOSFlare(canvas: DashCanvas, ctx: DashThemeContext, work: DashRect, clip: DashRect) {
-    val intensity = dClamp(ctx.s.nosGlowIntensity, 0.0, 1.0)
+    val intensity = dClamp(ctx.s.nosGlowIntensity, 0.0, 2.0)
     if (canvas.usesCenterNOSGlow || !ctx.s.nosReleasing || intensity <= 0.0) return
     val m = ctx.metrics
     val depth = mHy(m, 116.0)

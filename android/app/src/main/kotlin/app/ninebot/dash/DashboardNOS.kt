@@ -25,10 +25,10 @@ internal class DashboardNOS {
     }
 
     fun drawBackdrop(
-        canvas: Canvas, now: Long, releaseStart: Long, intensity: Double, light: Boolean,
+        canvas: Canvas, now: Long, releaseStart: Long, intensity: Double, strength: Double, light: Boolean,
         hasNOSWallpaper: Boolean
     ) {
-        if (releaseStart < 0 || now < releaseStart) return
+        if (releaseStart < 0 || now < releaseStart || strength <= 0.0) return
         if (hasNOSWallpaper && (!intensity.isFinite() || intensity <= 0.0)) return
         val bottom = screen.height.toFloat()
         val width = screen.width.toFloat()
@@ -39,25 +39,33 @@ internal class DashboardNOS {
             }
             if (hasNOSWallpaper) {
                 val themeOpacity = if (light) DAYLIGHT_OPACITY else 1.0
-                paint.alpha = (intensity.coerceIn(0.0, 1.0) * themeOpacity * 255).roundToInt()
-                paint.shader = floorGlow
-                canvas.drawRect(0f, bottom - FLOOR_DEPTH, width, bottom, paint)
-                paint.shader = sideGlow
-                drawSide(canvas, 0f, 0.52f)
-                drawSide(canvas, width, -0.52f)
+                drawGlow(strength) { scale ->
+                    paint.alpha = (intensity.coerceIn(0.0, 1.0) * themeOpacity * scale * 255).roundToInt()
+                    paint.shader = floorGlow
+                    canvas.drawRect(0f, bottom - FLOOR_DEPTH, width, bottom, paint)
+                    paint.shader = sideGlow
+                    drawSide(canvas, 0f, 0.52f)
+                    drawSide(canvas, width, -0.52f)
+                }
             } else {
-                drawCenterWave(canvas, now, releaseStart, light)
+                drawCenterWave(canvas, now, releaseStart, strength, light)
             }
         }
     }
 
     /** Continues the wave under the vehicle's own status indicators and floating panel. */
-    fun drawCenterWaveKeepouts(canvas: Canvas, now: Long, releaseStart: Long, light: Boolean) {
-        if (releaseStart < 0 || now < releaseStart) return
+    fun drawCenterWaveKeepouts(canvas: Canvas, now: Long, releaseStart: Long, strength: Double, light: Boolean) {
+        if (releaseStart < 0 || now < releaseStart || strength <= 0.0) return
         paintBackdrop(canvas) {
             canvas.clipPath(keepoutBackgrounds)
-            drawCenterWave(canvas, now, releaseStart, light)
+            drawCenterWave(canvas, now, releaseStart, strength, light)
         }
+    }
+
+    private inline fun drawGlow(strength: Double, draw: (Double) -> Unit) {
+        draw(strength.coerceAtMost(1.0))
+        // Composite the excess so that the brightest part of the wave can still get stronger.
+        if (strength > 1.0) draw(strength - 1.0)
     }
 
     private inline fun paintBackdrop(canvas: Canvas, draw: () -> Unit) {
@@ -73,7 +81,7 @@ internal class DashboardNOS {
         }
     }
 
-    private fun drawCenterWave(canvas: Canvas, now: Long, releaseStart: Long, light: Boolean) {
+    private fun drawCenterWave(canvas: Canvas, now: Long, releaseStart: Long, strength: Double, light: Boolean) {
         val width = screen.width.toFloat()
         val height = screen.height.toFloat()
         val period = Ride.NOS_GLOW_PERIOD_MILLIS
@@ -84,11 +92,13 @@ internal class DashboardNOS {
         val rise = (phase / 0.14).coerceAtMost(1.0)
         val fade = ((phase - 0.58) / 0.42).coerceIn(0.0, 1.0)
         val opacity = (0.30 + 0.70 * rise * rise * (3 - 2 * rise)) * (1 - fade * fade * (3 - 2 * fade))
-        paint.alpha = (opacity * themeOpacity * 255).roundToInt()
         paint.shader = centerWave
         canvas.translate(width / 2, height / 2)
         canvas.scale(radius, radius)
-        canvas.drawRect(-1f, -1f, 1f, 1f, paint)
+        drawGlow(strength) { scale ->
+            paint.alpha = (opacity * themeOpacity * scale * 255).roundToInt()
+            canvas.drawRect(-1f, -1f, 1f, 1f, paint)
+        }
     }
 
     private fun drawSide(canvas: Canvas, edge: Float, horizontalScale: Float) {

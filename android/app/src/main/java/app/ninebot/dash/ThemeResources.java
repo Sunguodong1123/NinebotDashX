@@ -172,7 +172,11 @@ final class ThemeResources {
         HttpURLConnection conn=(HttpURLConnection)new URL(path).openConnection();
         try {
             conn.setConnectTimeout(10000);conn.setReadTimeout(15000);conn.setUseCaches(false);
-            if(conn.getResponseCode()!=200||conn.getContentLengthLong()>limit)throw new IOException("Download unavailable");
+            int status = conn.getResponseCode();
+            if (status == HttpURLConnection.HTTP_NOT_FOUND) throw new FileNotFoundException(path);
+            if (status != HttpURLConnection.HTTP_OK || conn.getContentLengthLong() > limit) {
+                throw new IOException("Download unavailable");
+            }
             try(InputStream in=conn.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()) {
                 byte[] buf=new byte[8192];
                 for(int n;(n=in.read(buf))!=-1;){if(out.size()+n>limit)throw new IOException("File too large");out.write(buf,0,n);}

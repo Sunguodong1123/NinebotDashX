@@ -36,6 +36,7 @@ internal class SyncedDashboardThemes {
         phoneBattery: Int,
         powerDisplay: LivePowerDisplay,
         nos: DashboardNOS,
+        nosStrength: Double,
         wallpaperVisible: Boolean,
         hasNOSWallpaper: Boolean,
         adaptiveText: AdaptiveTextContrast?,
@@ -101,18 +102,19 @@ internal class SyncedDashboardThemes {
             ),
             nosPercent = ride.nosPercent(now),
             nosReleasing = nosReleaseStart >= 0,
-            nosGlowIntensity = nosGlowIntensity
+            nosGlowIntensity = nosGlowIntensity * nosStrength
         )
         val surface = drawingSurface ?: AndroidDashCanvas(canvas).also { drawingSurface = it }
         surface.bind(canvas, wallpaperVisible, adaptiveText)
-        val usesCenterNOSGlow = nosReleaseStart >= 0 && !hasNOSWallpaper
+        val usesCenterNOSGlow = nosReleaseStart >= 0 && !hasNOSWallpaper && nosStrength > 0.0
         val themedCanvas = DashXCanvas(surface, canvas, style, wallpaper, navigation, usesCenterNOSGlow) {
-            nos.drawBackdrop(canvas, now, nosReleaseStart, nosGlowIntensity, theme == "daylight", hasNOSWallpaper)
+            nos.drawBackdrop(canvas, now, nosReleaseStart, nosGlowIntensity, nosStrength,
+                theme == "daylight", hasNOSWallpaper)
         }
         val restoreTo = canvas.save()
         try {
             if (storeTheme != null) {
-                storeThemes.draw(theme, storeTheme, themedCanvas, canvas, surface, frame, power, reactive)
+                storeThemes.draw(theme, storeTheme, themedCanvas, canvas, surface, frame, power, reactive, hasNOSWallpaper)
             } else {
                 GeneratedDashboardThemeRegistry.draw(theme, themedCanvas, power, reactive, frame)
             }
