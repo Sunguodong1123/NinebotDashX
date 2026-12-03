@@ -101,7 +101,7 @@ struct NinebotThemeTelemetry: Equatable {
         tires = snapshot.stockVehicle.tires
         nosPercent = snapshot.stockVehicle.nosPercent
         nosReleasing = snapshot.stockVehicle.nosReleaseStartedAt != nil
-        nosGlowIntensity = snapshot.nosGlowIntensity
+        nosGlowIntensity = snapshot.nosGlowIntensity * snapshot.nosEffectStrength
         maxScaleKmh = Double(SpeedometerScale.maximum(for: snapshot.dialLimit))
         powerScaleOverride = theme == .virtualCockpit ? Double(snapshot.powerPercentReference.driveWatts) : nil
     }

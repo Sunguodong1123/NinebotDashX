@@ -28,13 +28,27 @@ enum DashboardTheme: String, CaseIterable, Identifiable {
 
     func draw(on canvas: DashCanvas, snapshot: TelemetrySnapshot,
               showsNavigation: Bool, reference: NinebotThemeRenderer, storeDrawing: StoreThemeDrawing? = nil) {
+        let reservesStatusRow: Bool
+        if case .vector(_, _, let theme)? = storeDrawing {
+            reservesStatusRow = theme.schema == 3
+        } else {
+            reservesStatusRow = false
+        }
+        if reservesStatusRow {
+            let inset = CGFloat(DashScreenProfile.fiveInch.topInset)
+            canvas.ctx.saveGState()
+            canvas.fill(CGRect(x: 0, y: 0, width: canvas.size.width, height: inset), color: .black)
+            canvas.ctx.clip(to: CGRect(x: 0, y: inset, width: canvas.size.width, height: canvas.size.height - inset))
+        }
+        defer { if reservesStatusRow { canvas.ctx.restoreGState() } }
         let panel = RidePanel(c: canvas, s: snapshot)
         let guidance = canvas.guidance ?? GuidanceFrame()
         let allowsNavigation = storeDrawing?.hasNavigation ?? (self == .navHUD || guidance.car || guidance.active)
         let mountsNavigation = showsNavigation && allowsNavigation
         defer {
-            if let phase = snapshot.centerNOSPhase {
+            if !reservesStatusRow, let phase = snapshot.centerNOSPhase {
                 canvas.drawNOSCenterWaveUnderVehicleOverlays(screen: .fiveInch, phase: phase,
+                                                             strength: snapshot.nosEffectStrength,
                                                              light: storeDrawing == nil && self == .daylight)
             }
         }
@@ -370,7 +384,8 @@ private extension RidePanel {
         defer { c.ctx.restoreGState() }
         c.ctx.addPath(panel)
         c.ctx.clip()
-        DashCanvas.drawNOSAmbient(in: c.ctx, screen: .fiveInch, intensity: s.nosGlowIntensity)
+        DashCanvas.drawNOSAmbient(in: c.ctx, screen: .fiveInch, intensity: s.nosGlowIntensity,
+                                   strength: s.nosEffectStrength)
     }
 
     func dial(_ x: CGFloat,_ y: CGFloat,_ r: CGFloat,_ start: UIColor,_ end: UIColor, innerPower: Bool = false) {
@@ -443,7 +458,7 @@ private extension RidePanel {
         let mint=rgb(0x78f4dc),edge=rgb(0x347265)
         c.background(rgb(0x081519))
         DashCanvas.drawNOSBackground(in: c.ctx, screen: .fiveInch, phase: s.centerNOSPhase,
-                                     intensity: s.nosGlowIntensity)
+                                     intensity: s.nosGlowIntensity, strength: s.nosEffectStrength)
         drawFireflyArtwork(compact: showsNavigation)
         Self.layers["hsr_logo"]?.draw(in:CGRect(x:17,y:49,width:145,height:81))
         live(showsNavigation ? 200 : 484,54,pill:122)

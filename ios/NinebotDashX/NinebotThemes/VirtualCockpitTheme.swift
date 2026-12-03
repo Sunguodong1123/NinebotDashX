@@ -554,7 +554,7 @@ private func drawCockpitNOS(canvas: NinebotThemeCanvas, ctx: DashThemeContext, c
     let percent = iClamp(remaining, 0, 100)
     let m = ctx.metrics
     let radius = outerR + mPx(m, 9)
-    let intensity = dClamp(ctx.s.nosGlowIntensity, 0, 1)
+    let intensity = dClamp(ctx.s.nosGlowIntensity, 0, 2)
     let ink = ctx.s.nosReleasing ? rgba(255, 145, 155) : rgba(202, 165, 255)
     canvas.save()
     defer { canvas.restore() }
@@ -592,7 +592,7 @@ private func drawCockpitNOSOnDial(canvas: NinebotThemeCanvas, cx: Double, cy: Do
 
 private func drawCockpitNOSFlare(canvas: NinebotThemeCanvas, ctx: DashThemeContext,
                                  work: DashRect, clip: DashRect) {
-    let intensity = dClamp(ctx.s.nosGlowIntensity, 0, 1)
+    let intensity = dClamp(ctx.s.nosGlowIntensity, 0, 2)
     guard intensity > 0 else { return }
     let m = ctx.metrics
     let floorY = work.maxY - mHy(m, 116)
@@ -609,7 +609,7 @@ private func drawCockpitNOSFlare(canvas: NinebotThemeCanvas, ctx: DashThemeConte
     for x in [work.minX + mWx(m, 12), work.maxX - mWx(m, 12)] {
         canvas.drawRadialGradient(
             cx: x, cy: work.maxY - mHy(m, 24), radius: mPx(m, 172),
-            colors: [rgba(255, 31, 64, 0.78 * intensity), rgba(229, 6, 42, 0.40 * intensity), rgba(176, 0, 19, 0)],
+            colors: [rgba(255, 31, 64, min(1, 0.78 * intensity)), rgba(229, 6, 42, 0.40 * intensity), rgba(176, 0, 19, 0)],
             locations: [0, 0.40, 1]
         )
     }

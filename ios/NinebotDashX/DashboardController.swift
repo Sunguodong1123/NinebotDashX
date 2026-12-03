@@ -134,6 +134,12 @@ final class DashboardController: ObservableObject {
             renderPreviewNow()
         }
     }
+    @Published var nosEffectStrength: Double {
+        didSet {
+            UserDefaults.standard.set(nosEffectStrength, forKey: "dashboard.nosEffectStrength")
+            renderPreviewNow()
+        }
+    }
     @Published var autoResumeAfterPower = true {
         didSet {
             UserDefaults.standard.set(autoResumeAfterPower, forKey: "projection.autoResumeAfterPower")
@@ -228,6 +234,8 @@ final class DashboardController: ObservableObject {
     private var udpSession: UUID?
 
     init() {
+        let savedNOSStrength = UserDefaults.standard.object(forKey: "dashboard.nosEffectStrength") as? Double ?? 1
+        nosEffectStrength = savedNOSStrength.isFinite ? min(2, max(0, savedNOSStrength)) : 1
         let savedTheme = UserDefaults.standard.string(forKey: "dashboard.theme")
         if savedTheme == "powerMax" {
             theme = .virtualCockpit
@@ -803,9 +811,10 @@ final class DashboardController: ObservableObject {
         var frame = snapshot
         frame.powerPercentReference = powerPercentReference
         frame.powerPercentEnabled = powerPercentEnabled
+        frame.nosEffectStrength = nosEffectStrength
         let theme = self.theme, downloaded = selectedDownloadedTheme
         let nosStart = frame.stockVehicle.nosReleaseStartedAt
-        if let phase = NOSGlowPulse.phase(at: uptime, since: nosStart),
+        if nosEffectStrength > 0, let phase = NOSGlowPulse.phase(at: uptime, since: nosStart),
            wallpapers.image(for: wallpaperTarget(for: .nos)) == nil {
             frame.centerNOSPhase = phase
         }

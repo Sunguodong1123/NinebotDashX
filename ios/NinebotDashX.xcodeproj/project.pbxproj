@@ -142,6 +142,7 @@
 		D2F82DE0E9F74E17A9132010 /* DownloadedVectorTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2F82DE0E9F74E17A9132011; };
 		D2F82DE0E9F74E17A9132020 /* DownloadedVectorRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2F82DE0E9F74E17A9132021; };
 		D2F82DE0E9F74E17A9132030 /* Theme store v2 in Resources */ = {isa = PBXBuildFile; fileRef = D2F82DE0E9F74E17A9132031; };
+		E7D04A9B81AC43CE8A55F020 /* Theme store v3 in Resources */ = {isa = PBXBuildFile; fileRef = E7D04A9B81AC43CE8A55F021; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -283,6 +284,7 @@
 		D2F82DE0E9F74E17A9132011 /* DownloadedVectorTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadedVectorTheme.swift; sourceTree = "<group>"; };
 		D2F82DE0E9F74E17A9132021 /* DownloadedVectorRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadedVectorRenderer.swift; sourceTree = "<group>"; };
 		D2F82DE0E9F74E17A9132031 /* Theme store v2 */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "Theme store v2"; path = NinebotThemes/store/v2; sourceTree = "<group>"; };
+		E7D04A9B81AC43CE8A55F021 /* Theme store v3 */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "Theme store v3"; path = NinebotThemes/store/v3; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -346,6 +348,7 @@
 				D2F82DE0E9F74E17A9132011 /* DownloadedVectorTheme.swift */,
 				D2F82DE0E9F74E17A9132021 /* DownloadedVectorRenderer.swift */,
 				D2F82DE0E9F74E17A9132031 /* Theme store v2 */,
+				E7D04A9B81AC43CE8A55F021 /* Theme store v3 */,
 				B8FD1C9209DE4E06994984C4 /* Theme store v1 */,
 				B100000000000000000097 /* ReleaseUpdates.swift */,
 				B100000000000000000114 /* HomeUpdateBanner.swift */,
@@ -517,6 +520,7 @@
 			files = (
 				A100000000000000000020 /* Assets.xcassets in Resources */,
 				D2F82DE0E9F74E17A9132030 /* Theme store v2 in Resources */,
+				E7D04A9B81AC43CE8A55F020 /* Theme store v3 in Resources */,
 				F5493D97D8054C3CAA60D6A4 /* Theme store v1 in Resources */,
 				F31A67802A00AA7FD06371A1 /* NinebotDash-GPL-3.0.txt in Resources */,
 				F31A67802A00AA7FD06371B1 /* NinebotDash-theme-upstream in Resources */,
@@ -723,7 +727,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 89;
+				CURRENT_PROJECT_VERSION = 91;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_BITCODE = NO;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -750,7 +754,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 89;
+				CURRENT_PROJECT_VERSION = 91;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_BITCODE = NO;
 				GENERATE_INFOPLIST_FILE = NO;

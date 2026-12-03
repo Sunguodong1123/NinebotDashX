@@ -17,6 +17,13 @@ struct SettingsView: View {
                         LabeledContent("功率基准",
                                        value: "\(controller.powerPercentReference.driveWatts) / \(controller.powerPercentReference.regenWatts) W")
                     }
+                    VStack(alignment: .leading, spacing: 6) {
+                        LabeledContent("氮气动效强度",
+                                       value: controller.nosEffectStrength.formatted(.percent.precision(.fractionLength(0))))
+                        Slider(value: $controller.nosEffectStrength, in: 0...2, step: 0.1) {
+                            Text("氮气动效强度")
+                        }
+                    }
                 }
                 Section("推流") {
                     HStack {

@@ -46,7 +46,8 @@ final class NinebotThemeRenderer {
                                               wallpaperText: canvas.wallpaperText, theme: builtIn,
                                               style: canvas.themeStyle, screen: screen, navigation: drawNavigation,
                                               nosGlowIntensity: snapshot.nosGlowIntensity,
-                                              centerNOSPhase: snapshot.centerNOSPhase)
+                                              centerNOSPhase: snapshot.centerNOSPhase,
+                                              nosEffectStrength: snapshot.nosEffectStrength)
             switch storeDrawing {
             case .native(let native):
                 native.draw(on: target, powerFX: powerFX, reactiveFX: reactiveFX, telemetry: s)
@@ -128,12 +129,14 @@ private final class NinebotThemeGraphics: NinebotThemeCanvas {
     private let navigation: ((CGRect) -> Void)?
     private let nosGlowIntensity: Double
     private let centerNOSPhase: Double?
-    var usesCenterNOSGlow: Bool { centerNOSPhase != nil }
+    private let nosEffectStrength: Double
+    var usesCenterNOSGlow: Bool { centerNOSPhase != nil && nosEffectStrength > 0 }
     let screen: DashScreenProfile
 
     init(ctx: CGContext, colorSpace: CGColorSpace, fontProvider: NinebotThemeRenderer,
          wallpaperText: WallpaperTextContrast?, theme: DashboardTheme?, style: ThemeStyle, screen: DashScreenProfile,
-         navigation: ((CGRect) -> Void)?, nosGlowIntensity: Double, centerNOSPhase: Double?) {
+         navigation: ((CGRect) -> Void)?, nosGlowIntensity: Double, centerNOSPhase: Double?,
+         nosEffectStrength: Double) {
         self.ctx = ctx
         self.colorSpace = colorSpace
         self.fontProvider = fontProvider
@@ -144,11 +147,12 @@ private final class NinebotThemeGraphics: NinebotThemeCanvas {
         self.navigation = navigation
         self.nosGlowIntensity = nosGlowIntensity
         self.centerNOSPhase = centerNOSPhase
+        self.nosEffectStrength = nosEffectStrength
     }
 
     func drawNOSBackdrop() {
         DashCanvas.drawNOSBackground(in: ctx, screen: screen, phase: centerNOSPhase,
-                                     intensity: nosGlowIntensity, light: theme == .daylight)
+                                     intensity: nosGlowIntensity, strength: nosEffectStrength, light: theme == .daylight)
     }
 
     func drawNavigation(in rect: DashRect, alpha: Double) {

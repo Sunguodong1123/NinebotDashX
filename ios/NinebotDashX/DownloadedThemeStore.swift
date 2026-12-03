@@ -152,7 +152,7 @@ struct DownloadedTheme: Decodable, Sendable {
             }
             self.layers = layers
             vector = nil
-        case 2:
+        case 2, 3:
             attribution = try fields.decode(Attribution.self, forKey: .attribution)
             backgroundColor = 0
             layers = []
@@ -203,13 +203,14 @@ final class DownloadedThemeStore: ObservableObject {
         let themes: [DownloadedThemeEntry]
     }
 
-    private static let endpoint = URL(string: "https://raw.githubusercontent.com/huajiaoshu520/NinebotDashX/main/ios/NinebotDashX/NinebotThemes/store/")!
+    private static let endpoint = URL(string: "https://raw.githubusercontent.com/huajiaoshu520/NinebotDashX/refs/heads/main/ios/NinebotDashX/NinebotThemes/store/")!
     private nonisolated static let maxIndexBytes = 64 * 1024
     private static let maxVectorBytes = 2 * 1024 * 1024
     private static let digestLength = 64
     private let directory: URL
     private let seed: URL?
     private let vectorSeed: URL?
+    private let vectorV3Seed: URL?
     @Published private(set) var entries: [DownloadedThemeEntry] = []
     @Published private(set) var installed: [String: Installed] = [:]
     @Published private(set) var isRefreshing = false
@@ -218,11 +219,13 @@ final class DownloadedThemeStore: ObservableObject {
 
     init(directory: URL = URL.applicationSupportDirectory.appendingPathComponent("DownloadedDashboardThemes", isDirectory: true),
          seed: URL? = Bundle.main.url(forResource: "v1", withExtension: nil),
-         vectorSeed: URL? = Bundle.main.url(forResource: "v2", withExtension: nil)) {
+         vectorSeed: URL? = Bundle.main.url(forResource: "v2", withExtension: nil),
+         vectorV3Seed: URL? = Bundle.main.url(forResource: "v3", withExtension: nil)) {
         self.directory = directory
         self.seed = seed
         self.vectorSeed = vectorSeed
-        for (version, seedFolder) in [(2, vectorSeed), (1, seed)] {
+        self.vectorV3Seed = vectorV3Seed
+        for (version, seedFolder) in [(3, vectorV3Seed), (2, vectorSeed), (1, seed)] {
             let locations = [Optional(Self.cachedIndex(directory, version: version)),
                              seedFolder?.appendingPathComponent("index.json")].compactMap { $0 }
             if let saved = locations.lazy.compactMap({ url -> [DownloadedThemeEntry]? in
@@ -325,6 +328,13 @@ final class DownloadedThemeStore: ObservableObject {
         isRefreshing = true
         defer { isRefreshing = false }
         do {
+            try await fetchCatalog(version: 3)
+            return
+        } catch ThemeStoreError.notFound {
+            // A local build can ship a v3 catalog ahead of the public store.
+            if entries.contains(where: { $0.catalogVersion == 3 }) { return }
+        }
+        do {
             try await fetchCatalog(version: 2)
         } catch ThemeStoreError.notFound where !entries.contains(where: { $0.catalogVersion == 2 }) {
             try await fetchCatalog(version: 1)
@@ -332,7 +342,9 @@ final class DownloadedThemeStore: ObservableObject {
     }
 
     private func fetchCatalog(version: Int) async throws {
+        // Keep a refresh from reusing the CDN's previous catalog response.
         let url = Self.catalogDirectory(version).appendingPathComponent("index.json")
+            .appending(queryItems: [URLQueryItem(name: "refresh", value: UUID().uuidString)])
         let data = try await Self.fetch(url, maximum: Self.maxIndexBytes)
         let updated = try Self.decodeCatalog(data, version: version)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -345,17 +357,18 @@ final class DownloadedThemeStore: ObservableObject {
     }
 
     private static func cachedIndex(_ directory: URL, version: Int) -> URL {
-        directory.appendingPathComponent(version == 2 ? "index-v2.json" : "index.json")
+        directory.appendingPathComponent(version == 1 ? "index.json" : "index-v\(version).json")
     }
 
     private static func maxObjectBytes(_ schema: Int) -> Int {
-        schema == 2 ? maxVectorBytes : maxIndexBytes
+        schema >= 2 ? maxVectorBytes : maxIndexBytes
     }
 
     private func installArchive(_ entry: DownloadedThemeEntry) async throws {
         let path = "objects/\(entry.sha256).json"
         let maximum = Self.maxObjectBytes(entry.objectSchema)
-        let seeds = (entry.objectSchema == 2 ? [vectorSeed] : [vectorSeed, seed]).compactMap { $0 }
+        let seeds = [(3, vectorV3Seed), (2, vectorSeed), (1, seed)]
+            .filter { $0.0 >= entry.objectSchema }.compactMap { $0.1 }
         let data: Data
         if let bundled = seeds.lazy.compactMap({ folder -> Data? in
             guard let data = try? Self.read(folder.appendingPathComponent(path), maximum: maximum),
@@ -388,7 +401,7 @@ final class DownloadedThemeStore: ObservableObject {
               catalog.themes.allSatisfy({
                   DownloadedTheme.validMetadata(id: $0.id, title: $0.title, subtitle: $0.subtitle)
                       && $0.sha256.utf8.count == 64 && DownloadedTheme.isHex($0.sha256.utf8, caseSensitive: true)
-                      && ($0.schema == nil || (version == 2 && $0.schema == 2))
+                      && ($0.schema.map { $0 >= 2 && $0 <= version } ?? true)
                       && !$0.platforms.isEmpty && Set($0.platforms).count == $0.platforms.count
                       && $0.platforms.allSatisfy { $0 == "ios" || $0 == "android" }
                       && ids.insert($0.id).inserted

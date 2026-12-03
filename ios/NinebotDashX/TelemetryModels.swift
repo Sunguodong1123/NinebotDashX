@@ -176,6 +176,7 @@ struct TelemetrySnapshot {
         powerPercentEnabled ? powerPercentReference : nil
     }
     var nosGlowIntensity: Double = 0
+    var nosEffectStrength: Double = 1
     var centerNOSPhase: Double?
     var cockpitPowerMix: Double = 0
     var cockpitLastWatts: Double = 0

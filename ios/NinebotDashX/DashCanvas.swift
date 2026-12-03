@@ -31,19 +31,19 @@ final class DashCanvas {
     }
 
     static func drawNOSBackground(in ctx: CGContext, screen: DashScreenProfile, phase: Double?,
-                                  intensity: Double, light: Bool = false) {
+                                  intensity: Double, strength: Double, light: Bool = false) {
         guard let phase else {
-            drawNOSAmbient(in: ctx, screen: screen, intensity: intensity, light: light)
+            drawNOSAmbient(in: ctx, screen: screen, intensity: intensity, strength: strength, light: light)
             return
         }
         ctx.saveGState()
         defer { ctx.restoreGState() }
         clipNOSBackground(in: ctx, screen: screen)
-        drawNOSCenterWave(in: ctx, screen: screen, phase: phase, light: light)
+        drawNOSCenterWave(in: ctx, screen: screen, phase: phase, strength: strength, light: light)
     }
 
     /// Complete the wave under the OEM overlays, where the theme does not paint its own instruments.
-    func drawNOSCenterWaveUnderVehicleOverlays(screen: DashScreenProfile, phase: Double, light: Bool) {
+    func drawNOSCenterWaveUnderVehicleOverlays(screen: DashScreenProfile, phase: Double, strength: Double, light: Bool) {
         ctx.saveGState()
         defer { ctx.restoreGState() }
         let regions = CGMutablePath()
@@ -53,44 +53,56 @@ final class DashCanvas {
         }
         ctx.addPath(regions)
         ctx.clip()
-        Self.drawNOSCenterWave(in: ctx, screen: screen, phase: phase, light: light)
+        Self.drawNOSCenterWave(in: ctx, screen: screen, phase: phase, strength: strength, light: light)
     }
 
     private static func drawNOSCenterWave(in ctx: CGContext, screen: DashScreenProfile,
-                                          phase: Double, light: Bool) {
+                                          phase: Double, strength: Double, light: Bool) {
         let growth = min(1, phase / 0.82)
         let radius = 40 + hypot(screen.width, screen.height) * 0.82 * growth * (2 - growth)
         let rise = min(1, phase / 0.14)
         let fade = min(1, max(0, (phase - 0.58) / 0.42))
         let opacity = (0.30 + 0.70 * rise * rise * (3 - 2 * rise)) * (1 - fade * fade * (3 - 2 * fade))
         let center = CGPoint(x: screen.width / 2, y: screen.height / 2)
-        ctx.setAlpha(opacity * (light ? 0.78 : 1))
-        ctx.drawRadialGradient(nosSideGlow, startCenter: center, startRadius: 0,
-                               endCenter: center, endRadius: radius, options: [])
+        drawNOSGlow(in: ctx, opacity: opacity * (light ? 0.78 : 1), strength: strength) {
+            ctx.drawRadialGradient(nosSideGlow, startCenter: center, startRadius: 0,
+                                   endCenter: center, endRadius: radius, options: [])
+        }
     }
 
     /// Draw below the data layer and outside the instrument's native overlays.
     static func drawNOSAmbient(in ctx: CGContext, screen: DashScreenProfile,
-                               intensity: Double, light: Bool = false) {
-        guard intensity.isFinite, intensity > 0 else { return }
+                               intensity: Double, strength: Double, light: Bool = false) {
+        guard intensity.isFinite, intensity > 0, strength > 0 else { return }
         let width = screen.width, bottom = screen.height
         ctx.saveGState()
         defer { ctx.restoreGState() }
         clipNOSBackground(in: ctx, screen: screen)
-        ctx.setAlpha(min(1, intensity) * (light ? 0.78 : 1))
         let floorDepth = bottom * (116.0 / 480.0)
-        ctx.drawLinearGradient(nosFloorGlow, start: CGPoint(x: 0, y: bottom),
-                               end: CGPoint(x: 0, y: bottom - floorDepth), options: [])
-
         let radius = bottom * (286.0 / 480.0)
-        for edge in [0.0, width] {
-            ctx.saveGState()
-            ctx.translateBy(x: edge, y: bottom * (418.0 / 480.0))
-            ctx.scaleBy(x: 0.52, y: 1)
-            let center = CGPoint(x: edge == 0 ? -10 : 10, y: 0)
-            ctx.drawRadialGradient(nosSideGlow, startCenter: center, startRadius: 0,
-                                   endCenter: center, endRadius: radius, options: [])
-            ctx.restoreGState()
+        drawNOSGlow(in: ctx, opacity: min(1, intensity) * (light ? 0.78 : 1), strength: strength) {
+            ctx.drawLinearGradient(nosFloorGlow, start: CGPoint(x: 0, y: bottom),
+                                   end: CGPoint(x: 0, y: bottom - floorDepth), options: [])
+            for edge in [0.0, width] {
+                ctx.saveGState()
+                ctx.translateBy(x: edge, y: bottom * (418.0 / 480.0))
+                ctx.scaleBy(x: 0.52, y: 1)
+                let center = CGPoint(x: edge == 0 ? -10 : 10, y: 0)
+                ctx.drawRadialGradient(nosSideGlow, startCenter: center, startRadius: 0,
+                                       endCenter: center, endRadius: radius, options: [])
+                ctx.restoreGState()
+            }
+        }
+    }
+
+    private static func drawNOSGlow(in ctx: CGContext, opacity: Double, strength: Double, draw: () -> Void) {
+        guard strength > 0 else { return }
+        ctx.setAlpha(opacity * min(1, strength))
+        draw()
+        if strength > 1 {
+            // An extra pass can brighten the pulse even when its original alpha is already at 1.
+            ctx.setAlpha(opacity * min(1, strength - 1))
+            draw()
         }
     }
 

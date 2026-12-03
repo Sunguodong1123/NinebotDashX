@@ -43,6 +43,41 @@ struct DownloadedVectorTheme: Decodable, Sendable {
 
     enum ValueKey: String, Decodable, Sendable {
         case duration, peak, peakKm, distance, voltage, loadLabel
+        case powerSign, powerNumber, powerUnit, powerCaption, batteryPercent, range
+        case frontPressure, frontTemperature, rearPressure, rearTemperature
+
+        var requiresV3: Bool {
+            switch self {
+            case .duration, .peak, .peakKm, .distance, .voltage, .loadLabel: return false
+            default: return true
+            }
+        }
+    }
+
+    struct PaintColor: Decodable, Sendable {
+        let normal: Color
+        let regen: Color
+        let nos: Color
+
+        init(from decoder: Decoder) throws {
+            var values = try decoder.unkeyedContainer()
+            normal = try values.decode(Color.self)
+            regen = try values.decode(Color.self)
+            nos = try values.decode(Color.self)
+            try values.requireEnd()
+        }
+    }
+
+    struct GradientStop: Decodable, Sendable {
+        let position: Double
+        let color: PaintColor
+
+        init(from decoder: Decoder) throws {
+            var values = try decoder.unkeyedContainer()
+            position = try values.number(in: 0...1)
+            color = try values.decode(PaintColor.self)
+            try values.requireEnd()
+        }
     }
 
     struct Modifier: Decodable, Sendable {
@@ -97,13 +132,18 @@ struct DownloadedVectorTheme: Decodable, Sendable {
         case circle(Double, Double, Double, Color)
         case line(Double, Double, Double, Double, Double, Color, Modifier?)
         case text(String, TextStyle)
-        case value(ValueKey, TextStyle, fitWidth: Double, lengthScale: Double, padding: Double)
+        case value(ValueKey, TextStyle, fitWidth: Double, lengthScale: Double, padding: Double, navYOffset: Double?)
         case speed(CGRect, Color, [Int], advance: Double, tail: Double, stretch: Double, leftGap: Double, rightGap: Double)
         case power(Double, Double, Double, Color, Double)
         case portrait(Double, [Ink])
         case tires(CGRect, Color)
         case nosTrack(Double, Double, Double, Double, Double, Double)
         case nosArc(Double, Double, Double, Double, Double, Double, Double)
+        case paintLinear(Int, Double, Double, Double, Double, [GradientStop])
+        case paintRadial(Int, Double, Double, Double, Double, [GradientStop])
+        case paintStroke(Int, Double, PaintColor)
+        case nosBar(CGRect, Double, Double, Double, Color, Color)
+        case batteryBar(CGRect, Color, Color)
 
         init(from decoder: Decoder) throws {
             var fields = try decoder.unkeyedContainer()
@@ -137,7 +177,8 @@ struct DownloadedVectorTheme: Decodable, Sendable {
                 let fit = try fields.number(in: 0...4096)
                 let scale = try fields.number(in: 0.001...4)
                 let padding = try fields.number(in: 0...4)
-                self = .value(key, style, fitWidth: fit, lengthScale: scale, padding: padding)
+                self = try .value(key, style, fitWidth: fit, lengthScale: scale, padding: padding,
+                                  navYOffset: fields.isAtEnd ? nil : fields.number(in: -480...480))
             case "speed":
                 let frame = try fields.rect()
                 let color = try fields.decode(Color.self)
@@ -173,6 +214,25 @@ struct DownloadedVectorTheme: Decodable, Sendable {
                 let labelY = try fields.coordinate()
                 guard end > start, end - start <= 360 else { throw ThemeStoreError.invalid }
                 self = .nosArc(cx, cy, radius, start, end, labelX, labelY)
+            case "paintLinear":
+                let path = try fields.pathIndex()
+                let x1 = try fields.coordinate()
+                let y1 = try fields.coordinate()
+                let x2 = try fields.coordinate()
+                let y2 = try fields.coordinate()
+                guard x1 != x2 || y1 != y2 else { throw ThemeStoreError.invalid }
+                self = try .paintLinear(path, x1, y1, x2, y2, fields.gradient())
+            case "paintRadial":
+                self = try .paintRadial(fields.pathIndex(), fields.coordinate(), fields.coordinate(),
+                                        fields.positive(maximum: 4096), fields.positive(maximum: 4096),
+                                        fields.gradient())
+            case "paintStroke":
+                self = try .paintStroke(fields.pathIndex(), fields.positive(maximum: 256), fields.decode(PaintColor.self))
+            case "nosBar":
+                self = try .nosBar(fields.rect(), fields.coordinate(), fields.coordinate(),
+                                    fields.positive(maximum: 256), fields.decode(Color.self), fields.decode(Color.self))
+            case "batteryBar":
+                self = try .batteryBar(fields.rect(), fields.decode(Color.self), fields.decode(Color.self))
             default:
                 throw ThemeStoreError.invalid
             }
@@ -182,10 +242,39 @@ struct DownloadedVectorTheme: Decodable, Sendable {
         func hasValidReferences(pathCount: Int) -> Bool {
             func valid(_ index: Int) -> Bool { index >= 0 && index < pathCount }
             switch self {
-            case .path(let index, _, _), .stroke(let index, _, _): return valid(index)
+            case .path(let index, _, _), .stroke(let index, _, _), .paintStroke(let index, _, _),
+                 .paintLinear(let index, _, _, _, _, _), .paintRadial(let index, _, _, _, _, _): return valid(index)
             case .speed(_, _, let digits, _, _, _, _, _): return digits.allSatisfy(valid)
             case .portrait(_, let inks): return inks.allSatisfy { valid($0.path) }
             default: return true
+            }
+        }
+
+        func pathCost(in paths: [[Curve]]) -> Int {
+            switch self {
+            case .path(let index, _, _), .stroke(let index, _, _), .paintStroke(let index, _, _),
+                 .paintLinear(let index, _, _, _, _, _), .paintRadial(let index, _, _, _, _, _):
+                return paths[index].count
+            case .speed(_, _, let digits, _, _, _, _, _):
+                return 4 * (digits.map { paths[$0].count }.max() ?? 0)
+            case .portrait(_, let inks):
+                return inks.reduce(0) { $0 + paths[$1.path].count }
+            default: return 0
+            }
+        }
+
+        var requiresV3: Bool {
+            switch self {
+            case .value(let key, _, _, _, _, let offset): return key.requiresV3 || offset != nil
+            case .paintLinear, .paintRadial, .paintStroke, .nosBar, .batteryBar: return true
+            default: return false
+            }
+        }
+
+        var isDecoration: Bool {
+            switch self {
+            case .rect, .path, .stroke, .circle, .line, .text, .paintLinear, .paintRadial, .paintStroke: return true
+            default: return false
             }
         }
 
@@ -195,14 +284,19 @@ struct DownloadedVectorTheme: Decodable, Sendable {
         }
     }
 
-    private enum CodingKeys: String, CodingKey { case paths, background, layers, navigation }
+    private enum CodingKeys: String, CodingKey { case schema, paths, background, layers, navigation, navigationFrame }
+    let schema: Int
     let paths: [[Curve]]
     let background: [Operation]
     let layers: [Operation]
     let navigation: Bool
+    let navigationFrame: CGRect?
 
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let schema = try fields.decodeIfPresent(Int.self, forKey: .schema) ?? 2
+        guard schema == 2 || schema == 3 else { throw ThemeStoreError.invalid }
+        self.schema = schema
         var pathValues = try fields.nestedUnkeyedContainer(forKey: .paths)
         guard let pathCount = pathValues.count, pathCount > 0 && pathCount <= 160 else { throw ThemeStoreError.invalid }
         var paths: [[Curve]] = []
@@ -232,6 +326,28 @@ struct DownloadedVectorTheme: Decodable, Sendable {
         layers = try Self.operations(fields.nestedUnkeyedContainer(forKey: .layers),
                                      maximum: 180 - background.count, pathCount: pathCount)
         navigation = try fields.decode(Bool.self, forKey: .navigation)
+        if fields.contains(.navigationFrame) {
+            guard schema == 3, navigation else { throw ThemeStoreError.invalid }
+            var rawFrame = try fields.nestedUnkeyedContainer(forKey: .navigationFrame)
+            let frame = try CGRect(x: rawFrame.coordinate(), y: rawFrame.coordinate(),
+                                   width: rawFrame.positive(maximum: 848), height: rawFrame.positive(maximum: 480))
+            try rawFrame.requireEnd()
+            guard frame.minX >= 0, frame.maxX <= 848, frame.minY >= 48, frame.maxY <= 480 else {
+                throw ThemeStoreError.invalid
+            }
+            navigationFrame = frame
+        } else {
+            navigationFrame = nil
+        }
+        let commands = background + layers
+        if schema == 2 {
+            guard !commands.contains(where: \.requiresV3) else { throw ThemeStoreError.invalid }
+        } else {
+            guard background.allSatisfy(\.isDecoration),
+                  commands.reduce(0, { $0 + $1.pathCost(in: paths) }) <= 60_000 else {
+                throw ThemeStoreError.invalid
+            }
+        }
         guard layers.contains(where: \.displaysSpeed) else { throw ThemeStoreError.invalid }
     }
 
@@ -276,6 +392,21 @@ private extension UnkeyedDecodingContainer {
         let value = try decode(Int.self)
         guard (0..<160).contains(value) else { throw ThemeStoreError.invalid }
         return value
+    }
+
+    mutating func gradient() throws -> [DownloadedVectorTheme.GradientStop] {
+        var values = try nestedUnkeyedContainer()
+        guard let count = values.count, (2...8).contains(count) else { throw ThemeStoreError.invalid }
+        var stops: [DownloadedVectorTheme.GradientStop] = []
+        while !values.isAtEnd {
+            let stop = try values.decode(DownloadedVectorTheme.GradientStop.self)
+            guard stops.last.map({ $0.position < stop.position }) ?? (stop.position == 0) else {
+                throw ThemeStoreError.invalid
+            }
+            stops.append(stop)
+        }
+        guard stops.last?.position == 1 else { throw ThemeStoreError.invalid }
+        return stops
     }
 
     func requireEnd() throws {
