@@ -135,34 +135,46 @@ class ThemeStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "per frame"):
             store.validate_bundle(repeated, "fixture")
 
-    def test_version_three_requires_ios_catalog_and_preserves_both_old_editions(self):
+    def test_version_three_keeps_platform_catalogs_separate_and_preserves_legacy_editions(self):
         stores = [(p, src, out / "v1") for p, src, out in self.stores]
-        self.write_source(0, bundle())
-        _, sources, v1 = stores[0]
-        vectors = sources / "vector"
-        vectors.mkdir()
-        (vectors / "orbit.json").write_bytes(store.encode(vector_bundle(), "fixture"))
+        for number, (_, sources, _) in enumerate(stores):
+            self.write_source(number, bundle())
+            vectors = sources / "vector"
+            vectors.mkdir()
+            (vectors / "orbit.json").write_bytes(store.encode(vector_bundle(), "fixture"))
         with contextlib.redirect_stdout(io.StringIO()):
-            store.generate(stores)
-            v2 = v1.with_name("v2")
-            old_catalogs = [(path / "index.json").read_bytes() for path in (v1, v2)]
-            v3_sources = sources / "vector-v3"
-            v3_sources.mkdir()
-            (v3_sources / "bluecockpit.json").write_bytes(store.encode(vector_v3_bundle(), "fixture"))
             self.assertEqual(store.generate(stores), 0)
+            old_files = {
+                path: path.read_bytes()
+                for _, _, v1 in stores
+                for catalog in (v1, v1.with_name("v2"))
+                for path in catalog.rglob("*.json")
+            }
+            for platform, sources, _ in stores:
+                v3_sources = sources / "vector-v3"
+                v3_sources.mkdir()
+                data = {**vector_v3_bundle(), "title": f"{platform} 蓝光座舱"}
+                (v3_sources / "bluecockpit.json").write_bytes(store.encode(data, "fixture"))
+                self.assertEqual(store.generate(stores), 0)
+                if platform == "ios":
+                    self.assertFalse(stores[1][2].with_name("v3").exists())
             self.assertEqual(store.generate(stores, check=True), 0)
-        self.assertEqual([(path / "index.json").read_bytes() for path in (v1, v2)], old_catalogs)
-        self.assertFalse(stores[1][2].with_name("v3").exists())
-        v3 = v1.with_name("v3")
-        index = json.loads((v3 / "index.json").read_bytes())
-        self.assertEqual(index["schema"], 3)
-        self.assertEqual([entry.get("schema", 1) for entry in index["themes"]], [1, 2, 3])
-        for entry in index["themes"]:
-            data = (v3 / "objects" / (entry["sha256"] + ".json")).read_bytes()
-            self.assertEqual(sha256(data).hexdigest(), entry["sha256"])
-        (stores[1][1] / "vector-v3").mkdir()
-        with self.assertRaisesRegex(ValueError, "require the iOS catalog"):
-            store.generate(stores)
+        self.assertEqual({
+            path: path.read_bytes()
+            for _, _, v1 in stores
+            for catalog in (v1, v1.with_name("v2"))
+            for path in catalog.rglob("*.json")
+        }, old_files)
+        for platform, _, v1 in stores:
+            v3 = v1.with_name("v3")
+            index = json.loads((v3 / "index.json").read_bytes())
+            self.assertEqual(index["schema"], 3)
+            self.assertEqual([entry.get("schema", 1) for entry in index["themes"]], [1, 2, 3])
+            self.assertEqual(index["themes"][-1]["title"], f"{platform} 蓝光座舱")
+            for entry in index["themes"]:
+                self.assertEqual(entry["platforms"], [platform])
+                data = (v3 / "objects" / (entry["sha256"] + ".json")).read_bytes()
+                self.assertEqual(sha256(data).hexdigest(), entry["sha256"])
 
     def test_version_three_prefers_same_id_upgrades_and_retains_legacy_objects(self):
         stores = [(p, src, out / "v1") for p, src, out in self.stores]
@@ -208,6 +220,7 @@ class ThemeStoreTests(unittest.TestCase):
         valid = vector_v3_bundle()
         self.assertEqual(store.validate_bundle(valid, "fixture"), valid)
         for field, value in [
+            ("paths", [[["M", 0, 0], ["Z"], ["L", 1, 1]]]),
             ("navigationFrame", [12, 47, 205, 200]),
             ("navigationFrame", [743, 94, 205, 200]),
             ("navigation", False),
@@ -217,6 +230,8 @@ class ThemeStoreTests(unittest.TestCase):
             ("background", [["paintLinear", 0, 0, 48, 0, 460, [[0, valid["background"][3][-1]], [0, valid["background"][3][-1]]]]]),
             ("background", [valid["layers"][-1]]),
             ("layers", valid["layers"] + [[*valid["layers"][2][:-1], 481]]),
+            ("layers", valid["layers"] + [["nosArc", 10, 10, 10, 20, 20, 10, 10]]),
+            ("layers", valid["layers"] + [["nosArc", 10, 10, 10, 0, 361, 10, 10]]),
         ]:
             with self.subTest(field=field, value=value):
                 with self.assertRaises(ValueError):

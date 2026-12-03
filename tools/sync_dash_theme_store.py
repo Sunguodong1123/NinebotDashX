@@ -198,20 +198,18 @@ def sync(upstream: Path, tag: str, stores: list[tuple[str, Path, Path]], approve
             vector_problem = str(error)
         for platform, sources, _ in stores:
             status = {"id": theme.id, "platform": platform, "source": theme.relative_path}
-            has_v3 = False
-            if platform == "ios":
-                v3_target = sources / "vector-v3" / f"{theme.id}.json"
-                has_v3 = v3_target.exists() or v3_target.is_symlink()
-                v3_layout = portable_layout(upstream, theme, platform, schema=3)
-                if v3_layout is not None:
-                    try:
-                        bundle = convert_vector(v3_layout, theme, revision, modified, schema=3)
-                        stage_vector(v3_target, bundle, status)
-                        has_v3 = True
-                    except (OSError, ValueError, RecursionError) as error:
-                        report["needs_adaptation"].append({**status, "schema": 3, "reason": str(error)})
-                elif has_v3:
-                    report["existing"].append({**status, "schema": 3})
+            v3_target = sources / "vector-v3" / f"{theme.id}.json"
+            has_v3 = v3_target.exists() or v3_target.is_symlink()
+            v3_layout = portable_layout(upstream, theme, platform, schema=3)
+            if v3_layout is not None:
+                try:
+                    bundle = convert_vector(v3_layout, theme, revision, modified, schema=3)
+                    stage_vector(v3_target, bundle, status)
+                    has_v3 = True
+                except (OSError, ValueError, RecursionError) as error:
+                    report["needs_adaptation"].append({**status, "schema": 3, "reason": str(error)})
+            elif has_v3:
+                report["existing"].append({**status, "schema": 3})
 
             target = sources / f"{theme.id}.json"
             if target.exists() or target.is_symlink():

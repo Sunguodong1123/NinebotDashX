@@ -219,13 +219,18 @@ def validate_vector_scene(data: dict, field: str) -> None:
         location = f"{field}.paths[{path_index}]"
         if not path[0] or not isinstance(path[0], list) or path[0][0] != "M":
             fail(location, "a path must start with M")
+        needs_move = False
         for command in path:
             if not isinstance(command, list) or not command or not isinstance(command[0], str):
                 fail(location, "expected a path command array")
-            if len(command) != path_lengths.get(command[0]):
+            opcode = command[0]
+            if len(command) != path_lengths.get(opcode):
                 fail(location, "invalid path opcode or argument count")
+            if needs_move and opcode != "M":
+                fail(location, "a new contour must start with M after Z")
             for coordinate in command[1:]:
                 number(coordinate, location, -4096, 4096)
+            needs_move = data["schema"] == 3 and opcode == "Z"
 
     background, layers = data["background"], data["layers"]
     if not isinstance(background, list) or not isinstance(layers, list) or not layers:
@@ -410,8 +415,9 @@ def validate_vector_command(command: object, field: str, path_count: int, *, bac
     elif op == "nosArc":
         coords(args[:2] + args[5:])
         positive(args[2], 4096)
-        for angle in args[3:5]:
-            limit(angle, -720, 720)
+        start, end = (limit(angle, -720, 720) for angle in args[3:5])
+        if schema == 3 and not 0 < end - start <= 360:
+            fail(field, "expected a positive NOS arc sweep of at most 360 degrees")
     elif op == "nosBar":
         box(args[0])
         coords(args[1:3])
@@ -524,8 +530,6 @@ def generate(stores: list[tuple[str, Path, Path]], *, check: bool = False) -> in
             vector_sources = sources / folder
             if not (vector_sources.exists() or vector_sources.is_symlink()):
                 continue
-            if version == 3 and platform != "ios":
-                fail(str(vector_sources), "version 3 themes require the iOS catalog")
             vector_entries, vector_bundles = read_sources(vector_sources, platform, schema=version)
             if version == 3:
                 entries_by_id = {entry["id"]: entry for entry in entries}

@@ -177,12 +177,14 @@ public func drawTheme() {{}}
         self.assertEqual(self.stored_bundle("ios", 2, "cloud-race")["schema"], 2)
         self.assertFalse(self.catalog("android", 2).exists())
 
-    def test_ios_v3_sidecar_overrides_ios_catalog_and_keeps_legacy_fallbacks(self):
+    def test_platform_v3_sidecars_override_shared_layout_and_keep_legacy_fallbacks(self):
         theme = self.swift("双端", "DualTheme", "dual")
         self.vector_layout(theme.with_suffix(".dashx-v2.json"))
         self.vector_layout(theme.with_suffix(".dashx-v3.json"), schema=3, frame=[12, 66, 100, 100])
         ios_frame = [36, 72, 100, 100]
+        android_frame = [48, 80, 110, 120]
         self.vector_layout(theme.with_suffix(".ios.dashx-v3.json"), schema=3, frame=ios_frame)
+        self.vector_layout(theme.with_suffix(".android.dashx-v3.json"), schema=3, frame=android_frame)
         other = self.swift("旧版回退", "LegacyTheme", "legacy")
         self.layout(other.with_suffix(".dashx.json"), "#080D12")
         self.vector_layout(other.with_suffix(".dashx-v3.json"), schema=3)
@@ -191,26 +193,26 @@ public func drawTheme() {{}}
         report = self.run_sync()
         added = {(row["platform"], row["id"], row["schema"]) for row in report["added"]}
         self.assertEqual(added, {
-            ("ios", "dual", 3), ("ios", "dual", 2), ("android", "dual", 2),
-            ("ios", "legacy", 3), ("ios", "legacy", 1), ("android", "legacy", 1),
+            ("ios", "dual", 3), ("ios", "dual", 2), ("android", "dual", 3), ("android", "dual", 2),
+            ("ios", "legacy", 3), ("ios", "legacy", 1), ("android", "legacy", 3), ("android", "legacy", 1),
         })
         self.assertEqual(report["needs_adaptation"], [])
         self.assertEqual(self.stored_bundle("ios", 3, "dual")["navigationFrame"], ios_frame)
-        self.assertEqual(self.stored_bundle("ios", 3, "legacy")["schema"], 3)
-        self.assertEqual(self.stored_bundle("ios", 1, "legacy")["schema"], 1)
-        self.assertEqual(self.stored_bundle("ios", 2, "dual")["schema"], 2)
-        self.assertEqual(self.stored_bundle("android", 2, "dual")["schema"], 2)
-        self.assertFalse(self.catalog("android", 3).exists())
+        self.assertEqual(self.stored_bundle("android", 3, "dual")["navigationFrame"], android_frame)
+        for platform in ("ios", "android"):
+            self.assertEqual(self.stored_bundle(platform, 3, "legacy")["schema"], 3)
+            self.assertEqual(self.stored_bundle(platform, 1, "legacy")["schema"], 1)
+            self.assertEqual(self.stored_bundle(platform, 2, "dual")["schema"], 2)
 
         repeated = self.run_sync(modified="2026-12-03")
         self.assertEqual(repeated["added"], [])
         self.assertEqual(repeated["updated"], [])
         self.assertEqual(len(repeated["existing"]), len(added))
 
-    def test_ios_v3_only_is_supported_without_android_v3_ingestion(self):
-        theme = self.swift("仅 iOS", "IOSTheme", "ios-only")
-        for suffix in (".dashx-v3.json", ".android.dashx-v3.json"):
-            filename = theme.with_suffix(suffix)
+    def test_platform_v3_only_stays_in_its_store(self):
+        for platform in ("ios", "android"):
+            theme = self.swift(f"仅 {platform}", f"{platform.title()}Theme", f"{platform}-only")
+            filename = theme.with_suffix(f".{platform}.dashx-v3.json")
             # v3 also accepts the existing vector widgets.
             scene = self.vector_layout(filename)
             scene["schema"] = 3
@@ -218,11 +220,14 @@ public func drawTheme() {{}}
         self.tag()
 
         report = self.run_sync()
-        self.assertEqual([(row["platform"], row["schema"]) for row in report["added"]], [("ios", 3)])
-        self.assertEqual([(row["platform"], row["id"]) for row in report["needs_adaptation"]],
-                         [("android", "ios-only")])
-        self.assertEqual(self.stored_bundle("ios", 3, "ios-only")["schema"], 3)
-        self.assertFalse(self.catalog("android", 3).exists())
+        self.assertEqual({(row["platform"], row["id"], row["schema"]) for row in report["added"]},
+                         {("ios", "ios-only", 3), ("android", "android-only", 3)})
+        self.assertEqual({(row["platform"], row["id"]) for row in report["needs_adaptation"]},
+                         {("ios", "android-only"), ("android", "ios-only")})
+        for platform in ("ios", "android"):
+            catalog = json.loads((self.catalog(platform, 3) / "index.json").read_bytes())
+            self.assertEqual([row["id"] for row in catalog["themes"]], [f"{platform}-only"])
+            self.assertEqual(self.stored_bundle(platform, 3, f"{platform}-only")["schema"], 3)
 
     def test_invalid_v3_reports_schema_and_allows_v2_sync(self):
         theme = self.swift("部分兼容", "InvalidV3Theme", "partial")
