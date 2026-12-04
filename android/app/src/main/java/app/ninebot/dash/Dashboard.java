@@ -18,6 +18,8 @@ final class Dashboard {
     static final String[] SUBTITLES = GeneratedDashboardThemeRegistry.subtitles;
     static final String WARP_TUNNEL = "warpTunnel";
     static final int[] LIMITS={25,40,60,80,100,120};
+    static final String NOS_TRIGGER_KEY = "nosTriggerMode";
+    static final String NOS_STYLE_KEY = "nosEffectStyle";
     static final String NOS_EFFECT_STRENGTH_KEY = "nosEffectStrength";
     static final int NOS_EFFECT_PERCENT_STEP = 10;
     static final int MAX_NOS_EFFECT_PERCENT = 200;
@@ -53,6 +55,11 @@ final class Dashboard {
     private final NavigationHUD navHUD=new NavigationHUD();
     private final SyncedDashboardThemes syncedThemes=new SyncedDashboardThemes();
     private final DashboardNOS nos=new DashboardNOS();
+    private final NitroWarpEffect nitroWarp = new NitroWarpEffect();
+    private NitroSimulation nitroSimulation;
+    private boolean factoryNitroSeen;
+    private String lastTriggerMode = "";
+
     private final Context context;
     private final SharedPreferences prefs;
     private final AssetManager assets;
@@ -158,9 +165,23 @@ final class Dashboard {
         LivePowerDisplay powerDisplay=LivePowerDisplay.fromPreferences(prefs);
         ThemeResources.Style style=ThemeResources.current(context).themes.get(theme);
         if(style==null)style=ThemeResources.DEFAULT;
+        String triggerMode = prefs.getString(NOS_TRIGGER_KEY, "auto");
+        if (!triggerMode.equals(lastTriggerMode)) {
+            lastTriggerMode = triggerMode;
+            nitroSimulation = null;
+        }
+        factoryNitroSeen = r.authenticated && !r.demo && (factoryNitroSeen || r.hasFactoryNosSample());
+        if (!r.demo && ("algorithm".equals(triggerMode) || ("auto".equals(triggerMode) && !factoryNitroSeen))) {
+            if (nitroSimulation == null) nitroSimulation = new NitroSimulation();
+            nitroSimulation.apply(r, now);
+        } else {
+            nitroSimulation = null;
+        }
         long nosReleaseStart = r.nosReleaseStart(now);
         double nosStrength = nosEffectPercent(prefs) / 100.0;
         boolean hasNOSWallpaper = selectWallpaper(theme, style, now, nosReleaseStart);
+        boolean purpleWarp = !hasNOSWallpaper && "purpleWarp".equals(prefs.getString(NOS_STYLE_KEY, "redGlow"));
+        double redStrength = purpleWarp || hasNOSWallpaper ? 0 : nosStrength;
         boolean wallpaperVisible = hasWallpaper();
         AdaptiveTextContrast adaptiveText = wallpaperVisible ? new AdaptiveTextContrast(frame) : null;
         Ride.TireReadings tires=r.tires==null?Ride.TireReadings.EMPTY:r.tires;
@@ -168,7 +189,7 @@ final class Dashboard {
             prepare(theme,r.limit);
             canvas.drawBitmap(backdrop,0,0,null);
             drawWallpaper(canvas);
-            nos.drawBackdrop(canvas, now, nosReleaseStart, r.nosGlowIntensity(now), nosStrength, false, hasNOSWallpaper);
+            nos.drawBackdrop(canvas, now, nosReleaseStart, r.nosGlowIntensity(now), redStrength, false, hasNOSWallpaper);
             drawFireflyLayers(canvas,r,now);
             for(Slot slot:slots)drawSlot(canvas,r,style,slot,powerDisplay,adaptiveText);
             nos.drawFireflyArc(canvas,r.nosPercent(now),r.nosReleasing(now));
@@ -187,7 +208,7 @@ final class Dashboard {
             int phoneBattery=navHUD.phonePercent(nav);
             String renderer = nativeRenderer == null ? theme : nativeRenderer;
             syncedThemes.draw(canvas,r,renderer,style,now,navigationActive,phoneBattery,powerDisplay,nos,
-                nosStrength,wallpaperVisible,hasNOSWallpaper,adaptiveText,()->drawWallpaper(canvas),
+                redStrength,wallpaperVisible,hasNOSWallpaper,adaptiveText,()->drawWallpaper(canvas),
                 viewport->navHUD.drawMapPanel(canvas,r,nav,viewport), storeTheme);
             if(wallpaperVisible && !reservesStatusRow){
                 // The OEM status row uses the wallpaper's own brightness.
@@ -197,8 +218,13 @@ final class Dashboard {
                 canvas.restore();
             }
         }
-        if (!reservesStatusRow && nosReleaseStart >= 0 && !hasNOSWallpaper) {
-            nos.drawCenterWaveKeepouts(canvas, now, nosReleaseStart, nosStrength, theme.equals("daylight"));
+        if (purpleWarp && nosStrength > 0) {
+            nitroWarp.draw(canvas, r, powerDisplay, now, nosReleaseStart, nosStrength);
+        } else {
+            nitroWarp.reset();
+            if (!reservesStatusRow && nosReleaseStart >= 0 && !hasNOSWallpaper) {
+                nos.drawCenterWaveKeepouts(canvas, now, nosReleaseStart, redStrength, theme.equals("daylight"));
+            }
         }
         p.setStyle(Paint.Style.FILL);p.setTextSkewX(0);
     }

@@ -140,6 +140,27 @@ final class DashboardController: ObservableObject {
             renderPreviewNow()
         }
     }
+    @Published var nitroEffectStyle = NitroEffectStyle(
+        rawValue: UserDefaults.standard.string(forKey: "dashboard.nitroEffectStyle") ?? ""
+    ) ?? .redGlow {
+        didSet {
+            UserDefaults.standard.set(nitroEffectStyle.rawValue, forKey: "dashboard.nitroEffectStyle")
+            renderPreviewNow()
+        }
+    }
+    private var nitroWarpExit: (onset: TimeInterval, endedAt: TimeInterval)?
+
+    @Published var nitroTriggerMode = NitroTriggerMode(
+        rawValue: UserDefaults.standard.string(forKey: "dashboard.nitroTriggerMode") ?? ""
+    ) ?? .auto {
+        didSet {
+            UserDefaults.standard.set(nitroTriggerMode.rawValue, forKey: "dashboard.nitroTriggerMode")
+            nitroSimulation = NitroSimulation()
+        }
+    }
+    private var nitroSimulation = NitroSimulation()
+    private var factoryNitroSeen = false
+
     @Published var nosEffectStrength: Double {
         didSet {
             UserDefaults.standard.set(nosEffectStrength, forKey: "dashboard.nosEffectStrength")
@@ -768,7 +789,17 @@ final class DashboardController: ObservableObject {
         s.phonePercent = phoneLevel >= 0 ? Int((phoneLevel * 100).rounded()) : nil
         s.timestamp = now
 
+        if !s.bleConnected || demoMode {
+            factoryNitroSeen = false
+        } else if stock.nosPercent != nil {
+            factoryNitroSeen = true
+        }
         if demoMode { demo.snapshot(into: &s, at: uptime) }
+        if !demoMode && (nitroTriggerMode == .algorithm || (nitroTriggerMode == .auto && !factoryNitroSeen)) {
+            nitroSimulation.apply(to: &s, at: uptime)
+        } else {
+            nitroSimulation = NitroSimulation()
+        }
         s.nosGlowIntensity = NOSGlowPulse.intensity(at: uptime, since: s.stockVehicle.nosReleaseStartedAt)
         s.heldOutputWatts = powerHold.update(s.vehiclePowerWatts, at: uptime)
         let gauge = MotorPowerGauge(s)
@@ -790,6 +821,11 @@ final class DashboardController: ObservableObject {
             s.cockpitLastWatts = snapshot.cockpitLastWatts
             s.cockpitPowerMix = max(0, snapshot.cockpitPowerMix - max(0, dt) / 0.35)
         }
+        if let onset = snapshot.stockVehicle.nosReleaseStartedAt, s.stockVehicle.nosReleaseStartedAt == nil {
+            nitroWarpExit = (onset, uptime)
+        } else if s.stockVehicle.nosReleaseStartedAt != nil {
+            nitroWarpExit = nil
+        }
         if (snapshot.stockVehicle.nosReleaseStartedAt == nil) != (s.stockVehicle.nosReleaseStartedAt == nil) {
             lastPreviewAt = 0
         }
@@ -799,7 +835,9 @@ final class DashboardController: ObservableObject {
 
         watchVehicleNavigation()
 
-        let animatedPreview = (selectedDownloadedTheme?.isAnimated ?? theme.isContinuousDynamic) || s.isSimulated || s.stockVehicle.nosReleaseStartedAt != nil || s.speedKph > 0.5
+        let fadingNitroWarp = nitroEffectStyle == .purpleWarp
+            && nitroWarpExit.map { uptime - $0.endedAt < 0.5 } == true
+        let animatedPreview = (selectedDownloadedTheme?.isAnimated ?? theme.isContinuousDynamic) || s.isSimulated || s.stockVehicle.nosReleaseStartedAt != nil || fadingNitroWarp || s.speedKph > 0.5
             || abs(s.vehiclePowerWatts ?? 0) > 15
         let previewInterval = (animatedPreview || localCarPlayActive || animatingDial) ? 0.061 : 0.19
         let normalWallpaper = wallpaperTarget(for: .normal)
@@ -853,9 +891,23 @@ final class DashboardController: ObservableObject {
             frame.timestamp = animationClockOrigin.addingTimeInterval(uptime)
             frame.nosGlowIntensity = NOSGlowPulse.intensity(at: uptime, since: nosStart)
         }
-        if nosEffectStrength > 0, let phase = NOSGlowPulse.phase(at: uptime, since: nosStart),
-           wallpapers.image(for: wallpaperTarget(for: .nos)) == nil {
-            frame.centerNOSPhase = phase
+        let hasNitroWallpaper = wallpapers.image(for: wallpaperTarget(for: .nos)) != nil
+        if hasNitroWallpaper {
+            frame.nosGlowIntensity = 0
+        }
+        if !hasNitroWallpaper, nosEffectStrength > 0 {
+            switch nitroEffectStyle {
+            case .redGlow:
+                frame.centerNOSPhase = NOSGlowPulse.phase(at: uptime, since: nosStart)
+            case .purpleWarp:
+                frame.nosGlowIntensity = 0
+                if let nosStart {
+                    frame.nitroWarpElapsed = max(0, uptime - nosStart)
+                } else if let exit = nitroWarpExit, uptime - exit.endedAt < 0.5 {
+                    frame.nitroWarpElapsed = max(0, exit.endedAt - exit.onset)
+                    frame.nitroWarpFade = max(0, 1 - (uptime - exit.endedAt) / 0.5)
+                }
+            }
         }
         let s = frame, session = udpSession, epoch = previewEpoch
         let wallpaper = wallpaperFrame(at: uptime, nosReleaseStartedAt: nosStart)

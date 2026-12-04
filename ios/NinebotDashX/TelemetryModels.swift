@@ -178,6 +178,8 @@ struct TelemetrySnapshot {
     var nosGlowIntensity: Double = 0
     var nosEffectStrength: Double = 1
     var centerNOSPhase: Double?
+    var nitroWarpElapsed: TimeInterval?
+    var nitroWarpFade: Double = 1
     var cockpitPowerMix: Double = 0
     var cockpitLastWatts: Double = 0
     var dialLimit = SpeedometerScale.defaultMaximum

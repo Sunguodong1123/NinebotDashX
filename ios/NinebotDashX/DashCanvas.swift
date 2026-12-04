@@ -106,6 +106,111 @@ final class DashCanvas {
         }
     }
 
+    func drawNitroWarp(_ snapshot: TelemetrySnapshot) {
+        guard let elapsed = snapshot.nitroWarpElapsed else { return }
+        let fade = snapshot.nitroWarpFade
+        let transition = min(1, max(0, (elapsed - 0.42) / 0.72))
+        let takeover = transition * transition * (3 - 2 * transition) * fade
+        let strength = snapshot.nosEffectStrength * fade
+        let w = size.width, h = size.height
+        let center = CGPoint(x: w * 0.5, y: h * 0.49)
+        let purple = rgb(0xB858FF)
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        let bounds = CGRect(origin: .zero, size: size)
+        ctx.clip(to: bounds)
+        fill(bounds, color: rgb(0x10051C).withAlphaComponent(takeover))
+        drawNitroShuttle(elapsed: elapsed, strength: strength)
+        guard takeover > 0 else { return }
+        let white = UIColor.white.withAlphaComponent(takeover)
+        let accent = rgb(0xE7B7FF).withAlphaComponent(takeover)
+        let glow = purple.withAlphaComponent(min(1, takeover * strength))
+        centeredText("NOS", centerX: center.x, y: h * 0.16, font: .systemFont(ofSize: 25, weight: .heavy),
+                     color: accent, shadow: glow)
+        centeredText(String(format: "%.0f", max(0, snapshot.speedKph)), centerX: center.x, y: h * 0.23,
+                     font: .monospacedDigitSystemFont(ofSize: 148, weight: .black), color: white, shadow: glow)
+        centeredText("km/h", centerX: center.x, y: h * 0.60, font: .systemFont(ofSize: 20, weight: .bold),
+                     color: accent)
+        let power: String
+        if let watts = MotorPowerGauge(snapshot).watts {
+            power = snapshot.powerPercentEnabled
+                ? "\(snapshot.powerPercentReference.text(for: watts)) W%"
+                : String(format: "%.0f W", watts)
+        } else {
+            power = String(format: "%+.2f G", snapshot.longitudinalG)
+        }
+        centeredText(power, centerX: center.x, y: h * 0.68, font: .monospacedDigitSystemFont(ofSize: 35, weight: .bold),
+                     color: white)
+        if let level = snapshot.stockVehicle.nosPercent {
+            centeredText("\(level)%", centerX: center.x, y: h * 0.81,
+                         font: .monospacedDigitSystemFont(ofSize: 22, weight: .semibold), color: accent)
+        }
+    }
+
+    // Radial motion and edge sweeps adapted from NinebotDash v1.6.4 NitroWarpOverlay (GPL-3.0-only).
+    private func drawNitroShuttle(elapsed: Double, strength: Double) {
+        let w = size.width, h = size.height
+        let scale = min(w / 848, h / 480)
+        let rails = rgb(0xAD38FF)
+        let hotCore = rgb(0xF8E4FF)
+        let strobe = 0.5 + 0.5 * sin(elapsed * 7.8 * 2 * .pi)
+        let growth = min(1, elapsed / 0.18)
+        let mix = min(1, strength * max(0.38, growth * growth * (3 - 2 * growth)))
+        let coreWidth = 7 * scale
+        for right in [false, true] {
+            let edge = right ? w : 0
+            let inward: CGFloat = right ? -1 : 1
+            let auraWidth = 48 * scale
+            let aura = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                  colors: [rails.withAlphaComponent(0.66 * mix).cgColor,
+                                           rails.withAlphaComponent(0).cgColor] as CFArray,
+                                  locations: [0, 1])
+            if let aura {
+                ctx.drawLinearGradient(aura, start: CGPoint(x: edge, y: 0),
+                                       end: CGPoint(x: edge + inward * auraWidth, y: 0), options: [])
+            }
+            let coreX = right ? w - coreWidth : 0
+            fill(CGRect(x: coreX, y: 0, width: coreWidth, height: h),
+                 color: rails.withAlphaComponent((0.35 + 0.5 * strobe) * mix))
+            for bolt in 0..<4 {
+                let phase = (elapsed * 2.8 + Double(bolt) / 4 + (right ? 0.5 : 0))
+                    .truncatingRemainder(dividingBy: 1)
+                let length = min(140, h * 0.26)
+                let y = h - phase * (h + length)
+                let opacity = min(1, phase / 0.12, (1 - phase) / 0.12) * mix
+                fill(CGRect(x: coreX + coreWidth * 0.25, y: y, width: coreWidth * 0.5, height: length),
+                     color: hotCore.withAlphaComponent(opacity))
+            }
+        }
+
+        let center = CGPoint(x: w * 0.5, y: h * 0.46)
+        let clearRadius = min(w, h) * 0.27
+        let aspectStretch = min(1.85, max(1.20, w / h * 0.84))
+        let colors = [rgb(0xDC44F4), rgb(0xB05CFF), rgb(0x8A2BFF)]
+        let travel = elapsed * 3.4 + 0.22 * (1 - exp(-elapsed / 0.22))
+        for index in 0..<96 {
+            let angle = (Double(index) + (hashUnit(index, 19) - 0.5) * 0.72) / 96 * 2 * .pi
+            let laneSpeed = 0.66 + 0.68 * hashUnit(index, 31)
+            let phase = (hashUnit(index, 47) + travel * laneSpeed).truncatingRemainder(dividingBy: 1)
+            let radius = clearRadius * exp(phase * 1.42)
+            let length = (20 + 136 * phase * phase) * scale * (0.45 + 0.55 * mix)
+            let dx = cos(angle) * aspectStretch, dy = sin(angle) * 0.96
+            let opacity = min(1, phase / 0.15, (1 - phase) / 0.10) * (0.38 + 0.62 * phase) * mix
+            guard opacity > 0.02 else { continue }
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: center.x + dx * radius, y: center.y + dy * radius))
+            path.addLine(to: CGPoint(x: center.x + dx * (radius + length), y: center.y + dy * (radius + length)))
+            let color = colors[index % colors.count]
+            if index % 3 == 0 {
+                strokePath(path, color: color.withAlphaComponent(opacity * 0.66),
+                           width: (2.8 + 2.6 * phase) * scale, cap: .round)
+            }
+            let core = index % 3 == 0 ? hotCore : color
+            strokePath(path, color: core.withAlphaComponent(opacity * 0.9),
+                       width: (1.5 + 1.4 * phase) * scale, cap: .round)
+        }
+    }
+
     private static func clipNOSBackground(in ctx: CGContext, screen: DashScreenProfile) {
         let allowed = CGMutablePath()
         allowed.addRect(CGRect(x: 0, y: screen.topInset, width: screen.width, height: screen.height - screen.topInset))

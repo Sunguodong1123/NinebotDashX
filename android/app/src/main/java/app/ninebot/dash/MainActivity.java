@@ -413,7 +413,27 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void addNitroChoice(String title, String key, String[] values, String[] labels) {
+        Spinner picker = new Spinner(this);
+        picker.setId(View.generateViewId());
+        label(title, 16).setLabelFor(picker.getId());
+        picker.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, labels));
+        root.addView(picker);
+        int selected = java.util.Arrays.asList(values).indexOf(prefs.getString(key, values[0]));
+        picker.setSelection(Math.max(0, selected));
+        picker.setOnItemSelectedListener(listener(index -> {
+            if (!values[index].equals(prefs.getString(key, values[0]))) {
+                prefs.edit().putString(key, values[index]).apply();
+                preview.requestFrame();
+            }
+        }));
+    }
+
     private void addNOSEffectSetting() {
+        addNitroChoice("氮气触发模式", Dashboard.NOS_TRIGGER_KEY,
+            new String[]{"auto", "factory", "algorithm"}, new String[]{"自动", "仅原厂", "仅算法"});
+        addNitroChoice("氮气特效", Dashboard.NOS_STYLE_KEY,
+            new String[]{"redGlow", "purpleWarp"}, new String[]{"特效一 · 红光", "特效二 · 紫色穿梭"});
         int initial = Dashboard.nosEffectPercent(prefs);
         TextView title = label("氮气动效强度 " + initial + "%", 16);
         SeekBar slider = new SeekBar(this);

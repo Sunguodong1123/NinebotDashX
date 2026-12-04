@@ -119,6 +119,7 @@ final class DashboardRenderer: @unchecked Sendable {
 
     private func draw(_ theme: DashboardTheme, downloaded: DownloadedThemeStore.Installed?, on canvas: DashCanvas,
                       snapshot: TelemetrySnapshot, showsNavigation: Bool) {
+        defer { canvas.drawNitroWarp(snapshot) }
         let storeDrawing = downloaded?.referenceDrawing
         if let downloaded, storeDrawing == nil {
             downloaded.bundle.draw(on: canvas, snapshot: snapshot, showsNavigation: showsNavigation)

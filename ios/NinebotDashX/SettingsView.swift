@@ -17,6 +17,15 @@ struct SettingsView: View {
                         LabeledContent("功率基准",
                                        value: "\(controller.powerPercentReference.driveWatts) / \(controller.powerPercentReference.regenWatts) W")
                     }
+                    Picker("氮气触发模式", selection: $controller.nitroTriggerMode) {
+                        Text("自动").tag(NitroTriggerMode.auto)
+                        Text("仅原厂").tag(NitroTriggerMode.factory)
+                        Text("仅算法").tag(NitroTriggerMode.algorithm)
+                    }
+                    Picker("氮气特效", selection: $controller.nitroEffectStyle) {
+                        Text("特效一 · 红光").tag(NitroEffectStyle.redGlow)
+                        Text("特效二 · 紫色穿梭").tag(NitroEffectStyle.purpleWarp)
+                    }
                     VStack(alignment: .leading, spacing: 6) {
                         LabeledContent("氮气动效强度",
                                        value: controller.nosEffectStrength.formatted(.percent.precision(.fractionLength(0))))

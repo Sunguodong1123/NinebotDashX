@@ -494,19 +494,30 @@ final class Ride {
         nosAt = -1;
         clearNosRelease();
     }
+    private Integer simulatedNosPercent;
+    private long simulatedNosOnset = -1;
+    private boolean factoryNosSample;
+    boolean hasFactoryNosSample() { return factoryNosSample; }
+    void setSimulatedNos(int percent, long onset) {
+        simulatedNosPercent = percent;
+        simulatedNosOnset = onset;
+    }
+
     synchronized Integer nosPercent(long now) {
+        if (simulatedNosPercent != null) return simulatedNosPercent;
         return (authenticated || demo) && fresh(now, nosAt, NOS_LIFETIME) ? nosRemaining : null;
     }
     synchronized boolean nosReleasing(long now) {
+        if (simulatedNosPercent != null) return simulatedNosOnset >= 0;
         return nosPercent(now) != null && nosReleaseStartedAt >= 0 && now >= nosReleaseStartedAt
             && now < nosReleaseUntil && (demo || hasPositiveNosPower(now));
     }
     synchronized long nosReleaseStart(long now) {
-        return nosReleasing(now) ? nosReleaseStartedAt : -1;
+        return nosReleasing(now) ? (simulatedNosPercent != null ? simulatedNosOnset : nosReleaseStartedAt) : -1;
     }
     synchronized double nosGlowIntensity(long now) {
         if (!nosReleasing(now)) return 0;
-        double phase = ((now - nosReleaseStartedAt) % NOS_GLOW_PERIOD_MILLIS) / 1000.0;
+        double phase = ((now - nosReleaseStart(now)) % NOS_GLOW_PERIOD_MILLIS) / 1000.0;
         return smooth(phase / .17) * (1 - smooth((phase - .21) / .49));
     }
     private static double smooth(double fraction) {
@@ -561,6 +572,7 @@ final class Ride {
             r.gen2RunningMillis = gen2RunningMillis;
             r.gen2RunningAt = gen2RunningAt;
         }
+        r.factoryNosSample = authenticated && nosAt >= 0;
         if (authenticated && fresh(now, nosAt, NOS_LIFETIME)) {
             r.nosRemaining = nosRemaining;
             r.nosAt = nosAt;
